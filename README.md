@@ -79,7 +79,7 @@ app/src/main/java/com/example/mynotes/
 
 - [x] **Phase 1：專案初始化與依賴設定**（Gradle / AGP 9 + KSP、Compose Material 3、Jetpack Ink、Room、ONNX Runtime、JLatexMath、Clean Architecture 骨架）
 - [x] **離線 Math OCR 引擎核心**（Pix2Text MFR 1.5 ONNX 模型整合、`MathImagePreprocessor`、`ByteLevelBpeTokenizer`、`MathLatexPostProcessor`、`LatexDrawableRenderer` 與單元測試）
-- [ ] **Phase 2：核心手寫畫布與 S Pen 處理（MVP）**
+- [x] **Phase 2：核心手寫畫布與 S Pen 處理（MVP）**（`InkCanvasContainer` 三層低延遲架構、`FinishedStrokesView`、`InProgressStrokesView`、嚴格防手掌誤觸、側鍵橡皮擦、`StrokeEraser`、`UndoRedoManager` 與懸浮工具列）
 - [ ] **Phase 3：本機持久化（Room + `ink-storage`）與筆記本／頁面管理**
 - [ ] **Phase 4：套索選取、筆跡轉 Bitmap 與畫布 MathBlock 互動整合**
 - [ ] **Phase 5：PDF 匯入底圖與平面化 PDF 匯出**

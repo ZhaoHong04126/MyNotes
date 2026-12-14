@@ -51,12 +51,12 @@ com.example.mynotes/
 - [x] Verify Gradle sync and `:app:assembleDebug` succeeds cleanly.
 
 ### Phase 2: Core Ink Canvas & S Pen Handling (MVP)
-- [ ] Implement `InkCanvasView` integrating `InProgressStrokesView` (low-latency wet ink) and Compose `Canvas` with `CanvasStrokeRenderer` (finished dry ink).
-- [ ] Enforce strict `MotionEvent.TOOL_TYPE_STYLUS` filtering for drawing and pass `TOOL_TYPE_FINGER` through to 2D pan/zoom (`TransformableState`).
-- [ ] Handle `MotionEvent.BUTTON_STYLUS_PRIMARY` hold-to-erase shortcut.
-- [ ] Implement Brush & Eraser tools: Pen (pressure/tilt), Highlighter (translucent), Stroke Eraser (`androidx.ink.geometry` intersection queries).
-- [ ] Implement per-page Undo / Redo command stack and floating Compose brush toolbar (tool switcher, colors, stroke widths, undo/redo).
-- [ ] Verify compilation and unit tests for undo/redo & eraser logic.
+- [x] Implement `InkCanvasView` integrating `InProgressStrokesView` (low-latency wet ink) and Compose `Canvas` with `CanvasStrokeRenderer` (finished dry ink).
+- [x] Enforce strict `MotionEvent.TOOL_TYPE_STYLUS` filtering for drawing and pass `TOOL_TYPE_FINGER` through to 2D pan/zoom (`TransformableState`).
+- [x] Handle `MotionEvent.BUTTON_STYLUS_PRIMARY` hold-to-erase shortcut.
+- [x] Implement Brush & Eraser tools: Pen (pressure/tilt), Highlighter (translucent), Stroke Eraser (`androidx.ink.geometry` intersection queries).
+- [x] Implement per-page Undo / Redo command stack and floating Compose brush toolbar (tool switcher, colors, stroke widths, undo/redo).
+- [x] Verify compilation and unit tests for undo/redo & eraser logic.
 
 ### Phase 3: Local Persistence (Room + Ink Storage)
 - [ ] Implement Room entities (`FolderEntity`, `NotebookEntity`, `PageEntity`, `MathBlockEntity`), DAOs, and `MyNotesDatabase`.

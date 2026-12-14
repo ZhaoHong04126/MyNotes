@@ -1,0 +1,109 @@
+package com.example.mynotes.engine.ink
+
+import com.example.mynotes.domain.model.ToolType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class InkEngineUnitTest {
+
+    @Test
+    fun undoRedoManagerTracksSnapshotsAndClearsRedoOnNewCommit() {
+        val manager = UndoRedoManager<List<String>>(initialState = emptyList())
+        assertFalse(manager.canUndo)
+        assertFalse(manager.canRedo)
+
+        manager.commit(listOf("s1"))
+        manager.commit(listOf("s1", "s2"))
+        assertTrue(manager.canUndo)
+        assertFalse(manager.canRedo)
+        assertEquals(listOf("s1", "s2"), manager.currentState)
+
+        assertEquals(listOf("s1"), manager.undo())
+        assertTrue(manager.canRedo)
+        assertEquals(listOf("s1", "s2"), manager.redo())
+        assertFalse(manager.canRedo)
+
+        assertEquals(listOf("s1"), manager.undo())
+        manager.commit(listOf("s1", "s3"))
+        assertFalse(manager.canRedo)
+        assertEquals(listOf("s1", "s3"), manager.currentState)
+    }
+
+    @Test
+    fun undoRedoManagerCollapsesTransientEraseGestureIntoSingleHistoryStep() {
+        val manager = UndoRedoManager(initialState = listOf("a", "b", "c"))
+        val preErase = manager.currentState
+
+        manager.updateTransient(listOf("a", "c"))
+        manager.updateTransient(listOf("c"))
+        assertFalse(manager.canUndo)
+
+        manager.commitFromSnapshot(preErase, manager.currentState)
+        assertTrue(manager.canUndo)
+        assertEquals(1, manager.undoDepth)
+        assertEquals(listOf("a", "b", "c"), manager.undo())
+    }
+
+    @Test
+    fun undoRedoManagerRespectsMaxHistoryLimit() {
+        val manager = UndoRedoManager(initialState = 0, maxHistorySize = 3)
+        manager.commit(1)
+        manager.commit(2)
+        manager.commit(3)
+        manager.commit(4)
+
+        assertEquals(3, manager.undoDepth)
+        assertEquals(3, manager.undo())
+        assertEquals(2, manager.undo())
+        assertEquals(1, manager.undo())
+        assertNull(manager.undo())
+    }
+
+    @Test
+    fun inkToolManagerAppliesTranslucentHighlighterAlphaAndSizes() {
+        val yellow = InkColorPreset.YELLOW.colorArgb
+        val translucent = InkToolManager.withAlpha(yellow, 0.35f)
+        val alphaByte = (translucent ushr 24) and 0xFF
+        assertEquals(89, alphaByte)
+        assertEquals(yellow and 0x00FFFFFF, translucent and 0x00FFFFFF)
+
+        assertTrue(
+            InkToolManager.resolveSizePx(ToolType.HIGHLIGHTER, StrokeWidthPreset.MEDIUM) >
+                InkToolManager.resolveSizePx(ToolType.PEN, StrokeWidthPreset.MEDIUM),
+        )
+    }
+
+    @Test
+    fun strokeEraserSegmentAabbIntersectionDetectsHitAndMiss() {
+        assertTrue(
+            StrokeEraser.segmentIntersectsAabb(
+                startX = 0f,
+                startY = 0f,
+                endX = 50f,
+                endY = 50f,
+                radius = 10f,
+                minX = 20f,
+                minY = 20f,
+                maxX = 40f,
+                maxY = 40f,
+            ),
+        )
+
+        assertFalse(
+            StrokeEraser.segmentIntersectsAabb(
+                startX = 0f,
+                startY = 0f,
+                endX = 10f,
+                endY = 10f,
+                radius = 5f,
+                minX = 100f,
+                minY = 100f,
+                maxX = 140f,
+                maxY = 140f,
+            ),
+        )
+    }
+}
