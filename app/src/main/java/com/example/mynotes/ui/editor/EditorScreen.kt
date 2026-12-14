@@ -16,18 +16,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
+import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,28 +53,49 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.StrokeWidthPreset
 import kotlin.math.roundToInt
 
 /**
- * Full-screen low-latency tablet note editor with a minimalist Material 3 floating toolbar
- * and zoom HUD.
+ * Multi-page low-latency tablet note editor with Material 3 floating toolbars,
+ * vector page templates, page navigation, and lifecycle-aware auto-save.
  */
 @Composable
 fun EditorScreen(
+    viewModel: EditorViewModel,
+    onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: EditorViewModel = viewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showClearConfirmation by remember { mutableStateOf(false) }
+
+    // Immediately flush unsaved strokes when the app goes into background / ON_PAUSE.
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                viewModel.flushSaveImmediate()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         InkCanvasContainer(
+            pageId = uiState.currentPageId,
+            pageTemplate = uiState.currentTemplate,
             strokes = uiState.strokes,
             activeTool = uiState.selectedTool,
             activeBrush = uiState.activeBrush,
@@ -80,7 +110,20 @@ fun EditorScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Top-centered minimalist floating brush toolbar
+        // Top-start floating notebook header (Back + Title + Template Picker + Save Indicator)
+        NotebookHeaderPill(
+            title = uiState.notebookTitle,
+            currentTemplate = uiState.currentTemplate,
+            saveStatus = uiState.saveStatus,
+            onBack = onNavigateBack,
+            onSelectTemplate = viewModel::updateCurrentPageTemplate,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(top = 12.dp, start = 16.dp),
+        )
+
+        // Top-end / centered floating brush toolbar
         FloatingInkToolbar(
             uiState = uiState,
             onSelectTool = viewModel::selectTool,
@@ -94,9 +137,24 @@ fun EditorScreen(
                 }
             },
             modifier = Modifier
-                .align(Alignment.TopCenter)
+                .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = 12.dp, start = 16.dp, end = 16.dp),
+                .padding(top = 12.dp, end = 16.dp),
+        )
+
+        // Bottom-start multi-page navigation bar ("Page X / Y", Prev, Next, Add Page)
+        PageNavigationPill(
+            currentPageNumber = uiState.currentPageIndex + 1,
+            totalPages = uiState.totalPages,
+            canGoPrevious = uiState.canGoPreviousPage,
+            canGoNext = uiState.canGoNextPage,
+            onPreviousPage = viewModel::goToPreviousPage,
+            onNextPage = viewModel::goToNextPage,
+            onAddPage = viewModel::addNewPage,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(16.dp),
         )
 
         // Bottom-end Zoom indicator & Reset Zoom (100%) pill
@@ -137,6 +195,156 @@ fun EditorScreen(
 }
 
 @Composable
+private fun NotebookHeaderPill(
+    title: String,
+    currentTemplate: PageTemplate,
+    saveStatus: SaveStatus,
+    onBack: () -> Unit,
+    onSelectTemplate: (PageTemplate) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var templateMenuExpanded by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to Notebooks",
+                )
+            }
+
+            Text(
+                text = title.ifEmpty { "Notebook" },
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp),
+            )
+
+            Box {
+                IconButton(onClick = { templateMenuExpanded = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.GridOn,
+                        contentDescription = "Page Template (${currentTemplate.displayName})",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                DropdownMenu(
+                    expanded = templateMenuExpanded,
+                    onDismissRequest = { templateMenuExpanded = false },
+                ) {
+                    listOf(PageTemplate.BLANK, PageTemplate.RULED, PageTemplate.GRID).forEach { template ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (template == currentTemplate) {
+                                        "${template.displayName} ✓"
+                                    } else {
+                                        template.displayName
+                                    },
+                                )
+                            },
+                            onClick = {
+                                templateMenuExpanded = false
+                                onSelectTemplate(template)
+                            },
+                        )
+                    }
+                }
+            }
+
+            val statusLabel = when (saveStatus) {
+                SaveStatus.SAVED -> "Saved"
+                SaveStatus.SAVING -> "Saving…"
+                SaveStatus.UNSAVED -> "Edited"
+            }
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PageNavigationPill(
+    currentPageNumber: Int,
+    totalPages: Int,
+    canGoPrevious: Boolean,
+    canGoNext: Boolean,
+    onPreviousPage: () -> Unit,
+    onNextPage: () -> Unit,
+    onAddPage: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+        tonalElevation = 4.dp,
+        shadowElevation = 5.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            IconButton(
+                onClick = onPreviousPage,
+                enabled = canGoPrevious,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
+                    contentDescription = "Previous Page",
+                )
+            }
+
+            Text(
+                text = "Page $currentPageNumber / $totalPages",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
+
+            IconButton(
+                onClick = onNextPage,
+                enabled = canGoNext,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
+                    contentDescription = "Next Page",
+                )
+            }
+
+            ToolbarDivider()
+
+            IconButton(onClick = onAddPage) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Add New Page",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FloatingInkToolbar(
     uiState: EditorUiState,
     onSelectTool: (ToolType) -> Unit,
@@ -158,11 +366,10 @@ private fun FloatingInkToolbar(
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // Tool Toggles: Pen, Highlighter, Eraser
             ToolToggleButton(
                 icon = Icons.Rounded.Edit,
                 contentDescription = "Pressure Pen",
@@ -185,7 +392,6 @@ private fun FloatingInkToolbar(
 
             ToolbarDivider()
 
-            // Color Swatches: Black, Blue, Red, Green, Yellow
             InkColorPreset.entries.forEach { preset ->
                 ColorSwatchButton(
                     color = Color(preset.colorArgb),
@@ -197,7 +403,6 @@ private fun FloatingInkToolbar(
 
             ToolbarDivider()
 
-            // Stroke Thickness Presets: Fine, Medium, Thick
             StrokeWidthPreset.entries.forEach { widthPreset ->
                 StrokeWidthButton(
                     widthPreset = widthPreset,
@@ -209,7 +414,6 @@ private fun FloatingInkToolbar(
 
             ToolbarDivider()
 
-            // Undo, Redo, Clear Page
             IconButton(onClick = onUndo, enabled = uiState.canUndo) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Undo,

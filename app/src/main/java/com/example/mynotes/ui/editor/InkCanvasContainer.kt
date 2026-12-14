@@ -27,18 +27,25 @@ import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
+import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
+import com.example.mynotes.engine.ink.StrokeWidthPreset
+import kotlin.math.floor
 
 /**
  * 3-Layer Low-Latency Ink Canvas:
- * - Layer 1 (Background): Finger-only 2D pan & pinch-to-zoom container (`0.5x` .. `4.0x`) + paper dot grid.
+ * - Layer 1 (Background): Finger-only 2D pan & pinch-to-zoom container (`0.5x` .. `4.0x`) +
+ *   vector page template (`BLANK`, `RULED`, `GRID`).
  * - Layer 2 (Dry Ink): [FinishedStrokesView] using `CanvasStrokeRenderer` synced to the zoom/pan matrix.
  * - Layer 3 (Wet Ink): `InProgressStrokesView` receiving ONLY `TOOL_TYPE_STYLUS` / `TOOL_TYPE_ERASER`
  *   events (strict palm rejection) and supporting `BUTTON_STYLUS_PRIMARY` hold-to-erase.
  */
 @Composable
 fun InkCanvasContainer(
+    pageId: String,
+    pageTemplate: PageTemplate,
     strokes: List<Stroke>,
     activeTool: ToolType,
     activeBrush: Brush,
@@ -98,8 +105,9 @@ fun InkCanvasContainer(
                 }
             },
     ) {
-        // Layer 1 Visuals: Subtle paper dot grid synchronized with zoomScale & panOffset.
-        PaperGridBackground(
+        // Layer 1 Visuals: Vector paper background synced with zoomScale & panOffset.
+        PageTemplateBackground(
+            template = pageTemplate,
             zoomScale = zoomScale,
             panOffset = panOffset,
             modifier = Modifier.fillMaxSize(),
@@ -127,6 +135,7 @@ fun InkCanvasContainer(
             },
             update = { hostView ->
                 hostView.updateState(
+                    pageId = pageId,
                     strokes = strokes,
                     selectedTool = activeTool,
                     brush = activeBrush,
@@ -140,37 +149,90 @@ fun InkCanvasContainer(
 }
 
 /**
- * Draws a crisp, world-aligned dot grid that moves and scales seamlessly with finger pan/zoom.
+ * Renders crisp vector background templates (`BLANK`, `RULED`, `GRID`) synchronized to the
+ * current 2D zoom/pan matrix.
  */
 @Composable
-private fun PaperGridBackground(
+private fun PageTemplateBackground(
+    template: PageTemplate,
     zoomScale: Float,
     panOffset: Offset,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val baseSpacingWorld = 48f
-        val spacingPx = baseSpacingWorld * zoomScale
-        if (spacingPx < 10f) return@Canvas
-
-        val dotRadius = (1.6f * zoomScale).coerceIn(1f, 3.5f)
-        val dotColor = Color(0xFFD5D3CC)
-
-        val startX = ((panOffset.x % spacingPx) + spacingPx) % spacingPx
-        val startY = ((panOffset.y % spacingPx) + spacingPx) % spacingPx
-
-        var x = startX
-        while (x < size.width) {
-            var y = startY
-            while (y < size.height) {
-                drawCircle(
-                    color = dotColor,
-                    radius = dotRadius,
-                    center = Offset(x, y),
-                )
-                y += spacingPx
+        when (template) {
+            PageTemplate.BLANK, PageTemplate.PDF -> {
+                // Clean warm paper background without guide lines
             }
-            x += spacingPx
+
+            PageTemplate.RULED -> {
+                val lineSpacingWorld = 56f
+                val spacingPx = lineSpacingWorld * zoomScale
+                if (spacingPx >= 8f) {
+                    val lineStroke = (1.25f * zoomScale).coerceIn(1f, 3f)
+                    val ruledLineColor = Color(0xFFD0DCEB)
+
+                    val startY = ((panOffset.y % spacingPx) + spacingPx) % spacingPx
+                    var y = startY
+                    while (y < size.height) {
+                        drawLine(
+                            color = ruledLineColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = lineStroke,
+                        )
+                        y += spacingPx
+                    }
+
+                    // Classic college-ruled vertical margin line at world X = 128
+                    val marginX = 128f * zoomScale + panOffset.x
+                    if (marginX in 0f..size.width) {
+                        drawLine(
+                            color = Color(0xFFE7B9B9),
+                            start = Offset(marginX, 0f),
+                            end = Offset(marginX, size.height),
+                            strokeWidth = (1.6f * zoomScale).coerceIn(1f, 3.5f),
+                        )
+                    }
+                }
+            }
+
+            PageTemplate.GRID -> {
+                val cellWorld = 40f
+                val spacingPx = cellWorld * zoomScale
+                if (spacingPx >= 8f) {
+                    val minorStroke = (1.0f * zoomScale).coerceIn(0.8f, 2.2f)
+                    val majorStroke = (1.5f * zoomScale).coerceIn(1.2f, 3.0f)
+                    val minorColor = Color(0xFFE1DFD6)
+                    val majorColor = Color(0xFFCBC8BC)
+
+                    val firstWorldCol = floor(-panOffset.x / spacingPx).toInt()
+                    val lastWorldCol = floor((size.width - panOffset.x) / spacingPx).toInt()
+                    for (col in firstWorldCol..lastWorldCol) {
+                        val x = col * spacingPx + panOffset.x
+                        val isMajor = col % 5 == 0
+                        drawLine(
+                            color = if (isMajor) majorColor else minorColor,
+                            start = Offset(x, 0f),
+                            end = Offset(x, size.height),
+                            strokeWidth = if (isMajor) majorStroke else minorStroke,
+                        )
+                    }
+
+                    val firstWorldRow = floor(-panOffset.y / spacingPx).toInt()
+                    val lastWorldRow = floor((size.height - panOffset.y) / spacingPx).toInt()
+                    for (row in firstWorldRow..lastWorldRow) {
+                        val y = row * spacingPx + panOffset.y
+                        val isMajor = row % 5 == 0
+                        drawLine(
+                            color = if (isMajor) majorColor else minorColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = if (isMajor) majorStroke else minorStroke,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -187,12 +249,13 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private val viewToWorldMatrix = Matrix()
     private val tempPoint = FloatArray(2)
 
+    private var boundPageId: String = ""
     private var currentZoomScale: Float = 1f
     private var currentSelectedTool: ToolType = ToolType.PEN
     private var currentBrush: Brush = InkToolManager.createBrush(
         toolType = ToolType.PEN,
-        colorPreset = com.example.mynotes.engine.ink.InkColorPreset.BLACK,
-        widthPreset = com.example.mynotes.engine.ink.StrokeWidthPreset.MEDIUM,
+        colorPreset = InkColorPreset.BLACK,
+        widthPreset = StrokeWidthPreset.MEDIUM,
     )
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
@@ -233,6 +296,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     fun updateState(
+        pageId: String,
         strokes: List<Stroke>,
         selectedTool: ToolType,
         brush: Brush,
@@ -240,6 +304,15 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         panOffsetX: Float,
         panOffsetY: Float,
     ) {
+        if (boundPageId != pageId) {
+            boundPageId = pageId
+            activeStrokeId = null
+            activePointerId = MotionEvent.INVALID_POINTER_ID
+            isErasingGesture = false
+            inProgressStrokesView.cancelUnfinishedStrokes()
+            finishedStrokesView.updateEraserCursor(visible = false)
+        }
+
         currentSelectedTool = selectedTool
         currentBrush = brush
         currentZoomScale = zoomScale
@@ -289,8 +362,6 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val pointerIndex = event.actionIndex
-                // Strict Palm Rejection: only stylus or hardware eraser may draw or erase.
-                // Finger events return false so they pass cleanly to Compose's 2D pan/zoom layer.
                 if (!isStylusOrEraser(event, pointerIndex)) {
                     return false
                 }
@@ -320,8 +391,6 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                // If a stylus stroke is already active, swallow secondary palm/finger touches
-                // so resting the palm never interrupts drawing or triggers panning.
                 return activePointerId != MotionEvent.INVALID_POINTER_ID
             }
 
@@ -333,7 +402,6 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 val hwEraser = isHardwareEraserActive(event, pointerIndex)
                 reportTempEraser(hwEraser)
 
-                // Support pressing S Pen side button mid-stroke to switch seamlessly to eraser.
                 if (!isErasingGesture && hwEraser) {
                     activeStrokeId?.let { id ->
                         inProgressStrokesView.cancelStroke(id, event)

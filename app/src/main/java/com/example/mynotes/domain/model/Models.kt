@@ -13,52 +13,46 @@ enum class ToolType {
 /**
  * Background page template options for a note page.
  */
-enum class PageTemplate {
-    BLANK,
-    RULED,
-    GRID,
-    PDF,
+enum class PageTemplate(val displayName: String) {
+    BLANK("Blank"),
+    RULED("Ruled"),
+    GRID("Grid"),
+    PDF("PDF"),
 }
 
 /**
  * Domain model representing a notebook containing ordered note pages.
  */
 data class Notebook(
-    val id: Long = 0L,
-    val folderId: Long? = null,
+    val id: String,
     val title: String,
-    val coverColorArgb: Int,
-    val createdAtEpochMs: Long,
-    val updatedAtEpochMs: Long,
+    val coverColor: Int,
+    val defaultTemplate: PageTemplate = PageTemplate.RULED,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val pageCount: Int = 0,
 )
 
 /**
  * Domain model representing a single page inside a notebook.
  */
 data class NotePage(
-    val id: Long = 0L,
-    val notebookId: Long,
+    val id: String,
+    val notebookId: String,
     val pageIndex: Int,
-    val template: PageTemplate = PageTemplate.BLANK,
+    val templateType: PageTemplate = PageTemplate.BLANK,
     val strokeFilePath: String,
     val pdfAssetPath: String? = null,
     val pdfPageIndex: Int? = null,
-    val widthPx: Int = DEFAULT_PAGE_WIDTH_PX,
-    val heightPx: Int = DEFAULT_PAGE_HEIGHT_PX,
-    val updatedAtEpochMs: Long,
-) {
-    companion object {
-        const val DEFAULT_PAGE_WIDTH_PX = 1654
-        const val DEFAULT_PAGE_HEIGHT_PX = 2339
-    }
-}
+    val updatedAt: Long,
+)
 
 /**
- * Movable/editable recognized LaTeX block rendered on top of a page canvas.
+ * Movable/editable recognized LaTeX block rendered on top of a page canvas (Phase 4).
  */
 data class MathBlock(
-    val id: Long = 0L,
-    val pageId: Long,
+    val id: String,
+    val pageId: String,
     val latex: String,
     val x: Float,
     val y: Float,

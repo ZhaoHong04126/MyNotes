@@ -3,15 +3,29 @@ package com.example.mynotes.ui.editor
 import androidx.compose.ui.geometry.Offset
 import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.StrokeWidthPreset
 
+enum class SaveStatus {
+    SAVED,
+    SAVING,
+    UNSAVED,
+}
+
 /**
- * Immutable UI state for the Phase 2 note editor canvas and floating toolbar.
+ * Immutable UI state for the multi-page offline note editor canvas and floating toolbars.
  */
 data class EditorUiState(
+    val notebookTitle: String = "",
+    val currentPageId: String = "",
+    val currentPageIndex: Int = 0,
+    val totalPages: Int = 1,
+    val currentTemplate: PageTemplate = PageTemplate.BLANK,
+    val isLoadingPage: Boolean = true,
+    val saveStatus: SaveStatus = SaveStatus.SAVED,
     val strokes: List<Stroke> = emptyList(),
     val selectedTool: ToolType = ToolType.PEN,
     val isTempEraserActive: Boolean = false,
@@ -27,6 +41,12 @@ data class EditorUiState(
 
     val isZoomOrPanModified: Boolean
         get() = zoomScale != 1f || panOffset != Offset.Zero
+
+    val canGoPreviousPage: Boolean
+        get() = currentPageIndex > 0 && !isLoadingPage
+
+    val canGoNextPage: Boolean
+        get() = currentPageIndex + 1 < totalPages && !isLoadingPage
 
     val activeBrush: Brush
         get() = InkToolManager.createBrush(

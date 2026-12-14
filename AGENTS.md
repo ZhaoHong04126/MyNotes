@@ -59,11 +59,11 @@ com.example.mynotes/
 - [x] Verify compilation and unit tests for undo/redo & eraser logic.
 
 ### Phase 3: Local Persistence (Room + Ink Storage)
-- [ ] Implement Room entities (`FolderEntity`, `NotebookEntity`, `PageEntity`, `MathBlockEntity`), DAOs, and `MyNotesDatabase`.
-- [ ] Implement `InkStrokeFileStore` using `androidx.ink:ink-storage` to serialize/deserialize `Stroke` lists to binary files per page in `context.filesDir`.
-- [ ] Auto-save strokes on stroke completion (debounced) and lifecycle pause.
-- [ ] Build Notebook Home screen, Page Grid screen, blank/ruled/grid page templates, and Compose Navigation to Editor.
-- [ ] Verify compilation and Room schema/DAO tests.
+- [x] Implement Room entities (`NotebookEntity`, `PageEntity`), DAOs, and `AppDatabase`.
+- [x] Implement `InkFileStorage` using `androidx.ink:ink-storage` to serialize/deserialize `Stroke` lists to binary files per page in `context.filesDir` with atomic `.tmp` + rename writes.
+- [x] Auto-save strokes on stroke completion (debounced ~500ms), page switch, back navigation, and lifecycle `ON_PAUSE`.
+- [x] Build Notebook Home screen (`HomeScreen`), multi-page editor controls, blank/ruled/grid page templates, and Compose Navigation to Editor.
+- [x] Verify compilation, Room schema export, and unit tests.
 
 ### Phase 4: Lasso Selection & Offline Math OCR Integration
 - [ ] Implement Lasso selection mode using `androidx.ink.geometry` polygon/parallelogram intersection queries.

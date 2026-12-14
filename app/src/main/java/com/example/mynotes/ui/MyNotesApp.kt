@@ -3,14 +3,80 @@ package com.example.mynotes.ui
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.mynotes.MyNotesApplication
 import com.example.mynotes.ui.editor.EditorScreen
+import com.example.mynotes.ui.editor.EditorViewModel
+import com.example.mynotes.ui.home.HomeScreen
+import com.example.mynotes.ui.home.HomeViewModel
+
+private object AppRoutes {
+    const val HOME = "home"
+    const val EDITOR = "editor/{notebookId}/{initialPageIndex}"
+
+    fun editor(notebookId: String, initialPageIndex: Int = 0): String =
+        "editor/$notebookId/$initialPageIndex"
+}
 
 /**
- * Root Compose entry point for MyNotes.
- * Phase 2 boots directly into the low-latency S Pen [EditorScreen] MVP;
- * Phase 3 adds Notebook Home and Page Grid navigation around it.
+ * Root Compose navigation host wiring the Notebookshelf [HomeScreen] and multi-page [EditorScreen].
  */
 @Composable
 fun MyNotesApp() {
-    EditorScreen(modifier = Modifier.fillMaxSize())
+    val context = LocalContext.current
+    val app = context.applicationContext as MyNotesApplication
+    val navController = rememberNavController()
+
+    NavHost(
+        navController = navController,
+        startDestination = AppRoutes.HOME,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        composable(route = AppRoutes.HOME) {
+            val homeViewModel: HomeViewModel = viewModel(
+                factory = HomeViewModel.provideFactory(app.notebookRepository),
+            )
+            HomeScreen(
+                viewModel = homeViewModel,
+                onOpenNotebook = { notebookId ->
+                    navController.navigate(AppRoutes.editor(notebookId, 0))
+                },
+            )
+        }
+
+        composable(
+            route = AppRoutes.EDITOR,
+            arguments = listOf(
+                navArgument("notebookId") { type = NavType.StringType },
+                navArgument("initialPageIndex") {
+                    type = NavType.IntType
+                    defaultValue = 0
+                },
+            ),
+        ) { backStackEntry ->
+            val notebookId = backStackEntry.arguments?.getString("notebookId") ?: return@composable
+            val initialPageIndex = backStackEntry.arguments?.getInt("initialPageIndex") ?: 0
+            val editorViewModel: EditorViewModel = viewModel(
+                factory = EditorViewModel.provideFactory(
+                    notebookId = notebookId,
+                    initialPageIndex = initialPageIndex,
+                    repository = app.notebookRepository,
+                    persistenceScope = app.applicationScope,
+                ),
+            )
+            EditorScreen(
+                viewModel = editorViewModel,
+                onNavigateBack = {
+                    editorViewModel.flushSaveImmediate()
+                    navController.popBackStack()
+                },
+            )
+        }
+    }
 }
