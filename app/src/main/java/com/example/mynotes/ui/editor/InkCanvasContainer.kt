@@ -32,13 +32,17 @@ import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.StrokeWidthPreset
+import com.example.mynotes.engine.ink.WorldBounds
+import com.example.mynotes.engine.ink.WorldPoint
 import kotlin.math.floor
+import kotlin.math.hypot
 
 /**
  * 3-Layer Low-Latency Ink Canvas:
  * - Layer 1 (Background): Finger-only 2D pan & pinch-to-zoom container (`0.5x` .. `4.0x`) +
  *   vector page template (`BLANK`, `RULED`, `GRID`).
- * - Layer 2 (Dry Ink): [FinishedStrokesView] using `CanvasStrokeRenderer` synced to the zoom/pan matrix.
+ * - Layer 2 (Dry Ink): [FinishedStrokesView] using `CanvasStrokeRenderer` synced to the zoom/pan matrix,
+ *   plus dashed Lasso loop and selection bounding box highlight.
  * - Layer 3 (Wet Ink): `InProgressStrokesView` receiving ONLY `TOOL_TYPE_STYLUS` / `TOOL_TYPE_ERASER`
  *   events (strict palm rejection) and supporting `BUTTON_STYLUS_PRIMARY` hold-to-erase.
  */
@@ -47,6 +51,8 @@ fun InkCanvasContainer(
     pageId: String,
     pageTemplate: PageTemplate,
     strokes: List<Stroke>,
+    selectedStrokeIndices: Set<Int>,
+    selectionBoundsWorld: WorldBounds?,
     activeTool: ToolType,
     activeBrush: Brush,
     zoomScale: Float,
@@ -57,6 +63,9 @@ fun InkCanvasContainer(
     onEraseSegment: (startX: Float, startY: Float, endX: Float, endY: Float, radiusWorld: Float) -> Unit,
     onEraseDragEnded: () -> Unit,
     onTempEraserChanged: (Boolean) -> Unit,
+    onLassoCompleted: (List<WorldPoint>) -> Unit,
+    onClearSelection: () -> Unit,
+    onMoveSelectedStrokes: (dxWorld: Float, dyWorld: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val latestOnTransform by rememberUpdatedState(onTransformGesture)
@@ -65,13 +74,15 @@ fun InkCanvasContainer(
     val latestOnEraseSegment by rememberUpdatedState(onEraseSegment)
     val latestOnEraseEnded by rememberUpdatedState(onEraseDragEnded)
     val latestOnTempEraser by rememberUpdatedState(onTempEraserChanged)
+    val latestOnLassoCompleted by rememberUpdatedState(onLassoCompleted)
+    val latestOnClearSelection by rememberUpdatedState(onClearSelection)
+    val latestOnMoveSelected by rememberUpdatedState(onMoveSelectedStrokes)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFFFAF9F5))
             // Layer 1 Gesture Handler: strictly processes PointerType.Touch (finger) for 2D pan/zoom.
-            // Stylus and Eraser events are never consumed here.
             .pointerInput(Unit) {
                 awaitEachGesture {
                     while (true) {
@@ -86,7 +97,6 @@ fun InkCanvasContainer(
                             it.type == PointerType.Stylus || it.type == PointerType.Eraser
                         }
                         if (hasStylus) {
-                            // Palm rejection: ignore finger/palm touches whenever stylus is active.
                             continue
                         }
 
@@ -105,7 +115,6 @@ fun InkCanvasContainer(
                 }
             },
     ) {
-        // Layer 1 Visuals: Vector paper background synced with zoomScale & panOffset.
         PageTemplateBackground(
             template = pageTemplate,
             zoomScale = zoomScale,
@@ -113,7 +122,6 @@ fun InkCanvasContainer(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Layers 2 & 3: FinishedStrokesView (Dry Ink) + InProgressStrokesView (Wet Ink)
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
@@ -131,12 +139,17 @@ fun InkCanvasContainer(
                     }
                     onEraseEndCallback = { latestOnEraseEnded() }
                     onTempEraserChangedCallback = { active -> latestOnTempEraser(active) }
+                    onLassoCompletedCallback = { polygon -> latestOnLassoCompleted(polygon) }
+                    onClearSelectionCallback = { latestOnClearSelection() }
+                    onMoveSelectedStrokesCallback = { dx, dy -> latestOnMoveSelected(dx, dy) }
                 }
             },
             update = { hostView ->
                 hostView.updateState(
                     pageId = pageId,
                     strokes = strokes,
+                    selectedStrokeIndices = selectedStrokeIndices,
+                    selectionBoundsWorld = selectionBoundsWorld,
                     selectedTool = activeTool,
                     brush = activeBrush,
                     zoomScale = zoomScale,
@@ -148,10 +161,6 @@ fun InkCanvasContainer(
     }
 }
 
-/**
- * Renders crisp vector background templates (`BLANK`, `RULED`, `GRID`) synchronized to the
- * current 2D zoom/pan matrix.
- */
 @Composable
 private fun PageTemplateBackground(
     template: PageTemplate,
@@ -161,9 +170,7 @@ private fun PageTemplateBackground(
 ) {
     Canvas(modifier = modifier) {
         when (template) {
-            PageTemplate.BLANK, PageTemplate.PDF -> {
-                // Clean warm paper background without guide lines
-            }
+            PageTemplate.BLANK, PageTemplate.PDF -> Unit
 
             PageTemplate.RULED -> {
                 val lineSpacingWorld = 56f
@@ -184,7 +191,6 @@ private fun PageTemplateBackground(
                         y += spacingPx
                     }
 
-                    // Classic college-ruled vertical margin line at world X = 128
                     val marginX = 128f * zoomScale + panOffset.x
                     if (marginX in 0f..size.width) {
                         drawLine(
@@ -237,9 +243,18 @@ private fun PageTemplateBackground(
     }
 }
 
+private enum class ActiveStylusGesture {
+    NONE,
+    DRAWING,
+    ERASING,
+    LASSO_DRAWING,
+    SELECTION_DRAGGING,
+}
+
 /**
  * Native View host stacking [FinishedStrokesView] (Layer 2) directly beneath
- * [InProgressStrokesView] (Layer 3), enforcing strict S Pen palm rejection and side-button erasing.
+ * [InProgressStrokesView] (Layer 3), enforcing strict S Pen palm rejection, side-button erasing,
+ * and Lasso polygon selection + drag-to-move.
  */
 internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private val finishedStrokesView = FinishedStrokesView(context)
@@ -252,6 +267,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private var boundPageId: String = ""
     private var currentZoomScale: Float = 1f
     private var currentSelectedTool: ToolType = ToolType.PEN
+    private var currentSelectionBoundsWorld: WorldBounds? = null
     private var currentBrush: Brush = InkToolManager.createBrush(
         toolType = ToolType.PEN,
         colorPreset = InkColorPreset.BLACK,
@@ -260,16 +276,26 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var activeStrokeId: InProgressStrokeId? = null
-    private var isErasingGesture: Boolean = false
+    private var activeGesture: ActiveStylusGesture = ActiveStylusGesture.NONE
+
     private var lastEraseWorldX: Float = 0f
     private var lastEraseWorldY: Float = 0f
     private var lastReportedTempEraser: Boolean = false
+
+    private val lassoPointsWorld = ArrayList<WorldPoint>(64)
+    private var selectionDragStartWorldX: Float = 0f
+    private var selectionDragStartWorldY: Float = 0f
+    private var selectionDragDeltaWorldX: Float = 0f
+    private var selectionDragDeltaWorldY: Float = 0f
 
     var onStrokesFinishedCallback: ((List<Stroke>) -> Unit)? = null
     var onEraseStartCallback: (() -> Unit)? = null
     var onEraseSegmentCallback: ((Float, Float, Float, Float, Float) -> Unit)? = null
     var onEraseEndCallback: (() -> Unit)? = null
     var onTempEraserChangedCallback: ((Boolean) -> Unit)? = null
+    var onLassoCompletedCallback: ((List<WorldPoint>) -> Unit)? = null
+    var onClearSelectionCallback: (() -> Unit)? = null
+    var onMoveSelectedStrokesCallback: ((Float, Float) -> Unit)? = null
 
     private val strokesFinishedListener = object : InProgressStrokesFinishedListener {
         override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
@@ -298,6 +324,8 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     fun updateState(
         pageId: String,
         strokes: List<Stroke>,
+        selectedStrokeIndices: Set<Int>,
+        selectionBoundsWorld: WorldBounds?,
         selectedTool: ToolType,
         brush: Brush,
         zoomScale: Float,
@@ -306,16 +334,17 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     ) {
         if (boundPageId != pageId) {
             boundPageId = pageId
-            activeStrokeId = null
-            activePointerId = MotionEvent.INVALID_POINTER_ID
-            isErasingGesture = false
+            resetGestureState()
             inProgressStrokesView.cancelUnfinishedStrokes()
             finishedStrokesView.updateEraserCursor(visible = false)
+            finishedStrokesView.updateActiveLassoPolygon(emptyList())
+            finishedStrokesView.updateSelectionDragOffset(0f, 0f)
         }
 
         currentSelectedTool = selectedTool
         currentBrush = brush
         currentZoomScale = zoomScale
+        currentSelectionBoundsWorld = selectionBoundsWorld
 
         viewToWorldMatrix.reset()
         viewToWorldMatrix.setTranslate(-panOffsetX, -panOffsetY)
@@ -323,6 +352,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
 
         finishedStrokesView.setWorldToViewTransform(zoomScale, panOffsetX, panOffsetY)
         finishedStrokesView.setStrokes(strokes)
+        finishedStrokesView.updateSelectionState(selectedStrokeIndices, selectionBoundsWorld)
     }
 
     override fun onDetachedFromWindow() {
@@ -373,19 +403,53 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 val hwEraser = isHardwareEraserActive(event, pointerIndex)
                 reportTempEraser(hwEraser)
 
-                val shouldErase = hwEraser || currentSelectedTool == ToolType.ERASER
-                if (shouldErase) {
-                    beginErasingAt(event.getX(pointerIndex), event.getY(pointerIndex))
-                } else {
-                    isErasingGesture = false
-                    finishedStrokesView.updateEraserCursor(visible = false)
-                    activeStrokeId = inProgressStrokesView.startStroke(
-                        event = event,
-                        pointerId = activePointerId,
-                        brush = currentBrush,
-                        motionEventToWorldTransform = viewToWorldMatrix,
-                        strokeToWorldTransform = identityMatrix,
-                    )
+                val viewX = event.getX(pointerIndex)
+                val viewY = event.getY(pointerIndex)
+
+                when {
+                    hwEraser || currentSelectedTool == ToolType.ERASER -> {
+                        if (currentSelectionBoundsWorld != null) {
+                            onClearSelectionCallback?.invoke()
+                        }
+                        beginErasingAt(viewX, viewY)
+                    }
+
+                    currentSelectedTool == ToolType.LASSO -> {
+                        val (worldX, worldY) = mapViewToWorld(viewX, viewY)
+                        val bounds = currentSelectionBoundsWorld
+                        val hitPaddingWorld = 18f / currentZoomScale
+                        if (bounds != null && bounds.contains(worldX, worldY, padding = hitPaddingWorld)) {
+                            activeGesture = ActiveStylusGesture.SELECTION_DRAGGING
+                            selectionDragStartWorldX = worldX
+                            selectionDragStartWorldY = worldY
+                            selectionDragDeltaWorldX = 0f
+                            selectionDragDeltaWorldY = 0f
+                            finishedStrokesView.updateSelectionDragOffset(0f, 0f)
+                        } else {
+                            if (bounds != null) {
+                                onClearSelectionCallback?.invoke()
+                            }
+                            activeGesture = ActiveStylusGesture.LASSO_DRAWING
+                            lassoPointsWorld.clear()
+                            lassoPointsWorld.add(WorldPoint(worldX, worldY))
+                            finishedStrokesView.updateActiveLassoPolygon(lassoPointsWorld.toList())
+                        }
+                    }
+
+                    else -> {
+                        if (currentSelectionBoundsWorld != null) {
+                            onClearSelectionCallback?.invoke()
+                        }
+                        activeGesture = ActiveStylusGesture.DRAWING
+                        finishedStrokesView.updateEraserCursor(visible = false)
+                        activeStrokeId = inProgressStrokesView.startStroke(
+                            event = event,
+                            pointerId = activePointerId,
+                            brush = currentBrush,
+                            motionEventToWorldTransform = viewToWorldMatrix,
+                            strokeToWorldTransform = identityMatrix,
+                        )
+                    }
                 }
                 return true
             }
@@ -402,7 +466,8 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 val hwEraser = isHardwareEraserActive(event, pointerIndex)
                 reportTempEraser(hwEraser)
 
-                if (!isErasingGesture && hwEraser) {
+                // Support pressing S Pen side button mid-stroke to switch seamlessly to eraser
+                if (activeGesture == ActiveStylusGesture.DRAWING && hwEraser) {
                     activeStrokeId?.let { id ->
                         inProgressStrokesView.cancelStroke(id, event)
                     }
@@ -411,17 +476,51 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                     return true
                 }
 
-                if (isErasingGesture) {
-                    processEraserMove(event, pointerIndex)
-                } else {
-                    activeStrokeId?.let { id ->
-                        inProgressStrokesView.addToStroke(
-                            event = event,
-                            pointerId = activePointerId,
-                            strokeId = id,
-                            prediction = null,
+                when (activeGesture) {
+                    ActiveStylusGesture.ERASING -> processEraserMove(event, pointerIndex)
+
+                    ActiveStylusGesture.DRAWING -> {
+                        activeStrokeId?.let { id ->
+                            inProgressStrokesView.addToStroke(
+                                event = event,
+                                pointerId = activePointerId,
+                                strokeId = id,
+                                prediction = null,
+                            )
+                        }
+                    }
+
+                    ActiveStylusGesture.LASSO_DRAWING -> {
+                        val minDistWorld = 4f / currentZoomScale
+                        for (h in 0 until event.historySize) {
+                            appendLassoPoint(
+                                event.getHistoricalX(pointerIndex, h),
+                                event.getHistoricalY(pointerIndex, h),
+                                minDistWorld,
+                            )
+                        }
+                        appendLassoPoint(
+                            event.getX(pointerIndex),
+                            event.getY(pointerIndex),
+                            minDistWorld,
+                        )
+                        finishedStrokesView.updateActiveLassoPolygon(lassoPointsWorld.toList())
+                    }
+
+                    ActiveStylusGesture.SELECTION_DRAGGING -> {
+                        val (worldX, worldY) = mapViewToWorld(
+                            event.getX(pointerIndex),
+                            event.getY(pointerIndex),
+                        )
+                        selectionDragDeltaWorldX = worldX - selectionDragStartWorldX
+                        selectionDragDeltaWorldY = worldY - selectionDragStartWorldY
+                        finishedStrokesView.updateSelectionDragOffset(
+                            selectionDragDeltaWorldX,
+                            selectionDragDeltaWorldY,
                         )
                     }
+
+                    ActiveStylusGesture.NONE -> Unit
                 }
                 return true
             }
@@ -435,20 +534,49 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                     return true
                 }
 
-                if (isErasingGesture) {
-                    processEraserMove(event, pointerIndex)
-                    endErasing()
-                } else {
-                    activeStrokeId?.let { id ->
-                        inProgressStrokesView.finishStroke(
-                            event = event,
-                            pointerId = activePointerId,
-                            strokeId = id,
-                        )
+                when (activeGesture) {
+                    ActiveStylusGesture.ERASING -> {
+                        processEraserMove(event, pointerIndex)
+                        endErasing()
                     }
-                    activeStrokeId = null
+
+                    ActiveStylusGesture.DRAWING -> {
+                        activeStrokeId?.let { id ->
+                            inProgressStrokesView.finishStroke(
+                                event = event,
+                                pointerId = activePointerId,
+                                strokeId = id,
+                            )
+                        }
+                        activeStrokeId = null
+                    }
+
+                    ActiveStylusGesture.LASSO_DRAWING -> {
+                        val polygon = lassoPointsWorld.toList()
+                        lassoPointsWorld.clear()
+                        finishedStrokesView.updateActiveLassoPolygon(emptyList())
+                        if (polygon.size >= 3) {
+                            onLassoCompletedCallback?.invoke(polygon)
+                        } else {
+                            onClearSelectionCallback?.invoke()
+                        }
+                    }
+
+                    ActiveStylusGesture.SELECTION_DRAGGING -> {
+                        val dx = selectionDragDeltaWorldX
+                        val dy = selectionDragDeltaWorldY
+                        selectionDragDeltaWorldX = 0f
+                        selectionDragDeltaWorldY = 0f
+                        finishedStrokesView.updateSelectionDragOffset(0f, 0f)
+                        if (hypot(dx, dy) > 1.5f) {
+                            onMoveSelectedStrokesCallback?.invoke(dx, dy)
+                        }
+                    }
+
+                    ActiveStylusGesture.NONE -> Unit
                 }
 
+                activeGesture = ActiveStylusGesture.NONE
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 reportTempEraser(isHardwareEraserActive(event, pointerIndex))
                 parent?.requestDisallowInterceptTouchEvent(false)
@@ -457,15 +585,26 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
 
             MotionEvent.ACTION_CANCEL -> {
                 if (activePointerId == MotionEvent.INVALID_POINTER_ID) return false
-                if (isErasingGesture) {
-                    endErasing()
-                } else {
-                    activeStrokeId?.let { id ->
-                        inProgressStrokesView.cancelStroke(id, event)
+                when (activeGesture) {
+                    ActiveStylusGesture.ERASING -> endErasing()
+                    ActiveStylusGesture.DRAWING -> {
+                        activeStrokeId?.let { id ->
+                            inProgressStrokesView.cancelStroke(id, event)
+                        }
+                        activeStrokeId = null
                     }
-                    activeStrokeId = null
+                    ActiveStylusGesture.LASSO_DRAWING -> {
+                        lassoPointsWorld.clear()
+                        finishedStrokesView.updateActiveLassoPolygon(emptyList())
+                    }
+                    ActiveStylusGesture.SELECTION_DRAGGING -> {
+                        selectionDragDeltaWorldX = 0f
+                        selectionDragDeltaWorldY = 0f
+                        finishedStrokesView.updateSelectionDragOffset(0f, 0f)
+                    }
+                    ActiveStylusGesture.NONE -> Unit
                 }
-                activePointerId = MotionEvent.INVALID_POINTER_ID
+                resetGestureState()
                 reportTempEraser(false)
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
@@ -474,8 +613,25 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         return false
     }
 
+    private fun resetGestureState() {
+        activeGesture = ActiveStylusGesture.NONE
+        activeStrokeId = null
+        activePointerId = MotionEvent.INVALID_POINTER_ID
+        lassoPointsWorld.clear()
+        selectionDragDeltaWorldX = 0f
+        selectionDragDeltaWorldY = 0f
+    }
+
+    private fun appendLassoPoint(viewX: Float, viewY: Float, minDistWorld: Float) {
+        val (worldX, worldY) = mapViewToWorld(viewX, viewY)
+        val last = lassoPointsWorld.lastOrNull()
+        if (last == null || hypot(worldX - last.x, worldY - last.y) >= minDistWorld) {
+            lassoPointsWorld.add(WorldPoint(worldX, worldY))
+        }
+    }
+
     private fun beginErasingAt(viewX: Float, viewY: Float) {
-        isErasingGesture = true
+        activeGesture = ActiveStylusGesture.ERASING
         onEraseStartCallback?.invoke()
         val (worldX, worldY) = mapViewToWorld(viewX, viewY)
         lastEraseWorldX = worldX
@@ -517,7 +673,6 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     private fun endErasing() {
-        isErasingGesture = false
         finishedStrokesView.updateEraserCursor(visible = false)
         onEraseEndCallback?.invoke()
     }

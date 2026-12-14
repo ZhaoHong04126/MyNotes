@@ -66,11 +66,11 @@ com.example.mynotes/
 - [x] Verify compilation, Room schema export, and unit tests.
 
 ### Phase 4: Lasso Selection & Offline Math OCR Integration
-- [ ] Implement Lasso selection mode using `androidx.ink.geometry` polygon/parallelogram intersection queries.
-- [ ] Implement `StrokeBitmapRenderer` to render selected strokes onto a padded white-background off-screen `Bitmap`.
-- [ ] Implement `OnnxMathRecognizer` interface + ONNX Runtime implementation (loading from `assets/latex_ocr.onnx`) + mock fallback when model is missing.
-- [ ] Render recognized LaTeX via `JLatexMathDrawable` as movable/resizable/editable math blocks on the canvas (replace or place alongside original ink) and persist them.
-- [ ] Verify compilation and unit tests for OCR preprocessing & fallback.
+- [x] Implement Lasso selection mode (`LassoSelectionManager`) using `androidx.ink.geometry` bounding box + point-in-polygon queries, dashed selection loop, drag-to-move, and floating action bar.
+- [x] Implement `StrokeBitmapRenderer` to render selected strokes in high-contrast black-on-white onto a `24px`-padded, height-normalized (`128px`–`256px`) off-screen `Bitmap`.
+- [x] Implement `OnnxMathRecognizer` (`Pix2TextOnnxMathRecognizer`) loading Pix2Text MFR 1.5 encoder/decoder ONNX models and `tokenizer.json` from `assets/math_ocr/` with greedy autoregressive decoding + `MockMathRecognizer` fallback.
+- [x] Render recognized LaTeX via `JLatexMathDrawable` (`MathBlockOverlay`) as movable/editable/copyable math blocks on the canvas (undoable back to handwriting) and persist them via atomic `{pageId}.math.json`.
+- [x] Verify compilation and unit tests for lasso geometry, OCR preprocessing, tokenizer decoding, and MathBlock JSON persistence.
 
 ### Phase 5: PDF Import & Export
 - [ ] Implement PDF import using `PdfRenderer` (store local copy in app storage, render pages as high-DPI note page backgrounds).

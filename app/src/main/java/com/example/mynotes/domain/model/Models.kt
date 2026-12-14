@@ -48,7 +48,7 @@ data class NotePage(
 )
 
 /**
- * Movable/editable recognized LaTeX block rendered on top of a page canvas (Phase 4).
+ * Movable/editable recognized LaTeX block rendered on top of a page canvas in world coordinates.
  */
 data class MathBlock(
     val id: String,
@@ -56,6 +56,8 @@ data class MathBlock(
     val latex: String,
     val x: Float,
     val y: Float,
-    val scale: Float = 1f,
+    val width: Float,
+    val height: Float,
+    val fontSize: Float = 56f,
     val textColorArgb: Int = 0xFF1C1F26.toInt(),
 )

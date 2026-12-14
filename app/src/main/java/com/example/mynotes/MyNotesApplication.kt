@@ -3,16 +3,23 @@ package com.example.mynotes
 import android.app.Application
 import com.example.mynotes.data.local.AppDatabase
 import com.example.mynotes.data.local.InkFileStorage
+import com.example.mynotes.data.local.MathBlockFileStorage
+import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.StrokeFileStore
 import com.example.mynotes.data.repository.NotebookRepositoryImpl
+import com.example.mynotes.engine.ocr.OnnxMathRecognizer
+import com.example.mynotes.engine.ocr.Pix2TextOnnxMathRecognizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * Application entry point hosting app-wide offline persistence singletons
- * (Room database, atomic `androidx.ink.storage` binary file store, and repository).
+ * Application entry point hosting app-wide offline singletons:
+ * - Room database (`AppDatabase`)
+ * - Atomic `androidx.ink.storage` binary stroke store (`InkFileStorage`)
+ * - Atomic MathBlock JSON sidecar store (`MathBlockFileStorage`)
+ * - Offline Pix2Text MFR 1.5 ONNX recognizer (`Pix2TextOnnxMathRecognizer`)
  */
 class MyNotesApplication : Application() {
     val applicationScope: CoroutineScope by lazy {
@@ -27,10 +34,19 @@ class MyNotesApplication : Application() {
         InkFileStorage(this)
     }
 
+    val mathBlockFileStore: MathBlockFileStore by lazy {
+        MathBlockFileStorage(this)
+    }
+
     val notebookRepository: NotebookRepository by lazy {
         NotebookRepositoryImpl(
             database = database,
             strokeFileStore = strokeFileStore,
+            mathBlockFileStore = mathBlockFileStore,
         )
+    }
+
+    val mathRecognizer: OnnxMathRecognizer by lazy {
+        Pix2TextOnnxMathRecognizer(context = this)
     }
 }

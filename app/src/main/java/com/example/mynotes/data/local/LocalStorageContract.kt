@@ -1,6 +1,7 @@
 package com.example.mynotes.data.local
 
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.Notebook
 import com.example.mynotes.domain.model.PageTemplate
@@ -17,7 +18,17 @@ interface StrokeFileStore {
 }
 
 /**
- * Local offline repository backed by Room (SQLite) and [StrokeFileStore].
+ * Local JSON file store for per-page converted LaTeX [MathBlock] overlays
+ * (`context.filesDir/strokes/{pageId}.math.json`).
+ */
+interface MathBlockFileStore {
+    suspend fun loadMathBlocks(pageId: String): List<MathBlock>
+    suspend fun saveMathBlocks(pageId: String, blocks: List<MathBlock>)
+    suspend fun deleteMathBlocks(pageId: String)
+}
+
+/**
+ * Local offline repository backed by Room (SQLite), [StrokeFileStore], and [MathBlockFileStore].
  */
 interface NotebookRepository {
     fun observeNotebooks(): Flow<List<Notebook>>
@@ -39,4 +50,7 @@ interface NotebookRepository {
 
     suspend fun loadPageStrokes(page: NotePage): List<Stroke>
     suspend fun savePageStrokes(page: NotePage, strokes: List<Stroke>)
+
+    suspend fun loadPageMathBlocks(page: NotePage): List<MathBlock>
+    suspend fun savePageContent(page: NotePage, strokes: List<Stroke>, mathBlocks: List<MathBlock>)
 }

@@ -3,11 +3,13 @@ package com.example.mynotes.ui.editor
 import androidx.compose.ui.geometry.Offset
 import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.StrokeWidthPreset
+import com.example.mynotes.engine.ink.WorldBounds
 
 enum class SaveStatus {
     SAVED,
@@ -16,7 +18,17 @@ enum class SaveStatus {
 }
 
 /**
- * Immutable UI state for the multi-page offline note editor canvas and floating toolbars.
+ * Unified immutable snapshot stored in per-page [com.example.mynotes.engine.ink.UndoRedoManager]
+ * so converting handwritten strokes to a [MathBlock] can be cleanly undone back to handwriting.
+ */
+data class PageContentSnapshot(
+    val strokes: List<Stroke> = emptyList(),
+    val mathBlocks: List<MathBlock> = emptyList(),
+)
+
+/**
+ * Immutable UI state for the multi-page offline note editor canvas, Lasso selection,
+ * offline Math OCR, and floating toolbars.
  */
 data class EditorUiState(
     val notebookTitle: String = "",
@@ -27,6 +39,12 @@ data class EditorUiState(
     val isLoadingPage: Boolean = true,
     val saveStatus: SaveStatus = SaveStatus.SAVED,
     val strokes: List<Stroke> = emptyList(),
+    val mathBlocks: List<MathBlock> = emptyList(),
+    val selectedStrokeIndices: Set<Int> = emptySet(),
+    val selectionBoundsWorld: WorldBounds? = null,
+    val isRecognizingMath: Boolean = false,
+    val editingMathBlock: MathBlock? = null,
+    val statusMessage: String? = null,
     val selectedTool: ToolType = ToolType.PEN,
     val isTempEraserActive: Boolean = false,
     val selectedColor: InkColorPreset = InkColorPreset.BLACK,
@@ -38,6 +56,9 @@ data class EditorUiState(
 ) {
     val effectiveTool: ToolType
         get() = if (isTempEraserActive) ToolType.ERASER else selectedTool
+
+    val hasSelection: Boolean
+        get() = selectedStrokeIndices.isNotEmpty() && selectionBoundsWorld != null
 
     val isZoomOrPanModified: Boolean
         get() = zoomScale != 1f || panOffset != Offset.Zero

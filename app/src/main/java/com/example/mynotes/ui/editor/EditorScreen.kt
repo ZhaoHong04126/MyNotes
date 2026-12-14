@@ -7,11 +7,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,20 +32,27 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Functions
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,7 +62,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -66,8 +77,11 @@ import com.example.mynotes.engine.ink.StrokeWidthPreset
 import kotlin.math.roundToInt
 
 /**
- * Multi-page low-latency tablet note editor with Material 3 floating toolbars,
- * vector page templates, page navigation, and lifecycle-aware auto-save.
+ * Multi-page low-latency tablet note editor featuring:
+ * - Jetpack Ink S Pen canvas with strict palm rejection & side-button erasing
+ * - Lasso selection, drag-to-move, and offline Pix2Text ONNX Math-to-LaTeX conversion
+ * - Native `JLatexMathDrawable` math block overlay with tap-to-edit & copy
+ * - Vector page templates, page navigation, and lifecycle-aware auto-save
  */
 @Composable
 fun EditorScreen(
@@ -77,9 +91,15 @@ fun EditorScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val snackbarHostState = remember { SnackbarHostState() }
     var showClearConfirmation by remember { mutableStateOf(false) }
 
-    // Immediately flush unsaved strokes when the app goes into background / ON_PAUSE.
+    LaunchedEffect(uiState.statusMessage) {
+        val message = uiState.statusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.consumeStatusMessage()
+    }
+
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
@@ -92,11 +112,17 @@ fun EditorScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val viewportWidthPx = with(density) { maxWidth.toPx() }
+        val viewportHeightPx = with(density) { maxHeight.toPx() }
+
         InkCanvasContainer(
             pageId = uiState.currentPageId,
             pageTemplate = uiState.currentTemplate,
             strokes = uiState.strokes,
+            selectedStrokeIndices = uiState.selectedStrokeIndices,
+            selectionBoundsWorld = uiState.selectionBoundsWorld,
             activeTool = uiState.selectedTool,
             activeBrush = uiState.activeBrush,
             zoomScale = uiState.zoomScale,
@@ -107,10 +133,47 @@ fun EditorScreen(
             onEraseSegment = viewModel::onEraseSegment,
             onEraseDragEnded = viewModel::onEraseDragEnded,
             onTempEraserChanged = viewModel::onTempEraserChanged,
+            onLassoCompleted = viewModel::onLassoCompleted,
+            onClearSelection = viewModel::clearSelection,
+            onMoveSelectedStrokes = viewModel::moveSelectedStrokes,
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Top-start floating notebook header (Back + Title + Template Picker + Save Indicator)
+        // Native JLatexMath overlay layer synced with zoom/pan
+        MathBlockOverlayLayer(
+            mathBlocks = uiState.mathBlocks,
+            zoomScale = uiState.zoomScale,
+            panOffset = uiState.panOffset,
+            onTapMathBlock = viewModel::openMathBlockEditor,
+            onMoveMathBlock = viewModel::moveMathBlock,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // Floating Lasso Selection Action Menu positioned above the selected strokes' bounding box
+        uiState.selectionBoundsWorld?.takeIf { uiState.hasSelection }?.let { bounds ->
+            val menuApproxWidthPx = with(density) { 320.dp.toPx() }
+            val menuApproxHeightPx = with(density) { 52.dp.toPx() }
+            val topSafePx = with(density) { 88.dp.toPx() }
+            val marginPx = with(density) { 12.dp.toPx() }
+
+            val centerScreenX = ((bounds.left + bounds.right) * 0.5f) * uiState.zoomScale + uiState.panOffset.x
+            val topScreenY = bounds.top * uiState.zoomScale + uiState.panOffset.y
+
+            val clampedX = (centerScreenX - menuApproxWidthPx * 0.5f)
+                .coerceIn(marginPx, (viewportWidthPx - menuApproxWidthPx - marginPx).coerceAtLeast(marginPx))
+            val clampedY = (topScreenY - menuApproxHeightPx - marginPx)
+                .coerceIn(topSafePx, (viewportHeightPx - menuApproxHeightPx - topSafePx).coerceAtLeast(topSafePx))
+
+            LassoActionBar(
+                isRecognizing = uiState.isRecognizingMath,
+                onConvertToMath = viewModel::convertSelectedStrokesToMath,
+                onDelete = viewModel::deleteSelectedStrokes,
+                onDeselect = viewModel::clearSelection,
+                modifier = Modifier.offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) },
+            )
+        }
+
+        // Top-start floating notebook header
         NotebookHeaderPill(
             title = uiState.notebookTitle,
             currentTemplate = uiState.currentTemplate,
@@ -123,7 +186,7 @@ fun EditorScreen(
                 .padding(top = 12.dp, start = 16.dp),
         )
 
-        // Top-end / centered floating brush toolbar
+        // Top-end floating brush + lasso toolbar
         FloatingInkToolbar(
             uiState = uiState,
             onSelectTool = viewModel::selectTool,
@@ -132,7 +195,7 @@ fun EditorScreen(
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
             onRequestClearPage = {
-                if (uiState.strokes.isNotEmpty()) {
+                if (uiState.strokes.isNotEmpty() || uiState.mathBlocks.isNotEmpty()) {
                     showClearConfirmation = true
                 }
             },
@@ -142,7 +205,7 @@ fun EditorScreen(
                 .padding(top = 12.dp, end = 16.dp),
         )
 
-        // Bottom-start multi-page navigation bar ("Page X / Y", Prev, Next, Add Page)
+        // Bottom-start multi-page navigation bar
         PageNavigationPill(
             currentPageNumber = uiState.currentPageIndex + 1,
             totalPages = uiState.totalPages,
@@ -168,13 +231,34 @@ fun EditorScreen(
                 .navigationBarsPadding()
                 .padding(16.dp),
         )
+
+        // Bottom-center Snackbar for OCR status, copy confirmation, or error messages
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 72.dp, start = 24.dp, end = 24.dp),
+        )
+    }
+
+    uiState.editingMathBlock?.let { block ->
+        MathBlockEditDialog(
+            block = block,
+            onDismiss = viewModel::dismissMathBlockEditor,
+            onSaveLatex = viewModel::updateMathBlockLatex,
+            onDeleteBlock = viewModel::deleteMathBlock,
+            onCopiedToClipboard = {
+                viewModel.showStatusMessage("LaTeX copied to clipboard")
+            },
+        )
     }
 
     if (showClearConfirmation) {
         AlertDialog(
             onDismissRequest = { showClearConfirmation = false },
             title = { Text("Clear Page?") },
-            text = { Text("All strokes on this page will be cleared. You can still Undo this action.") },
+            text = { Text("All strokes and math blocks on this page will be cleared. You can still Undo this action.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -191,6 +275,75 @@ fun EditorScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun LassoActionBar(
+    isRecognizing: Boolean,
+    onConvertToMath: () -> Unit,
+    onDelete: () -> Unit,
+    onDeselect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextButton(
+                onClick = onConvertToMath,
+                enabled = !isRecognizing,
+            ) {
+                if (isRecognizing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Recognizing…")
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Functions,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Convert to Math (fx)")
+                }
+            }
+
+            ToolbarDivider()
+
+            IconButton(
+                onClick = onDelete,
+                enabled = !isRecognizing,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Delete Selected Strokes",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            IconButton(
+                onClick = onDeselect,
+                enabled = !isRecognizing,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Deselect",
+                )
+            }
+        }
     }
 }
 
@@ -230,7 +383,7 @@ private fun NotebookHeaderPill(
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 180.dp),
+                modifier = Modifier.widthIn(max = 160.dp),
             )
 
             Box {
@@ -389,6 +542,12 @@ private fun FloatingInkToolbar(
                 highlightAsTemp = uiState.isTempEraserActive,
                 onClick = { onSelectTool(ToolType.ERASER) },
             )
+            ToolToggleButton(
+                icon = Icons.Rounded.Gesture,
+                contentDescription = "Lasso Select & Math OCR",
+                selected = uiState.effectiveTool == ToolType.LASSO,
+                onClick = { onSelectTool(ToolType.LASSO) },
+            )
 
             ToolbarDivider()
 
@@ -396,7 +555,9 @@ private fun FloatingInkToolbar(
                 ColorSwatchButton(
                     color = Color(preset.colorArgb),
                     contentDescription = preset.displayName,
-                    selected = uiState.selectedColor == preset && uiState.effectiveTool != ToolType.ERASER,
+                    selected = uiState.selectedColor == preset &&
+                        uiState.effectiveTool != ToolType.ERASER &&
+                        uiState.effectiveTool != ToolType.LASSO,
                     onClick = { onSelectColor(preset) },
                 )
             }
@@ -428,7 +589,7 @@ private fun FloatingInkToolbar(
             }
             IconButton(
                 onClick = onRequestClearPage,
-                enabled = uiState.strokes.isNotEmpty(),
+                enabled = uiState.strokes.isNotEmpty() || uiState.mathBlocks.isNotEmpty(),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,

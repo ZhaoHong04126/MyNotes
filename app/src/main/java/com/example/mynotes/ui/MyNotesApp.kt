@@ -67,6 +67,7 @@ fun MyNotesApp() {
                     notebookId = notebookId,
                     initialPageIndex = initialPageIndex,
                     repository = app.notebookRepository,
+                    mathRecognizer = app.mathRecognizer,
                     persistenceScope = app.applicationScope,
                 ),
             )

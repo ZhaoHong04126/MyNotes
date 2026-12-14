@@ -3,11 +3,13 @@ package com.example.mynotes.data.repository
 import androidx.ink.strokes.Stroke
 import androidx.room.withTransaction
 import com.example.mynotes.data.local.AppDatabase
+import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookEntity
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookWithPageCount
 import com.example.mynotes.data.local.PageEntity
 import com.example.mynotes.data.local.StrokeFileStore
+import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.Notebook
 import com.example.mynotes.domain.model.PageTemplate
@@ -16,11 +18,13 @@ import kotlinx.coroutines.flow.map
 import java.util.UUID
 
 /**
- * Offline-first repository coordinating Room metadata persistence and per-page binary stroke files.
+ * Offline-first repository coordinating Room metadata persistence, per-page binary stroke files,
+ * and per-page MathBlock JSON sidecar files.
  */
 class NotebookRepositoryImpl(
     private val database: AppDatabase,
     private val strokeFileStore: StrokeFileStore,
+    private val mathBlockFileStore: MathBlockFileStore,
 ) : NotebookRepository {
 
     private val notebookDao = database.notebookDao()
@@ -92,6 +96,7 @@ class NotebookRepositoryImpl(
         notebookDao.deleteById(notebookId)
         pages.forEach { page ->
             strokeFileStore.deleteStrokes(page.strokeFilePath)
+            mathBlockFileStore.deleteMathBlocks(page.id)
         }
     }
 
@@ -126,7 +131,6 @@ class NotebookRepositoryImpl(
             pageDao.deleteById(pageId)
             val remaining = pageDao.getPagesForNotebook(notebookId)
             if (remaining.isEmpty()) {
-                // Keep at least 1 valid page in an open notebook
                 val replacementId = UUID.randomUUID().toString()
                 val notebook = notebookDao.getById(notebookId)
                 pageDao.insert(
@@ -149,6 +153,7 @@ class NotebookRepositoryImpl(
         }
 
         strokeFileStore.deleteStrokes(target.strokeFilePath)
+        mathBlockFileStore.deleteMathBlocks(target.id)
     }
 
     override suspend fun reorderPages(notebookId: String, orderedPageIds: List<String>) {
@@ -179,6 +184,23 @@ class NotebookRepositoryImpl(
 
     override suspend fun savePageStrokes(page: NotePage, strokes: List<Stroke>) {
         strokeFileStore.saveStrokes(page.strokeFilePath, strokes)
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            pageDao.touchUpdatedAt(page.id, now)
+            notebookDao.touchUpdatedAt(page.notebookId, now)
+        }
+    }
+
+    override suspend fun loadPageMathBlocks(page: NotePage): List<MathBlock> =
+        mathBlockFileStore.loadMathBlocks(page.id)
+
+    override suspend fun savePageContent(
+        page: NotePage,
+        strokes: List<Stroke>,
+        mathBlocks: List<MathBlock>,
+    ) {
+        strokeFileStore.saveStrokes(page.strokeFilePath, strokes)
+        mathBlockFileStore.saveMathBlocks(page.id, mathBlocks)
         val now = System.currentTimeMillis()
         database.withTransaction {
             pageDao.touchUpdatedAt(page.id, now)

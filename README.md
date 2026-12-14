@@ -81,7 +81,7 @@ app/src/main/java/com/example/mynotes/
 - [x] **離線 Math OCR 引擎核心**（Pix2Text MFR 1.5 ONNX 模型整合、`MathImagePreprocessor`、`ByteLevelBpeTokenizer`、`MathLatexPostProcessor`、`LatexDrawableRenderer` 與單元測試）
 - [x] **Phase 2：核心手寫畫布與 S Pen 處理（MVP）**（`InkCanvasContainer` 三層低延遲架構、`FinishedStrokesView`、`InProgressStrokesView`、嚴格防手掌誤觸、側鍵橡皮擦、`StrokeEraser`、`UndoRedoManager` 與懸浮工具列）
 - [x] **Phase 3：本機持久化（Room + `ink-storage`）與筆記本／頁面管理**（`AppDatabase`、`InkFileStorage` 原子二進位存取、`NotebookRepositoryImpl`、`HomeScreen` 書架、Compose Navigation、多頁切換、Blank／Ruled／Grid 背景範本與防抖／`ON_PAUSE` 自動存檔）
-- [ ] **Phase 4：套索選取、筆跡轉 Bitmap 與畫布 MathBlock 互動整合**
+- [x] **Phase 4：套索選取、筆跡轉 Bitmap 與畫布 MathBlock 互動整合**（`LassoSelectionManager` 虛線圈選／拖曳移動、`StrokeBitmapRenderer` 黑字白底正規化點陣化、`Pix2TextOnnxMathRecognizer` 離線辨識、`MathBlockOverlay` 原生 `JLatexMathDrawable` 顯示／編輯／複製與 `{pageId}.math.json` 原子持久化）
 - [ ] **Phase 5：PDF 匯入底圖與平面化 PDF 匯出**
 
 ---
