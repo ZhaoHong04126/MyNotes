@@ -406,6 +406,7 @@ class EditorViewModel(
 
     fun addNewPage() {
         viewModelScope.launch {
+            debouncedSaveJob?.cancel()
             persistActivePageSuspend()
             val newPage = repository.addPage(notebookId, template = activePage?.templateType)
             loadPageInternal(newPage, resetTransform = true)
@@ -415,6 +416,7 @@ class EditorViewModel(
     private fun switchToPage(targetPage: NotePage) {
         if (targetPage.id == activePage?.id) return
         viewModelScope.launch {
+            debouncedSaveJob?.cancel()
             persistActivePageSuspend()
             loadPageInternal(targetPage, resetTransform = true)
         }
@@ -483,15 +485,26 @@ class EditorViewModel(
         _uiState.update { it.copy(saveStatus = SaveStatus.SAVING) }
 
         persistenceScope.launch {
-            repository.savePageContent(page, strokesCopy, mathBlocksCopy)
-            if (activePage?.id == page.id && !hasUnsavedChanges) {
-                _uiState.update { it.copy(saveStatus = SaveStatus.SAVED) }
+            try {
+                repository.savePageContent(page, strokesCopy, mathBlocksCopy)
+                if (activePage?.id == page.id && !hasUnsavedChanges) {
+                    _uiState.update { it.copy(saveStatus = SaveStatus.SAVED) }
+                }
+            } catch (t: Throwable) {
+                if (activePage?.id == page.id) {
+                    hasUnsavedChanges = true
+                    _uiState.update {
+                        it.copy(
+                            saveStatus = SaveStatus.UNSAVED,
+                            statusMessage = "Auto-save failed: ${t.message ?: "I/O error"}",
+                        )
+                    }
+                }
             }
         }
     }
 
     private suspend fun persistActivePageSuspend() {
-        debouncedSaveJob?.cancel()
         val page = activePage ?: return
         if (!hasUnsavedChanges) return
 
@@ -500,8 +513,25 @@ class EditorViewModel(
         val mathBlocksCopy = snapshot.mathBlocks.toList()
         hasUnsavedChanges = false
         _uiState.update { it.copy(saveStatus = SaveStatus.SAVING) }
-        repository.savePageContent(page, strokesCopy, mathBlocksCopy)
-        _uiState.update { it.copy(saveStatus = SaveStatus.SAVED) }
+
+        try {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                repository.savePageContent(page, strokesCopy, mathBlocksCopy)
+            }
+            if (activePage?.id == page.id && !hasUnsavedChanges) {
+                _uiState.update { it.copy(saveStatus = SaveStatus.SAVED) }
+            }
+        } catch (t: Throwable) {
+            if (activePage?.id == page.id) {
+                hasUnsavedChanges = true
+                _uiState.update {
+                    it.copy(
+                        saveStatus = SaveStatus.UNSAVED,
+                        statusMessage = "Auto-save failed: ${t.message ?: "I/O error"}",
+                    )
+                }
+            }
+        }
     }
 
     private fun scheduleDebouncedAutoSave() {
