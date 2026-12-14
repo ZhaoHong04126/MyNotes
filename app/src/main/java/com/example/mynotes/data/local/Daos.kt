@@ -61,9 +61,15 @@ interface PageDao {
     @Query("UPDATE pages SET template_type = :templateType, updated_at = :updatedAt WHERE id = :pageId")
     suspend fun updateTemplate(pageId: String, templateType: PageTemplate, updatedAt: Long)
 
+    @Query("UPDATE pages SET is_bookmarked = :isBookmarked, updated_at = :updatedAt WHERE id = :pageId")
+    suspend fun updateBookmark(pageId: String, isBookmarked: Boolean, updatedAt: Long)
+
     @Query("UPDATE pages SET updated_at = :updatedAt WHERE id = :pageId")
     suspend fun touchUpdatedAt(pageId: String, updatedAt: Long)
 
     @Query("DELETE FROM pages WHERE id = :pageId")
     suspend fun deleteById(pageId: String)
+
+    @Query("DELETE FROM pages WHERE id IN (:pageIds)")
+    suspend fun deleteByIds(pageIds: List<String>)
 }

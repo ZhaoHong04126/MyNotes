@@ -127,4 +127,24 @@ class InkEngineUnitTest {
         assertEquals(centroid.x, screenAfter.x, 1e-3f)
         assertEquals(centroid.y, screenAfter.y, 1e-3f)
     }
+
+    @Test
+    fun documentLayoutMapsVerticalPagesAndVisibleRangeAccurately() {
+        assertEquals(0f, DocumentLayout.pageTopWorld(0), 1e-4f)
+        assertEquals(DocumentLayout.PAGE_STRIDE_WORLD, DocumentLayout.pageTopWorld(1), 1e-4f)
+
+        val worldPt = DocumentLayout.pageLocalToWorld(localX = 250f, localY = 300f, pageIndex = 2)
+        assertEquals(2, DocumentLayout.pageIndexForWorldY(worldPt.y, pageCount = 5))
+        val backToLocal = DocumentLayout.worldToPageLocal(worldPt.x, worldPt.y, pageIndex = 2)
+        assertEquals(250f, backToLocal.x, 1e-4f)
+        assertEquals(300f, backToLocal.y, 1e-4f)
+
+        val vp = DocumentLayout.viewportForPage(pageIndex = 3, viewportWidthPx = 1200f, scale = 1f)
+        assertEquals(3, DocumentLayout.activePageIndexForViewport(vp, viewportHeightPx = 900f, pageCount = 10))
+        val visible = DocumentLayout.visiblePageRange(vp, viewportHeightPx = 900f, pageCount = 10, prefetchMarginPages = 1)
+        assertTrue(3 in visible)
+        assertTrue(2 in visible)
+        assertTrue(4 in visible)
+        assertFalse(0 in visible)
+    }
 }

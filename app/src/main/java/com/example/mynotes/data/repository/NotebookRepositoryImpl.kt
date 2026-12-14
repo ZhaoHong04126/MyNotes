@@ -114,6 +114,46 @@ class NotebookRepositoryImpl(
                 pageIndex = nextIndex,
                 templateType = resolvedTemplate,
                 strokeFilePath = strokeFileStore.resolveStrokeFilePath(pageId),
+                isBookmarked = false,
+                updatedAt = now,
+            )
+            pageDao.insert(entity)
+            notebookDao.touchUpdatedAt(notebookId, now)
+            entity
+        }
+        return createdEntity.toDomain()
+    }
+
+    override suspend fun insertPageAfter(
+        notebookId: String,
+        afterPageIndex: Int,
+        template: PageTemplate?,
+    ): NotePage {
+        val now = System.currentTimeMillis()
+        val pageId = UUID.randomUUID().toString()
+        val notebook = notebookDao.getById(notebookId)
+        val resolvedTemplate = template ?: notebook?.defaultTemplate ?: PageTemplate.BLANK
+
+        val createdEntity = database.withTransaction {
+            val existing = pageDao.getPagesForNotebook(notebookId)
+            val insertIndex = (afterPageIndex + 1).coerceIn(0, existing.size)
+            val shifted = existing.map { page ->
+                if (page.pageIndex >= insertIndex) {
+                    page.copy(pageIndex = page.pageIndex + 1)
+                } else {
+                    page
+                }
+            }
+            if (shifted != existing) {
+                pageDao.updateAll(shifted)
+            }
+            val entity = PageEntity(
+                id = pageId,
+                notebookId = notebookId,
+                pageIndex = insertIndex,
+                templateType = resolvedTemplate,
+                strokeFilePath = strokeFileStore.resolveStrokeFilePath(pageId),
+                isBookmarked = false,
                 updatedAt = now,
             )
             pageDao.insert(entity)
@@ -124,11 +164,18 @@ class NotebookRepositoryImpl(
     }
 
     override suspend fun deletePage(notebookId: String, pageId: String) {
-        val target = pageDao.getById(pageId) ?: return
+        deletePages(notebookId, setOf(pageId))
+    }
+
+    override suspend fun deletePages(notebookId: String, pageIds: Set<String>) {
+        if (pageIds.isEmpty()) return
+        val existing = pageDao.getPagesForNotebook(notebookId)
+        val targets = existing.filter { it.id in pageIds }
+        if (targets.isEmpty()) return
         val now = System.currentTimeMillis()
 
         database.withTransaction {
-            pageDao.deleteById(pageId)
+            pageDao.deleteByIds(targets.map { it.id })
             val remaining = pageDao.getPagesForNotebook(notebookId)
             if (remaining.isEmpty()) {
                 val replacementId = UUID.randomUUID().toString()
@@ -140,6 +187,7 @@ class NotebookRepositoryImpl(
                         pageIndex = 0,
                         templateType = notebook?.defaultTemplate ?: PageTemplate.BLANK,
                         strokeFilePath = strokeFileStore.resolveStrokeFilePath(replacementId),
+                        isBookmarked = false,
                         updatedAt = now,
                     ),
                 )
@@ -152,8 +200,10 @@ class NotebookRepositoryImpl(
             notebookDao.touchUpdatedAt(notebookId, now)
         }
 
-        strokeFileStore.deleteStrokes(target.strokeFilePath)
-        mathBlockFileStore.deleteMathBlocks(target.id)
+        targets.forEach { target ->
+            strokeFileStore.deleteStrokes(target.strokeFilePath)
+            mathBlockFileStore.deleteMathBlocks(target.id)
+        }
     }
 
     override suspend fun reorderPages(notebookId: String, orderedPageIds: List<String>) {
@@ -175,6 +225,15 @@ class NotebookRepositoryImpl(
         val now = System.currentTimeMillis()
         database.withTransaction {
             pageDao.updateTemplate(pageId, template, now)
+            notebookDao.touchUpdatedAt(page.notebookId, now)
+        }
+    }
+
+    override suspend fun togglePageBookmark(pageId: String, isBookmarked: Boolean) {
+        val page = pageDao.getById(pageId) ?: return
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            pageDao.updateBookmark(pageId, isBookmarked, now)
             notebookDao.touchUpdatedAt(page.notebookId, now)
         }
     }
@@ -235,5 +294,6 @@ private fun PageEntity.toDomain(): NotePage = NotePage(
     pageIndex = pageIndex,
     templateType = templateType,
     strokeFilePath = strokeFilePath,
+    isBookmarked = isBookmarked,
     updatedAt = updatedAt,
 )

@@ -44,9 +44,17 @@ interface NotebookRepository {
     suspend fun deleteNotebook(notebookId: String)
 
     suspend fun addPage(notebookId: String, template: PageTemplate? = null): NotePage
+    suspend fun insertPageAfter(
+        notebookId: String,
+        afterPageIndex: Int,
+        template: PageTemplate? = null,
+    ): NotePage
+
     suspend fun deletePage(notebookId: String, pageId: String)
+    suspend fun deletePages(notebookId: String, pageIds: Set<String>)
     suspend fun reorderPages(notebookId: String, orderedPageIds: List<String>)
     suspend fun updatePageTemplate(pageId: String, template: PageTemplate)
+    suspend fun togglePageBookmark(pageId: String, isBookmarked: Boolean)
 
     suspend fun loadPageStrokes(page: NotePage): List<Stroke>
     suspend fun savePageStrokes(page: NotePage, strokes: List<Stroke>)

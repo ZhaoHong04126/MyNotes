@@ -1,5 +1,6 @@
 package com.example.mynotes.ui.editor
 
+import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.ink.strokes.Stroke
 import androidx.lifecycle.ViewModel
@@ -11,8 +12,10 @@ import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
+import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.LassoSelectionManager
+import com.example.mynotes.engine.ink.PageThumbnailCache
 import com.example.mynotes.engine.ink.StrokeEraser
 import com.example.mynotes.engine.ink.StrokeWidthPreset
 import com.example.mynotes.engine.ink.UndoRedoManager
@@ -22,6 +25,7 @@ import com.example.mynotes.engine.ocr.StrokeBitmapRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,8 +36,13 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
- * Multi-page Editor ViewModel managing strokes, MathBlocks, unified Undo/Redo history,
- * Lasso selection & translation, offline ONNX Math-to-LaTeX recognition, and atomic auto-save.
+ * Multi-page continuous-scroll Editor ViewModel managing:
+ * - Vertically stacked A4 document viewport & fit-to-width layout
+ * - Lazily loaded per-page strokes & MathBlocks with per-page Undo/Redo history
+ * - Async LRU-cached page thumbnails for the collapsible 2-column sidebar
+ * - Bookmarks, multi-page select mode (batch delete & reorder), and insert-after-current page
+ * - Debounced (~500ms) and lifecycle-safe atomic auto-save
+ * - Lasso selection & offline Pix2Text ONNX Math-to-LaTeX recognition
  */
 class EditorViewModel(
     private val notebookId: String,
@@ -43,14 +52,20 @@ class EditorViewModel(
     private val persistenceScope: CoroutineScope,
 ) : ViewModel() {
 
-    private val history = UndoRedoManager(initialState = PageContentSnapshot())
-    private var preEraseSnapshot: PageContentSnapshot? = null
+    private val historiesByPageId = HashMap<String, UndoRedoManager<PageContentSnapshot>>()
+    private val loadedPageIds = HashSet<String>()
+    private val loadingPageIds = HashSet<String>()
+    private val dirtyPageIds = LinkedHashSet<String>()
+    private val thumbnailCache = PageThumbnailCache()
 
-    private var pages: List<NotePage> = emptyList()
-    private var activePage: NotePage? = null
-    private var hasUnsavedChanges: Boolean = false
+    private var preErasePageId: String? = null
+    private var preEraseSnapshot: PageContentSnapshot? = null
     private var debouncedSaveJob: Job? = null
-    private var initialPageLoaded: Boolean = false
+
+    private var viewportWidthPx: Float = 0f
+    private var viewportHeightPx: Float = 0f
+    private var hasAppliedInitialViewport: Boolean = false
+    private var pendingScrollToPageIndex: Int? = initialPageIndex
 
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -66,40 +81,330 @@ class EditorViewModel(
         viewModelScope.launch {
             repository.observePages(notebookId).collect { latestPages ->
                 if (latestPages.isEmpty()) return@collect
-                pages = latestPages
 
-                if (!initialPageLoaded) {
-                    initialPageLoaded = true
-                    val targetIndex = initialPageIndex.coerceIn(0, latestPages.lastIndex)
-                    loadPageInternal(latestPages[targetIndex], resetTransform = true)
-                } else {
-                    val currentId = activePage?.id
-                    val refreshedCurrent = latestPages.firstOrNull { it.id == currentId }
-                    if (refreshedCurrent != null) {
-                        activePage = refreshedCurrent
-                        _uiState.update {
-                            it.copy(
-                                currentPageIndex = refreshedCurrent.pageIndex,
-                                totalPages = latestPages.size,
-                                currentTemplate = refreshedCurrent.templateType,
-                            )
-                        }
-                    } else {
-                        val fallbackIndex = _uiState.value.currentPageIndex.coerceIn(0, latestPages.lastIndex)
-                        loadPageInternal(latestPages[fallbackIndex], resetTransform = true)
-                    }
+                val validPageIds = latestPages.map { it.id }.toSet()
+                // Clean up stale caches for deleted pages
+                val removedIds = loadedPageIds.filter { it !in validPageIds }
+                removedIds.forEach { removedId ->
+                    loadedPageIds.remove(removedId)
+                    historiesByPageId.remove(removedId)
+                    dirtyPageIds.remove(removedId)
+                    thumbnailCache.invalidatePage(removedId)
                 }
+
+                val currentIdx = _uiState.value.currentPageIndex.coerceIn(0, latestPages.lastIndex)
+                val activeId = latestPages[currentIdx].id
+                val activeHistory = historiesByPageId[activeId]
+
+                _uiState.update { state ->
+                    state.copy(
+                        pages = latestPages,
+                        currentPageIndex = currentIdx,
+                        selectedPageIds = state.selectedPageIds.intersect(validPageIds),
+                        strokesByPageId = state.strokesByPageId.filterKeys { it in validPageIds },
+                        mathBlocksByPageId = state.mathBlocksByPageId.filterKeys { it in validPageIds },
+                        isLoadingInitialPages = false,
+                        canUndo = activeHistory?.canUndo ?: false,
+                        canRedo = activeHistory?.canRedo ?: false,
+                    )
+                }
+
+                applyInitialViewportIfReady(latestPages)
+                ensureVisiblePagesLoaded()
             }
         }
     }
+
+    // --- Viewport & Continuous Scroll ---
+
+    fun onViewportSizeChanged(widthPx: Float, heightPx: Float) {
+        if (widthPx <= 0f || heightPx <= 0f) return
+        val changed = viewportWidthPx != widthPx || viewportHeightPx != heightPx
+        viewportWidthPx = widthPx
+        viewportHeightPx = heightPx
+
+        val pages = _uiState.value.pages
+        if (!hasAppliedInitialViewport && pages.isNotEmpty()) {
+            applyInitialViewportIfReady(pages)
+        } else if (changed && pages.isNotEmpty()) {
+            // Re-center gracefully when sidebar toggles open/closed
+            val state = _uiState.value
+            val clamped = DocumentLayout.clampViewport(
+                viewport = state.viewport,
+                viewportWidthPx = widthPx,
+                viewportHeightPx = heightPx,
+                pageCount = pages.size,
+            )
+            _uiState.update { it.copy(viewport = clamped) }
+            ensureVisiblePagesLoaded()
+        }
+    }
+
+    private fun applyInitialViewportIfReady(pages: List<NotePage>) {
+        if (hasAppliedInitialViewport || viewportWidthPx <= 0f || pages.isEmpty()) return
+        hasAppliedInitialViewport = true
+        val targetIdx = (pendingScrollToPageIndex ?: 0).coerceIn(0, pages.lastIndex)
+        pendingScrollToPageIndex = null
+        val fitScale = DocumentLayout.fitWidthScale(viewportWidthPx)
+        val initialViewport = DocumentLayout.viewportForPage(
+            pageIndex = targetIdx,
+            viewportWidthPx = viewportWidthPx,
+            scale = fitScale,
+        )
+        _uiState.update {
+            it.copy(
+                currentPageIndex = targetIdx,
+                viewport = initialViewport,
+            )
+        }
+        ensureVisiblePagesLoaded()
+    }
+
+    fun onTransformGesture(centroid: Offset, pan: Offset, zoom: Float) {
+        val pages = _uiState.value.pages
+        if (pages.isEmpty()) return
+
+        _uiState.update { state ->
+            val raw = state.viewport.applyGesture(
+                centroid = centroid,
+                pan = pan,
+                zoom = zoom,
+                minScale = EditorUiState.MIN_ZOOM,
+                maxScale = EditorUiState.MAX_ZOOM,
+            )
+            val clamped = DocumentLayout.clampViewport(
+                viewport = raw,
+                viewportWidthPx = viewportWidthPx,
+                viewportHeightPx = viewportHeightPx,
+                pageCount = pages.size,
+            )
+            val activeIdx = if (viewportHeightPx > 0f) {
+                DocumentLayout.activePageIndexForViewport(clamped, viewportHeightPx, pages.size)
+            } else {
+                state.currentPageIndex
+            }
+            val activePageId = pages.getOrNull(activeIdx)?.id
+            val activeHistory = activePageId?.let { historiesByPageId[it] }
+            state.copy(
+                viewport = clamped,
+                currentPageIndex = activeIdx,
+                canUndo = activeHistory?.canUndo ?: false,
+                canRedo = activeHistory?.canRedo ?: false,
+            )
+        }
+        ensureVisiblePagesLoaded()
+    }
+
+    fun resetZoom() {
+        val state = _uiState.value
+        if (state.pages.isEmpty()) return
+        val fitScale = if (viewportWidthPx > 0f) DocumentLayout.fitWidthScale(viewportWidthPx) else 1f
+        val resetViewport = DocumentLayout.viewportForPage(
+            pageIndex = state.currentPageIndex,
+            viewportWidthPx = viewportWidthPx,
+            scale = fitScale,
+        )
+        _uiState.update { it.copy(viewport = resetViewport) }
+        ensureVisiblePagesLoaded()
+    }
+
+    fun scrollToPage(pageIndex: Int) {
+        val state = _uiState.value
+        if (state.pages.isEmpty()) return
+        val targetIndex = pageIndex.coerceIn(0, state.pages.lastIndex)
+        val targetViewport = DocumentLayout.viewportForPage(
+            pageIndex = targetIndex,
+            viewportWidthPx = viewportWidthPx,
+            scale = state.viewport.scale,
+        )
+        val targetPageId = state.pages[targetIndex].id
+        val history = historiesByPageId[targetPageId]
+        _uiState.update {
+            it.copy(
+                currentPageIndex = targetIndex,
+                viewport = targetViewport,
+                canUndo = history?.canUndo ?: false,
+                canRedo = history?.canRedo ?: false,
+            )
+        }
+        ensureVisiblePagesLoaded()
+    }
+
+    fun onActivePageTouched(pageIndex: Int) {
+        val state = _uiState.value
+        val clamped = pageIndex.coerceIn(0, (state.pages.size - 1).coerceAtLeast(0))
+        val targetPage = state.pages.getOrNull(clamped) ?: return
+        val history = historiesByPageId[targetPage.id]
+        if (state.currentPageIndex != clamped) {
+            _uiState.update {
+                it.copy(
+                    currentPageIndex = clamped,
+                    canUndo = history?.canUndo ?: false,
+                    canRedo = history?.canRedo ?: false,
+                )
+            }
+        }
+        ensurePageLoaded(targetPage)
+    }
+
+    // --- Sidebar & Page Management ---
+
+    fun toggleSidebar() {
+        _uiState.update { state ->
+            val opening = !state.isSidebarOpen
+            state.copy(
+                isSidebarOpen = opening,
+                isSelectMode = if (!opening) false else state.isSelectMode,
+                selectedPageIds = if (!opening) emptySet() else state.selectedPageIds,
+            )
+        }
+    }
+
+    fun toggleSelectMode() {
+        _uiState.update { state ->
+            val next = !state.isSelectMode
+            state.copy(
+                isSelectMode = next,
+                selectedPageIds = if (!next) emptySet() else state.selectedPageIds,
+            )
+        }
+    }
+
+    fun togglePageSelection(pageId: String) {
+        _uiState.update { state ->
+            val next = if (pageId in state.selectedPageIds) {
+                state.selectedPageIds - pageId
+            } else {
+                state.selectedPageIds + pageId
+            }
+            state.copy(selectedPageIds = next)
+        }
+    }
+
+    fun toggleBookmarkFilter() {
+        _uiState.update { it.copy(isBookmarkFilterActive = !it.isBookmarkFilterActive) }
+    }
+
+    fun togglePageBookmark(pageId: String, currentlyBookmarked: Boolean) {
+        viewModelScope.launch {
+            repository.togglePageBookmark(pageId, !currentlyBookmarked)
+        }
+    }
+
+    fun addPageAfterCurrent() {
+        val state = _uiState.value
+        val afterIndex = state.currentPageIndex
+        val template = state.currentTemplate
+        viewModelScope.launch {
+            debouncedSaveJob?.cancel()
+            persistDirtyPagesSuspend()
+            val newPage = repository.insertPageAfter(
+                notebookId = notebookId,
+                afterPageIndex = afterIndex,
+                template = template,
+            )
+            // Pre-populate empty snapshot so user can write immediately
+            loadedPageIds.add(newPage.id)
+            historiesByPageId[newPage.id] = UndoRedoManager(PageContentSnapshot())
+            _uiState.update { s ->
+                s.copy(
+                    strokesByPageId = s.strokesByPageId + (newPage.id to emptyList()),
+                    mathBlocksByPageId = s.mathBlocksByPageId + (newPage.id to emptyList()),
+                )
+            }
+            scrollToPage(newPage.pageIndex)
+        }
+    }
+
+    fun deleteSelectedPages() {
+        val selected = _uiState.value.selectedPageIds
+        if (selected.isEmpty()) return
+        viewModelScope.launch {
+            debouncedSaveJob?.cancel()
+            persistDirtyPagesSuspend()
+            repository.deletePages(notebookId, selected)
+            _uiState.update {
+                it.copy(
+                    isSelectMode = false,
+                    selectedPageIds = emptySet(),
+                    selectionPageId = null,
+                    selectedStrokeIndices = emptySet(),
+                    selectionBoundsLocal = null,
+                )
+            }
+        }
+    }
+
+    fun moveSelectedPageUp() {
+        moveSelectedPageBy(-1)
+    }
+
+    fun moveSelectedPageDown() {
+        moveSelectedPageBy(+1)
+    }
+
+    private fun moveSelectedPageBy(delta: Int) {
+        val state = _uiState.value
+        val targetId = state.selectedPageIds.singleOrNull() ?: return
+        val pages = state.pages
+        val currentIdx = pages.indexOfFirst { it.id == targetId }
+        val newIdx = currentIdx + delta
+        if (currentIdx < 0 || newIdx !in pages.indices) return
+
+        val mutableOrder = pages.map { it.id }.toMutableList()
+        val moved = mutableOrder.removeAt(currentIdx)
+        mutableOrder.add(newIdx, moved)
+
+        viewModelScope.launch {
+            repository.reorderPages(notebookId, mutableOrder)
+        }
+    }
+
+    fun updateCurrentPageTemplate(template: PageTemplate) {
+        val page = _uiState.value.currentPage ?: return
+        if (page.templateType == template) return
+        thumbnailCache.invalidatePage(page.id)
+        viewModelScope.launch {
+            repository.updatePageTemplate(page.id, template)
+            bumpThumbnailRevision(page.id)
+        }
+    }
+
+    /**
+     * Loads or renders an async cached A4 thumbnail for [page] without blocking the main thread.
+     */
+    suspend fun loadThumbnail(page: NotePage): Bitmap? {
+        val revision = _uiState.value.thumbnailRevisions[page.id] ?: 0L
+        thumbnailCache.getCached(page, revision)?.let { return it }
+
+        val strokes: List<Stroke>
+        val mathBlocks: List<MathBlock>
+        if (page.id in loadedPageIds) {
+            val state = _uiState.value
+            strokes = state.strokesByPageId[page.id].orEmpty()
+            mathBlocks = state.mathBlocksByPageId[page.id].orEmpty()
+        } else {
+            strokes = repository.loadPageStrokes(page)
+            mathBlocks = repository.loadPageMathBlocks(page)
+        }
+        return thumbnailCache.getOrRender(
+            page = page,
+            strokes = strokes,
+            mathBlocks = mathBlocks,
+            revision = revision,
+        )
+    }
+
+    // --- Tool Selection ---
 
     fun selectTool(tool: ToolType) {
         _uiState.update { state ->
             val clearSel = tool != ToolType.LASSO
             state.copy(
                 selectedTool = tool,
+                selectionPageId = if (clearSel) null else state.selectionPageId,
                 selectedStrokeIndices = if (clearSel) emptySet() else state.selectedStrokeIndices,
-                selectionBoundsWorld = if (clearSel) null else state.selectionBoundsWorld,
+                selectionBoundsLocal = if (clearSel) null else state.selectionBoundsLocal,
             )
         }
     }
@@ -114,8 +419,9 @@ class EditorViewModel(
             state.copy(
                 selectedColor = color,
                 selectedTool = nextTool,
+                selectionPageId = null,
                 selectedStrokeIndices = emptySet(),
-                selectionBoundsWorld = null,
+                selectionBoundsLocal = null,
             )
         }
     }
@@ -130,24 +436,33 @@ class EditorViewModel(
         }
     }
 
-    fun onStrokesFinished(newlyFinished: List<Stroke>) {
-        if (newlyFinished.isEmpty() || activePage == null) return
-        val current = history.currentState
-        val updated = history.commit(current.copy(strokes = current.strokes + newlyFinished))
-        syncHistoryState(updated, markDirty = true, clearSelection = true)
+    // --- Drawing & Erasing ---
+
+    fun onStrokesFinished(pageId: String, newlyFinished: List<Stroke>) {
+        if (newlyFinished.isEmpty() || pageId.isEmpty()) return
+        val history = getOrCreateHistory(pageId)
+        val updated = history.commit(
+            history.currentState.copy(strokes = history.currentState.strokes + newlyFinished),
+        )
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
     }
 
-    fun onEraseDragStarted() {
-        preEraseSnapshot = history.currentState
+    fun onEraseDragStarted(pageId: String) {
+        if (pageId.isEmpty()) return
+        preErasePageId = pageId
+        preEraseSnapshot = getOrCreateHistory(pageId).currentState
     }
 
     fun onEraseSegment(
+        pageId: String,
         startX: Float,
         startY: Float,
         endX: Float,
         endY: Float,
         radiusWorld: Float,
     ) {
+        if (pageId.isEmpty()) return
+        val history = getOrCreateHistory(pageId)
         val current = history.currentState
         val remaining = StrokeEraser.eraseIntersectingStrokes(
             strokes = current.strokes,
@@ -160,89 +475,100 @@ class EditorViewModel(
         if (remaining !== current.strokes) {
             val transient = current.copy(strokes = remaining)
             history.updateTransient(transient)
-            _uiState.update {
-                it.copy(
-                    strokes = remaining,
+            _uiState.update { state ->
+                state.copy(
+                    strokesByPageId = state.strokesByPageId + (pageId to remaining),
+                    selectionPageId = null,
                     selectedStrokeIndices = emptySet(),
-                    selectionBoundsWorld = null,
+                    selectionBoundsLocal = null,
                     saveStatus = SaveStatus.UNSAVED,
                 )
             }
         }
     }
 
-    fun onEraseDragEnded() {
+    fun onEraseDragEnded(pageId: String) {
         val snapshot = preEraseSnapshot ?: return
+        val targetPageId = preErasePageId ?: pageId
         preEraseSnapshot = null
+        preErasePageId = null
+
+        val history = getOrCreateHistory(targetPageId)
         val changed = snapshot != history.currentState
         val finalContent = history.commitFromSnapshot(snapshot, history.currentState)
-        syncHistoryState(finalContent, markDirty = changed, clearSelection = true)
+        applyPageSnapshot(targetPageId, finalContent, markDirty = changed, clearSelection = true)
     }
 
-    // --- Lasso Selection Actions ---
+    // --- Lasso Selection & Math OCR ---
 
-    fun onLassoCompleted(polygonWorld: List<WorldPoint>) {
-        val currentStrokes = history.currentState.strokes
-        val selected = LassoSelectionManager.findSelectedStrokeIndices(currentStrokes, polygonWorld)
-        val bounds = LassoSelectionManager.computeUnionBounds(currentStrokes, selected)
+    fun onLassoCompleted(pageId: String, polygonLocal: List<WorldPoint>) {
+        val strokes = getOrCreateHistory(pageId).currentState.strokes
+        val selected = LassoSelectionManager.findSelectedStrokeIndices(strokes, polygonLocal)
+        val bounds = LassoSelectionManager.computeUnionBounds(strokes, selected)
         _uiState.update {
             it.copy(
+                selectionPageId = if (selected.isNotEmpty() && bounds != null) pageId else null,
                 selectedStrokeIndices = selected,
-                selectionBoundsWorld = bounds,
+                selectionBoundsLocal = bounds,
             )
         }
     }
 
     fun clearSelection() {
         _uiState.update {
-            if (it.selectedStrokeIndices.isEmpty() && it.selectionBoundsWorld == null) {
+            if (it.selectionPageId == null && it.selectedStrokeIndices.isEmpty()) {
                 it
             } else {
-                it.copy(selectedStrokeIndices = emptySet(), selectionBoundsWorld = null)
+                it.copy(
+                    selectionPageId = null,
+                    selectedStrokeIndices = emptySet(),
+                    selectionBoundsLocal = null,
+                )
             }
         }
     }
 
-    fun moveSelectedStrokes(dxWorld: Float, dyWorld: Float) {
-        val selected = _uiState.value.selectedStrokeIndices
+    fun moveSelectedStrokes(dxLocal: Float, dyLocal: Float) {
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        val selected = state.selectedStrokeIndices
         if (selected.isEmpty()) return
 
+        val history = getOrCreateHistory(pageId)
         val current = history.currentState
         val translatedStrokes = LassoSelectionManager.translateSelectedStrokes(
             strokes = current.strokes,
             selectedIndices = selected,
-            dx = dxWorld,
-            dy = dyWorld,
+            dx = dxLocal,
+            dy = dyLocal,
         )
         val updatedBounds = LassoSelectionManager.computeUnionBounds(translatedStrokes, selected)
         val updated = history.commit(current.copy(strokes = translatedStrokes))
-        syncHistoryState(updated, markDirty = true, clearSelection = false)
-        _uiState.update { it.copy(selectionBoundsWorld = updatedBounds) }
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
+        _uiState.update { it.copy(selectionBoundsLocal = updatedBounds) }
     }
 
     fun deleteSelectedStrokes() {
-        val selected = _uiState.value.selectedStrokeIndices
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        val selected = state.selectedStrokeIndices
         if (selected.isEmpty()) return
 
+        val history = getOrCreateHistory(pageId)
         val current = history.currentState
         val remaining = current.strokes.filterIndexed { index, _ -> index !in selected }
         val updated = history.commit(current.copy(strokes = remaining))
-        syncHistoryState(updated, markDirty = true, clearSelection = true)
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
     }
 
-    /**
-     * Executes the offline Lasso -> Bitmap -> Pix2Text ONNX -> JLatexMath pipeline:
-     * 1. Renders selected strokes as high-contrast black-on-white bitmap with 24px padding
-     * 2. Runs offline ONNX encoder + autoregressive decoder via [OnnxMathRecognizer]
-     * 3. Replaces selected strokes with a [MathBlock] in a single undoable history commit
-     */
     fun convertSelectedStrokesToMath() {
         val state = _uiState.value
-        val page = activePage ?: return
+        val pageId = state.selectionPageId ?: return
         val selectedIndices = state.selectedStrokeIndices
-        val bounds = state.selectionBoundsWorld ?: return
+        val bounds = state.selectionBoundsLocal ?: return
         if (selectedIndices.isEmpty() || state.isRecognizingMath) return
 
+        val history = getOrCreateHistory(pageId)
         val currentSnapshot = history.currentState
         val selectedStrokes = selectedIndices.sorted().mapNotNull { currentSnapshot.strokes.getOrNull(it) }
         if (selectedStrokes.isEmpty()) return
@@ -278,7 +604,7 @@ class EditorViewModel(
                 val blockHeight = bounds.height.coerceAtLeast(64f)
                 val newMathBlock = MathBlock(
                     id = UUID.randomUUID().toString(),
-                    pageId = page.id,
+                    pageId = pageId,
                     latex = result.latex,
                     x = bounds.left,
                     y = bounds.top,
@@ -293,7 +619,7 @@ class EditorViewModel(
                         mathBlocks = currentSnapshot.mathBlocks + newMathBlock,
                     ),
                 )
-                syncHistoryState(updatedSnapshot, markDirty = true, clearSelection = true)
+                applyPageSnapshot(pageId, updatedSnapshot, markDirty = true, clearSelection = true)
 
                 val infoMsg = if (result.usedMockFallback) {
                     "Converted using offline mock fallback (ONNX model unavailable)."
@@ -328,31 +654,37 @@ class EditorViewModel(
     }
 
     fun updateMathBlockLatex(blockId: String, updatedLatex: String) {
+        val block = _uiState.value.editingMathBlock ?: return
         val clean = updatedLatex.trim()
         if (clean.isEmpty()) return
+
+        val history = getOrCreateHistory(block.pageId)
         val current = history.currentState
-        val updatedBlocks = current.mathBlocks.map { block ->
-            if (block.id == blockId) block.copy(latex = clean) else block
+        val updatedBlocks = current.mathBlocks.map {
+            if (it.id == blockId) it.copy(latex = clean) else it
         }
         val updated = history.commit(current.copy(mathBlocks = updatedBlocks))
-        syncHistoryState(updated, markDirty = true, clearSelection = false)
+        applyPageSnapshot(block.pageId, updated, markDirty = true, clearSelection = false)
         _uiState.update { it.copy(editingMathBlock = null) }
     }
 
-    fun moveMathBlock(blockId: String, newWorldX: Float, newWorldY: Float) {
+    fun moveMathBlock(pageId: String, blockId: String, newLocalX: Float, newLocalY: Float) {
+        val history = getOrCreateHistory(pageId)
         val current = history.currentState
-        val updatedBlocks = current.mathBlocks.map { block ->
-            if (block.id == blockId) block.copy(x = newWorldX, y = newWorldY) else block
+        val updatedBlocks = current.mathBlocks.map {
+            if (it.id == blockId) it.copy(x = newLocalX, y = newLocalY) else it
         }
         val updated = history.commit(current.copy(mathBlocks = updatedBlocks))
-        syncHistoryState(updated, markDirty = true, clearSelection = false)
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
     }
 
     fun deleteMathBlock(blockId: String) {
+        val block = _uiState.value.editingMathBlock ?: return
+        val history = getOrCreateHistory(block.pageId)
         val current = history.currentState
         val updatedBlocks = current.mathBlocks.filterNot { it.id == blockId }
         val updated = history.commit(current.copy(mathBlocks = updatedBlocks))
-        syncHistoryState(updated, markDirty = true, clearSelection = false)
+        applyPageSnapshot(block.pageId, updated, markDirty = true, clearSelection = false)
         _uiState.update { it.copy(editingMathBlock = null) }
     }
 
@@ -364,166 +696,163 @@ class EditorViewModel(
         _uiState.update { it.copy(statusMessage = null) }
     }
 
-    // --- Undo / Redo / Clear ---
+    // --- Undo / Redo / Clear Current Page ---
 
     fun undo() {
+        val pageId = _uiState.value.currentPageId
+        if (pageId.isEmpty()) return
+        val history = getOrCreateHistory(pageId)
         val previous = history.undo() ?: return
-        syncHistoryState(previous, markDirty = true, clearSelection = true)
+        applyPageSnapshot(pageId, previous, markDirty = true, clearSelection = true)
     }
 
     fun redo() {
+        val pageId = _uiState.value.currentPageId
+        if (pageId.isEmpty()) return
+        val history = getOrCreateHistory(pageId)
         val next = history.redo() ?: return
-        syncHistoryState(next, markDirty = true, clearSelection = true)
+        applyPageSnapshot(pageId, next, markDirty = true, clearSelection = true)
     }
 
-    fun clearPage() {
+    fun clearCurrentPage() {
+        val pageId = _uiState.value.currentPageId
+        if (pageId.isEmpty()) return
+        val history = getOrCreateHistory(pageId)
         val current = history.currentState
         if (current.strokes.isEmpty() && current.mathBlocks.isEmpty()) return
         val cleared = history.commit(PageContentSnapshot())
-        syncHistoryState(cleared, markDirty = true, clearSelection = true)
+        applyPageSnapshot(pageId, cleared, markDirty = true, clearSelection = true)
     }
 
-    // --- Page & Template Management ---
+    // --- Lazy Page Loading & Auto-Save ---
 
-    fun updateCurrentPageTemplate(template: PageTemplate) {
-        val page = activePage ?: return
-        if (page.templateType == template) return
-        viewModelScope.launch {
-            repository.updatePageTemplate(page.id, template)
+    private fun ensureVisiblePagesLoaded() {
+        val state = _uiState.value
+        val pages = state.pages
+        if (pages.isEmpty()) return
+        val range = if (viewportHeightPx > 0f) {
+            DocumentLayout.visiblePageRange(
+                viewport = state.viewport,
+                viewportHeightPx = viewportHeightPx,
+                pageCount = pages.size,
+                prefetchMarginPages = 1,
+            )
+        } else {
+            val idx = state.currentPageIndex.coerceIn(0, pages.lastIndex)
+            idx..idx
+        }
+        for (idx in range) {
+            pages.getOrNull(idx)?.let(::ensurePageLoaded)
         }
     }
 
-    fun goToPreviousPage() {
-        val prevIndex = _uiState.value.currentPageIndex - 1
-        if (prevIndex < 0 || prevIndex >= pages.size) return
-        switchToPage(pages[prevIndex])
-    }
-
-    fun goToNextPage() {
-        val nextIndex = _uiState.value.currentPageIndex + 1
-        if (nextIndex < 0 || nextIndex >= pages.size) return
-        switchToPage(pages[nextIndex])
-    }
-
-    fun addNewPage() {
+    private fun ensurePageLoaded(page: NotePage) {
+        if (page.id in loadedPageIds || page.id in loadingPageIds) return
+        loadingPageIds.add(page.id)
         viewModelScope.launch {
-            debouncedSaveJob?.cancel()
-            persistActivePageSuspend()
-            val newPage = repository.addPage(notebookId, template = activePage?.templateType)
-            loadPageInternal(newPage, resetTransform = true)
+            try {
+                val strokes = repository.loadPageStrokes(page)
+                val mathBlocks = repository.loadPageMathBlocks(page)
+                loadedPageIds.add(page.id)
+                val snapshot = PageContentSnapshot(strokes = strokes, mathBlocks = mathBlocks)
+                if (page.id !in historiesByPageId) {
+                    historiesByPageId[page.id] = UndoRedoManager(snapshot)
+                }
+                _uiState.update { state ->
+                    val activeHistory = historiesByPageId[state.currentPageId]
+                    state.copy(
+                        strokesByPageId = state.strokesByPageId + (page.id to strokes),
+                        mathBlocksByPageId = state.mathBlocksByPageId + (page.id to mathBlocks),
+                        canUndo = activeHistory?.canUndo ?: state.canUndo,
+                        canRedo = activeHistory?.canRedo ?: state.canRedo,
+                    )
+                }
+            } finally {
+                loadingPageIds.remove(page.id)
+            }
         }
     }
 
-    private fun switchToPage(targetPage: NotePage) {
-        if (targetPage.id == activePage?.id) return
-        viewModelScope.launch {
-            debouncedSaveJob?.cancel()
-            persistActivePageSuspend()
-            loadPageInternal(targetPage, resetTransform = true)
-        }
-    }
-
-    private suspend fun loadPageInternal(targetPage: NotePage, resetTransform: Boolean) {
-        debouncedSaveJob?.cancel()
-        preEraseSnapshot = null
-        hasUnsavedChanges = false
-
-        _uiState.update {
-            it.copy(
-                currentPageId = targetPage.id,
-                currentPageIndex = targetPage.pageIndex,
-                totalPages = pages.size.coerceAtLeast(targetPage.pageIndex + 1),
-                currentTemplate = targetPage.templateType,
-                isLoadingPage = true,
-                strokes = emptyList(),
-                mathBlocks = emptyList(),
-                selectedStrokeIndices = emptySet(),
-                selectionBoundsWorld = null,
-                editingMathBlock = null,
-                canUndo = false,
-                canRedo = false,
-                saveStatus = SaveStatus.SAVED,
-                viewport = if (resetTransform) CanvasViewportTransform() else it.viewport,
+    private fun getOrCreateHistory(pageId: String): UndoRedoManager<PageContentSnapshot> =
+        historiesByPageId.getOrPut(pageId) {
+            val state = _uiState.value
+            UndoRedoManager(
+                PageContentSnapshot(
+                    strokes = state.strokesByPageId[pageId].orEmpty(),
+                    mathBlocks = state.mathBlocksByPageId[pageId].orEmpty(),
+                ),
             )
         }
 
-        val loadedStrokes = repository.loadPageStrokes(targetPage)
-        val loadedMathBlocks = repository.loadPageMathBlocks(targetPage)
-        val loadedSnapshot = PageContentSnapshot(
-            strokes = loadedStrokes,
-            mathBlocks = loadedMathBlocks,
-        )
+    private fun applyPageSnapshot(
+        pageId: String,
+        snapshot: PageContentSnapshot,
+        markDirty: Boolean,
+        clearSelection: Boolean,
+    ) {
+        if (markDirty) {
+            dirtyPageIds.add(pageId)
+            thumbnailCache.invalidatePage(pageId)
+        }
+        val activePageId = _uiState.value.currentPageId
+        val activeHistory = historiesByPageId[activePageId]
 
-        activePage = targetPage
-        history.reset(loadedSnapshot)
-
-        _uiState.update {
-            it.copy(
-                currentPageId = targetPage.id,
-                currentPageIndex = targetPage.pageIndex,
-                totalPages = pages.size.coerceAtLeast(targetPage.pageIndex + 1),
-                currentTemplate = targetPage.templateType,
-                isLoadingPage = false,
-                strokes = loadedStrokes,
-                mathBlocks = loadedMathBlocks,
-                canUndo = false,
-                canRedo = false,
-                saveStatus = SaveStatus.SAVED,
+        _uiState.update { state ->
+            val nextRev = (state.thumbnailRevisions[pageId] ?: 0L) + if (markDirty) 1L else 0L
+            state.copy(
+                strokesByPageId = state.strokesByPageId + (pageId to snapshot.strokes),
+                mathBlocksByPageId = state.mathBlocksByPageId + (pageId to snapshot.mathBlocks),
+                thumbnailRevisions = if (markDirty) {
+                    state.thumbnailRevisions + (pageId to nextRev)
+                } else {
+                    state.thumbnailRevisions
+                },
+                selectionPageId = if (clearSelection) null else state.selectionPageId,
+                selectedStrokeIndices = if (clearSelection) emptySet() else state.selectedStrokeIndices,
+                selectionBoundsLocal = if (clearSelection) null else state.selectionBoundsLocal,
+                canUndo = activeHistory?.canUndo ?: false,
+                canRedo = activeHistory?.canRedo ?: false,
+                saveStatus = if (markDirty) SaveStatus.UNSAVED else state.saveStatus,
             )
+        }
+
+        if (markDirty) {
+            scheduleDebouncedAutoSave()
+        }
+    }
+
+    private fun bumpThumbnailRevision(pageId: String) {
+        _uiState.update { state ->
+            val nextRev = (state.thumbnailRevisions[pageId] ?: 0L) + 1L
+            state.copy(thumbnailRevisions = state.thumbnailRevisions + (pageId to nextRev))
         }
     }
 
     fun flushSaveImmediate() {
         debouncedSaveJob?.cancel()
-        val page = activePage ?: return
-        if (!hasUnsavedChanges) return
+        if (dirtyPageIds.isEmpty()) return
 
-        val snapshot = history.currentState
-        val strokesCopy = snapshot.strokes.toList()
-        val mathBlocksCopy = snapshot.mathBlocks.toList()
-        hasUnsavedChanges = false
+        val pagesById = _uiState.value.pages.associateBy { it.id }
+        val toSave = dirtyPageIds.mapNotNull { id ->
+            val page = pagesById[id] ?: return@mapNotNull null
+            val snap = historiesByPageId[id]?.currentState ?: return@mapNotNull null
+            Triple(page, snap.strokes.toList(), snap.mathBlocks.toList())
+        }
+        dirtyPageIds.clear()
+        if (toSave.isEmpty()) return
+
         _uiState.update { it.copy(saveStatus = SaveStatus.SAVING) }
 
         persistenceScope.launch {
             try {
-                repository.savePageContent(page, strokesCopy, mathBlocksCopy)
-                if (activePage?.id == page.id && !hasUnsavedChanges) {
+                for ((page, strokes, mathBlocks) in toSave) {
+                    repository.savePageContent(page, strokes, mathBlocks)
+                }
+                if (dirtyPageIds.isEmpty()) {
                     _uiState.update { it.copy(saveStatus = SaveStatus.SAVED) }
                 }
             } catch (t: Throwable) {
-                if (activePage?.id == page.id) {
-                    hasUnsavedChanges = true
-                    _uiState.update {
-                        it.copy(
-                            saveStatus = SaveStatus.UNSAVED,
-                            statusMessage = "Auto-save failed: ${t.message ?: "I/O error"}",
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun persistActivePageSuspend() {
-        val page = activePage ?: return
-        if (!hasUnsavedChanges) return
-
-        val snapshot = history.currentState
-        val strokesCopy = snapshot.strokes.toList()
-        val mathBlocksCopy = snapshot.mathBlocks.toList()
-        hasUnsavedChanges = false
-        _uiState.update { it.copy(saveStatus = SaveStatus.SAVING) }
-
-        try {
-            withContext(kotlinx.coroutines.NonCancellable) {
-                repository.savePageContent(page, strokesCopy, mathBlocksCopy)
-            }
-            if (activePage?.id == page.id && !hasUnsavedChanges) {
-                _uiState.update { it.copy(saveStatus = SaveStatus.SAVED) }
-            }
-        } catch (t: Throwable) {
-            if (activePage?.id == page.id) {
-                hasUnsavedChanges = true
+                toSave.forEach { dirtyPageIds.add(it.first.id) }
                 _uiState.update {
                     it.copy(
                         saveStatus = SaveStatus.UNSAVED,
@@ -534,61 +863,50 @@ class EditorViewModel(
         }
     }
 
+    private suspend fun persistDirtyPagesSuspend() {
+        if (dirtyPageIds.isEmpty()) return
+        val pagesById = _uiState.value.pages.associateBy { it.id }
+        val toSave = dirtyPageIds.mapNotNull { id ->
+            val page = pagesById[id] ?: return@mapNotNull null
+            val snap = historiesByPageId[id]?.currentState ?: return@mapNotNull null
+            Triple(page, snap.strokes.toList(), snap.mathBlocks.toList())
+        }
+        dirtyPageIds.clear()
+        if (toSave.isEmpty()) return
+
+        _uiState.update { it.copy(saveStatus = SaveStatus.SAVING) }
+        try {
+            withContext(NonCancellable) {
+                for ((page, strokes, mathBlocks) in toSave) {
+                    repository.savePageContent(page, strokes, mathBlocks)
+                }
+            }
+            if (dirtyPageIds.isEmpty()) {
+                _uiState.update { it.copy(saveStatus = SaveStatus.SAVED) }
+            }
+        } catch (t: Throwable) {
+            toSave.forEach { dirtyPageIds.add(it.first.id) }
+            _uiState.update {
+                it.copy(
+                    saveStatus = SaveStatus.UNSAVED,
+                    statusMessage = "Auto-save failed: ${t.message ?: "I/O error"}",
+                )
+            }
+        }
+    }
+
     private fun scheduleDebouncedAutoSave() {
         debouncedSaveJob?.cancel()
         debouncedSaveJob = viewModelScope.launch {
             delay(AUTO_SAVE_DEBOUNCE_MS)
-            persistActivePageSuspend()
-        }
-    }
-
-    fun onTransformGesture(centroid: Offset, pan: Offset, zoom: Float) {
-        _uiState.update { state ->
-            state.copy(
-                viewport = state.viewport.applyGesture(
-                    centroid = centroid,
-                    pan = pan,
-                    zoom = zoom,
-                    minScale = EditorUiState.MIN_ZOOM,
-                    maxScale = EditorUiState.MAX_ZOOM,
-                ),
-            )
-        }
-    }
-
-    fun resetZoom() {
-        _uiState.update {
-            it.copy(viewport = CanvasViewportTransform())
+            persistDirtyPagesSuspend()
         }
     }
 
     override fun onCleared() {
         flushSaveImmediate()
+        thumbnailCache.clear()
         super.onCleared()
-    }
-
-    private fun syncHistoryState(
-        snapshot: PageContentSnapshot,
-        markDirty: Boolean,
-        clearSelection: Boolean,
-    ) {
-        if (markDirty) {
-            hasUnsavedChanges = true
-        }
-        _uiState.update {
-            it.copy(
-                strokes = snapshot.strokes,
-                mathBlocks = snapshot.mathBlocks,
-                selectedStrokeIndices = if (clearSelection) emptySet() else it.selectedStrokeIndices,
-                selectionBoundsWorld = if (clearSelection) null else it.selectionBoundsWorld,
-                canUndo = history.canUndo,
-                canRedo = history.canRedo,
-                saveStatus = if (markDirty) SaveStatus.UNSAVED else it.saveStatus,
-            )
-        }
-        if (markDirty) {
-            scheduleDebouncedAutoSave()
-        }
     }
 
     companion object {

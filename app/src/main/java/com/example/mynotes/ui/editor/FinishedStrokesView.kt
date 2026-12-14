@@ -11,29 +11,40 @@ import android.view.View
 import androidx.core.graphics.withMatrix
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.engine.ink.CanvasViewportTransform
+import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 
 /**
- * Layer 2 View rendering committed ("dry") [Stroke] objects via Jetpack Ink's
- * [CanvasStrokeRenderer], synchronized to the active 2D zoom/pan [worldToViewMatrix],
- * plus live eraser cursor, dashed Lasso polygon path, and selection bounding box highlight.
+ * Layer 2 View rendering committed ("dry") [Stroke] objects for all visible pages in the
+ * continuous vertical multi-page document canvas via [CanvasStrokeRenderer], synchronized with
+ * the single [CanvasViewportTransform], plus live eraser cursor, dashed Lasso loop, and
+ * selection bounding box highlight.
  */
 class FinishedStrokesView(context: Context) : View(context) {
     private val strokeRenderer: CanvasStrokeRenderer = CanvasStrokeRenderer.create()
     private val worldToViewMatrix = Matrix()
+    private val pageToViewMatrix = Matrix()
     private val translatedMatrix = Matrix()
 
-    private var committedStrokes: List<Stroke> = emptyList()
+    private var viewport: CanvasViewportTransform = CanvasViewportTransform()
+    private var pages: List<NotePage> = emptyList()
+    private var strokesByPageId: Map<String, List<Stroke>> = emptyMap()
+
+    // Single-frame bridge between wet ink removal and ViewModel state update
+    private var pendingPageId: String? = null
     private val pendingJustFinished = mutableListOf<Stroke>()
 
-    // Lasso polygon & selection highlight state
-    private var activeLassoPolygonWorld: List<WorldPoint> = emptyList()
+    // Lasso polygon & selection highlight state (in page-local coordinates)
+    private var activeLassoPageIndex: Int = -1
+    private var activeLassoPolygonLocal: List<WorldPoint> = emptyList()
+    private var selectionPageId: String? = null
     private var selectedStrokeIndices: Set<Int> = emptySet()
-    private var selectionBoundsWorld: WorldBounds? = null
-    private var selectionDragOffsetWorldX: Float = 0f
-    private var selectionDragOffsetWorldY: Float = 0f
+    private var selectionBoundsLocal: WorldBounds? = null
+    private var selectionDragOffsetLocalX: Float = 0f
+    private var selectionDragOffsetLocalY: Float = 0f
 
     private val lassoPath = Path()
     private val selectionRectF = RectF()
@@ -76,40 +87,45 @@ class FinishedStrokesView(context: Context) : View(context) {
         pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
     }
 
-    fun setStrokes(strokes: List<Stroke>) {
-        committedStrokes = strokes
+    fun setDocumentState(
+        pages: List<NotePage>,
+        strokesByPageId: Map<String, List<Stroke>>,
+        viewport: CanvasViewportTransform,
+        selectionPageId: String?,
+        selectedIndices: Set<Int>,
+        selectionBoundsLocal: WorldBounds?,
+    ) {
+        this.pages = pages
+        this.strokesByPageId = strokesByPageId
+        this.viewport = viewport
+        this.selectionPageId = selectionPageId
+        this.selectedStrokeIndices = selectedIndices
+        this.selectionBoundsLocal = selectionBoundsLocal
+        viewport.populateWorldToViewMatrix(worldToViewMatrix)
         pendingJustFinished.clear()
+        pendingPageId = null
         invalidate()
     }
 
-    fun addPendingFinishedStrokes(strokes: List<Stroke>) {
+    fun addPendingFinishedStrokes(pageId: String, strokes: List<Stroke>) {
         if (strokes.isEmpty()) return
+        if (pendingPageId != pageId) {
+            pendingJustFinished.clear()
+            pendingPageId = pageId
+        }
         pendingJustFinished.addAll(strokes)
         invalidate()
     }
 
-    fun setWorldToViewTransform(viewport: CanvasViewportTransform) {
-        viewport.populateWorldToViewMatrix(worldToViewMatrix)
+    fun updateActiveLassoPolygon(pageIndex: Int, pointsLocal: List<WorldPoint>) {
+        activeLassoPageIndex = pageIndex
+        activeLassoPolygonLocal = pointsLocal
         invalidate()
     }
 
-    fun updateSelectionState(
-        selectedIndices: Set<Int>,
-        selectionBounds: WorldBounds?,
-    ) {
-        selectedStrokeIndices = selectedIndices
-        selectionBoundsWorld = selectionBounds
-        invalidate()
-    }
-
-    fun updateActiveLassoPolygon(pointsWorld: List<WorldPoint>) {
-        activeLassoPolygonWorld = pointsWorld
-        invalidate()
-    }
-
-    fun updateSelectionDragOffset(dxWorld: Float, dyWorld: Float) {
-        selectionDragOffsetWorldX = dxWorld
-        selectionDragOffsetWorldY = dyWorld
+    fun updateSelectionDragOffset(dxLocal: Float, dyLocal: Float) {
+        selectionDragOffsetLocalX = dxLocal
+        selectionDragOffsetLocalY = dyLocal
         invalidate()
     }
 
@@ -123,64 +139,86 @@ class FinishedStrokesView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (pages.isEmpty()) return
 
-        val hasSelectionDrag = selectionDragOffsetWorldX != 0f || selectionDragOffsetWorldY != 0f
+        val visibleRange = DocumentLayout.visiblePageRange(
+            viewport = viewport,
+            viewportHeightPx = height.toFloat(),
+            pageCount = pages.size,
+            prefetchMarginPages = 0,
+        )
 
-        // CanvasStrokeRenderer.draw() expects the Canvas itself to already have the
-        // world-to-view transform concatenated, while passing the same matrix as
-        // strokeToScreenTransform for anti-aliasing / tessellation LOD.
-        canvas.withMatrix(worldToViewMatrix) {
-            for (index in committedStrokes.indices) {
-                if (hasSelectionDrag && index in selectedStrokeIndices) continue
-                strokeRenderer.draw(this, committedStrokes[index], worldToViewMatrix)
-            }
-            for (stroke in pendingJustFinished) {
-                strokeRenderer.draw(this, stroke, worldToViewMatrix)
-            }
-        }
+        val hasSelectionDrag = selectionDragOffsetLocalX != 0f || selectionDragOffsetLocalY != 0f
 
-        if (hasSelectionDrag && selectedStrokeIndices.isNotEmpty()) {
-            translatedMatrix.set(worldToViewMatrix)
-            translatedMatrix.preTranslate(selectionDragOffsetWorldX, selectionDragOffsetWorldY)
-            canvas.withMatrix(translatedMatrix) {
-                for (index in selectedStrokeIndices) {
-                    val stroke = committedStrokes.getOrNull(index) ?: continue
-                    strokeRenderer.draw(this, stroke, translatedMatrix)
+        for (pageIndex in visibleRange) {
+            val page = pages.getOrNull(pageIndex) ?: continue
+            val pageTopWorld = DocumentLayout.pageTopWorld(pageIndex)
+
+            pageToViewMatrix.set(worldToViewMatrix)
+            pageToViewMatrix.preTranslate(0f, pageTopWorld)
+
+            val pageStrokes = strokesByPageId[page.id].orEmpty()
+            val isSelectedPage = page.id == selectionPageId
+
+            // Draw non-dragged strokes for this page
+            canvas.withMatrix(pageToViewMatrix) {
+                for (index in pageStrokes.indices) {
+                    if (isSelectedPage && hasSelectionDrag && index in selectedStrokeIndices) continue
+                    strokeRenderer.draw(this, pageStrokes[index], pageToViewMatrix)
+                }
+                if (pendingPageId == page.id) {
+                    for (stroke in pendingJustFinished) {
+                        strokeRenderer.draw(this, stroke, pageToViewMatrix)
+                    }
                 }
             }
-        }
 
-        // Draw selection bounding box highlight if strokes are selected
-        selectionBoundsWorld?.let { bounds ->
-            val shifted = if (hasSelectionDrag) {
-                bounds.offset(selectionDragOffsetWorldX, selectionDragOffsetWorldY)
-            } else {
-                bounds
-            }
-            selectionRectF.set(shifted.left, shifted.top, shifted.right, shifted.bottom)
-            worldToViewMatrix.mapRect(selectionRectF)
-            val padPx = 8f
-            selectionRectF.inset(-padPx, -padPx)
-            canvas.drawRoundRect(selectionRectF, 12f, 12f, selectionBoxFillPaint)
-            canvas.drawRoundRect(selectionRectF, 12f, 12f, selectionBoxBorderPaint)
-        }
-
-        // Draw active freehand dashed cyan lasso loop
-        if (activeLassoPolygonWorld.size >= 2) {
-            lassoPath.reset()
-            for (i in activeLassoPolygonWorld.indices) {
-                val p = activeLassoPolygonWorld[i]
-                tempPoint[0] = p.x
-                tempPoint[1] = p.y
-                worldToViewMatrix.mapPoints(tempPoint)
-                if (i == 0) {
-                    lassoPath.moveTo(tempPoint[0], tempPoint[1])
-                } else {
-                    lassoPath.lineTo(tempPoint[0], tempPoint[1])
+            // Draw dragged selected strokes smoothly translated
+            if (isSelectedPage && hasSelectionDrag && selectedStrokeIndices.isNotEmpty()) {
+                translatedMatrix.set(pageToViewMatrix)
+                translatedMatrix.preTranslate(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
+                canvas.withMatrix(translatedMatrix) {
+                    for (index in selectedStrokeIndices) {
+                        val stroke = pageStrokes.getOrNull(index) ?: continue
+                        strokeRenderer.draw(this, stroke, translatedMatrix)
+                    }
                 }
             }
-            canvas.drawPath(lassoPath, lassoFillPaint)
-            canvas.drawPath(lassoPath, lassoStrokePaint)
+
+            // Draw selection bounding box highlight for this page
+            if (isSelectedPage) {
+                selectionBoundsLocal?.let { bounds ->
+                    val shifted = if (hasSelectionDrag) {
+                        bounds.offset(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
+                    } else {
+                        bounds
+                    }
+                    selectionRectF.set(shifted.left, shifted.top, shifted.right, shifted.bottom)
+                    pageToViewMatrix.mapRect(selectionRectF)
+                    val padPx = 8f
+                    selectionRectF.inset(-padPx, -padPx)
+                    canvas.drawRoundRect(selectionRectF, 12f, 12f, selectionBoxFillPaint)
+                    canvas.drawRoundRect(selectionRectF, 12f, 12f, selectionBoxBorderPaint)
+                }
+            }
+
+            // Draw active freehand dashed cyan lasso loop if on this page
+            if (pageIndex == activeLassoPageIndex && activeLassoPolygonLocal.size >= 2) {
+                lassoPath.reset()
+                for (i in activeLassoPolygonLocal.indices) {
+                    val p = activeLassoPolygonLocal[i]
+                    tempPoint[0] = p.x
+                    tempPoint[1] = p.y
+                    pageToViewMatrix.mapPoints(tempPoint)
+                    if (i == 0) {
+                        lassoPath.moveTo(tempPoint[0], tempPoint[1])
+                    } else {
+                        lassoPath.lineTo(tempPoint[0], tempPoint[1])
+                    }
+                }
+                canvas.drawPath(lassoPath, lassoFillPaint)
+                canvas.drawPath(lassoPath, lassoStrokePaint)
+            }
         }
 
         if (showEraserCursor) {

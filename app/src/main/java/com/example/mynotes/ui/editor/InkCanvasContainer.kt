@@ -17,58 +17,68 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke as ComposeStroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
+import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.StrokeWidthPreset
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
-import kotlin.math.floor
 import kotlin.math.hypot
 
 /**
- * 3-Layer Low-Latency Ink Canvas:
- * - Layer 1 (Background): Finger-only 2D pan & pinch-to-zoom container (`0.5x` .. `4.0x`) +
- *   vector page template (`BLANK`, `RULED`, `GRID`).
- * - Layer 2 (Dry Ink): [FinishedStrokesView] using `CanvasStrokeRenderer` synced to the zoom/pan matrix,
- *   plus dashed Lasso loop and selection bounding box highlight.
+ * 3-Layer Continuous Vertical Multi-Page Ink Canvas:
+ * - Layer 1 (Background): Finger-only 2D pan & pinch-to-zoom (`0.5x`..`4.0x`) over vertically
+ *   stacked A4 paper pages (`1000 x 1414` world units with gap), rendering each page's vector
+ *   template (`BLANK`, `RULED`, `GRID`).
+ * - Layer 2 (Dry Ink): [FinishedStrokesView] using `CanvasStrokeRenderer` synced to [viewport].
  * - Layer 3 (Wet Ink): `InProgressStrokesView` receiving ONLY `TOOL_TYPE_STYLUS` / `TOOL_TYPE_ERASER`
- *   events (strict palm rejection) and supporting `BUTTON_STYLUS_PRIMARY` hold-to-erase.
+ *   events, mapping raw screen points into the touched page's local coordinate space.
  */
 @Composable
 fun InkCanvasContainer(
-    pageId: String,
-    pageTemplate: PageTemplate,
-    strokes: List<Stroke>,
+    pages: List<NotePage>,
+    strokesByPageId: Map<String, List<Stroke>>,
+    selectionPageId: String?,
     selectedStrokeIndices: Set<Int>,
-    selectionBoundsWorld: WorldBounds?,
+    selectionBoundsLocal: WorldBounds?,
     activeTool: ToolType,
     activeBrush: Brush,
     viewport: CanvasViewportTransform,
+    onViewportSizeChanged: (widthPx: Float, heightPx: Float) -> Unit,
     onTransformGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
-    onStrokesFinished: (List<Stroke>) -> Unit,
-    onEraseDragStarted: () -> Unit,
-    onEraseSegment: (startX: Float, startY: Float, endX: Float, endY: Float, radiusWorld: Float) -> Unit,
-    onEraseDragEnded: () -> Unit,
+    onActivePageTouched: (pageIndex: Int) -> Unit,
+    onStrokesFinished: (pageId: String, List<Stroke>) -> Unit,
+    onEraseDragStarted: (pageId: String) -> Unit,
+    onEraseSegment: (pageId: String, startX: Float, startY: Float, endX: Float, endY: Float, radiusWorld: Float) -> Unit,
+    onEraseDragEnded: (pageId: String) -> Unit,
     onTempEraserChanged: (Boolean) -> Unit,
-    onLassoCompleted: (List<WorldPoint>) -> Unit,
+    onLassoCompleted: (pageId: String, List<WorldPoint>) -> Unit,
     onClearSelection: () -> Unit,
-    onMoveSelectedStrokes: (dxWorld: Float, dyWorld: Float) -> Unit,
+    onMoveSelectedStrokes: (dxLocal: Float, dyLocal: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val latestOnSizeChanged by rememberUpdatedState(onViewportSizeChanged)
     val latestOnTransform by rememberUpdatedState(onTransformGesture)
+    val latestOnActivePageTouched by rememberUpdatedState(onActivePageTouched)
     val latestOnStrokesFinished by rememberUpdatedState(onStrokesFinished)
     val latestOnEraseStarted by rememberUpdatedState(onEraseDragStarted)
     val latestOnEraseSegment by rememberUpdatedState(onEraseSegment)
@@ -81,7 +91,12 @@ fun InkCanvasContainer(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFFAF9F5))
+            .background(Color(0xFFE5E7EB))
+            .onSizeChanged { size ->
+                if (size.width > 0 && size.height > 0) {
+                    latestOnSizeChanged(size.width.toFloat(), size.height.toFloat())
+                }
+            }
             // Layer 1 Gesture Handler: strictly processes PointerType.Touch (finger) for 2D pan/zoom.
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -119,12 +134,14 @@ fun InkCanvasContainer(
                 }
             },
     ) {
-        PageTemplateBackground(
-            template = pageTemplate,
+        // Layer 1 Visuals: Continuous vertical A4 pages with crisp vector templates
+        ContinuousPagesBackground(
+            pages = pages,
             viewport = viewport,
             modifier = Modifier.fillMaxSize(),
         )
 
+        // Layers 2 & 3: FinishedStrokesView (Dry Ink) + InProgressStrokesView (Wet Ink)
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
@@ -133,26 +150,30 @@ fun InkCanvasContainer(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
-                    onStrokesFinishedCallback = { newlyFinished ->
-                        latestOnStrokesFinished(newlyFinished)
+                    onActivePageTouchedCallback = { idx -> latestOnActivePageTouched(idx) }
+                    onStrokesFinishedCallback = { pageId, newlyFinished ->
+                        latestOnStrokesFinished(pageId, newlyFinished)
                     }
-                    onEraseStartCallback = { latestOnEraseStarted() }
-                    onEraseSegmentCallback = { sx, sy, ex, ey, r ->
-                        latestOnEraseSegment(sx, sy, ex, ey, r)
+                    onEraseStartCallback = { pageId -> latestOnEraseStarted(pageId) }
+                    onEraseSegmentCallback = { pageId, sx, sy, ex, ey, r ->
+                        latestOnEraseSegment(pageId, sx, sy, ex, ey, r)
                     }
-                    onEraseEndCallback = { latestOnEraseEnded() }
+                    onEraseEndCallback = { pageId -> latestOnEraseEnded(pageId) }
                     onTempEraserChangedCallback = { active -> latestOnTempEraser(active) }
-                    onLassoCompletedCallback = { polygon -> latestOnLassoCompleted(polygon) }
+                    onLassoCompletedCallback = { pageId, polygon ->
+                        latestOnLassoCompleted(pageId, polygon)
+                    }
                     onClearSelectionCallback = { latestOnClearSelection() }
                     onMoveSelectedStrokesCallback = { dx, dy -> latestOnMoveSelected(dx, dy) }
                 }
             },
             update = { hostView ->
                 hostView.updateState(
-                    pageId = pageId,
-                    strokes = strokes,
+                    pages = pages,
+                    strokesByPageId = strokesByPageId,
+                    selectionPageId = selectionPageId,
                     selectedStrokeIndices = selectedStrokeIndices,
-                    selectionBoundsWorld = selectionBoundsWorld,
+                    selectionBoundsLocal = selectionBoundsLocal,
                     selectedTool = activeTool,
                     brush = activeBrush,
                     viewport = viewport,
@@ -162,86 +183,133 @@ fun InkCanvasContainer(
     }
 }
 
+/**
+ * Renders the vertically stacked white A4 paper sheets and their individual vector templates
+ * (`BLANK`, `RULED`, `GRID`), clipped cleanly to each page's world bounds.
+ */
 @Composable
-private fun PageTemplateBackground(
-    template: PageTemplate,
+private fun ContinuousPagesBackground(
+    pages: List<NotePage>,
     viewport: CanvasViewportTransform,
     modifier: Modifier = Modifier,
 ) {
-    val zoomScale = viewport.scale
-    val panOffset = viewport.offset
-
     Canvas(modifier = modifier) {
-        when (template) {
-            PageTemplate.BLANK, PageTemplate.PDF -> Unit
+        if (pages.isEmpty()) return@Canvas
+        val scale = viewport.scale
+        val visibleRange = DocumentLayout.visiblePageRange(
+            viewport = viewport,
+            viewportHeightPx = size.height,
+            pageCount = pages.size,
+            prefetchMarginPages = 0,
+        )
 
-            PageTemplate.RULED -> {
-                val lineSpacingWorld = 56f
-                val spacingPx = lineSpacingWorld * zoomScale
-                if (spacingPx >= 8f) {
-                    val lineStroke = (1.25f * zoomScale).coerceIn(1f, 3f)
-                    val ruledLineColor = Color(0xFFD0DCEB)
+        val pageWidthPx = DocumentLayout.PAGE_WIDTH_WORLD * scale
+        val pageHeightPx = DocumentLayout.PAGE_HEIGHT_WORLD * scale
+        val cornerPx = (4f * scale).coerceIn(2f, 8f)
 
-                    val firstRow = floor(-panOffset.y / spacingPx).toInt()
-                    val lastRow = floor((size.height - panOffset.y) / spacingPx).toInt()
-                    for (row in firstRow..lastRow) {
-                        val y = row * spacingPx + panOffset.y
-                        drawLine(
-                            color = ruledLineColor,
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = lineStroke,
-                        )
+        for (pageIndex in visibleRange) {
+            val page = pages.getOrNull(pageIndex) ?: continue
+            val topLeft = viewport.worldToScreen(0f, DocumentLayout.pageTopWorld(pageIndex))
+
+            // Subtle page drop shadow
+            drawRoundRect(
+                color = Color(0x18000000),
+                topLeft = Offset(topLeft.x + 2f, topLeft.y + 4f),
+                size = Size(pageWidthPx, pageHeightPx),
+                cornerRadius = CornerRadius(cornerPx, cornerPx),
+            )
+
+            // Crisp white paper sheet
+            drawRoundRect(
+                color = Color(0xFFFFFFFF),
+                topLeft = topLeft,
+                size = Size(pageWidthPx, pageHeightPx),
+                cornerRadius = CornerRadius(cornerPx, cornerPx),
+            )
+
+            // Clip template lines strictly inside this page sheet
+            clipRect(
+                left = topLeft.x,
+                top = topLeft.y,
+                right = topLeft.x + pageWidthPx,
+                bottom = topLeft.y + pageHeightPx,
+            ) {
+                when (page.templateType) {
+                    PageTemplate.BLANK, PageTemplate.PDF -> Unit
+
+                    PageTemplate.RULED -> {
+                        val lineSpacingPx = 56f * scale
+                        if (lineSpacingPx >= 6f) {
+                            val lineStroke = (1.15f * scale).coerceIn(0.8f, 2.8f)
+                            val ruledColor = Color(0xFFD5E0EE)
+                            var y = topLeft.y + lineSpacingPx
+                            val maxY = topLeft.y + pageHeightPx
+                            while (y < maxY) {
+                                drawLine(
+                                    color = ruledColor,
+                                    start = Offset(topLeft.x, y),
+                                    end = Offset(topLeft.x + pageWidthPx, y),
+                                    strokeWidth = lineStroke,
+                                )
+                                y += lineSpacingPx
+                            }
+
+                            val marginX = topLeft.x + 112f * scale
+                            drawLine(
+                                color = Color(0xFFEABABA),
+                                start = Offset(marginX, topLeft.y),
+                                end = Offset(marginX, maxY),
+                                strokeWidth = (1.4f * scale).coerceIn(1f, 3f),
+                            )
+                        }
                     }
 
-                    val marginX = viewport.worldToScreen(128f, 0f).x
-                    if (marginX in 0f..size.width) {
-                        drawLine(
-                            color = Color(0xFFE7B9B9),
-                            start = Offset(marginX, 0f),
-                            end = Offset(marginX, size.height),
-                            strokeWidth = (1.6f * zoomScale).coerceIn(1f, 3.5f),
-                        )
+                    PageTemplate.GRID -> {
+                        val cellPx = 40f * scale
+                        if (cellPx >= 6f) {
+                            val minorStroke = (0.9f * scale).coerceIn(0.6f, 2f)
+                            val majorStroke = (1.35f * scale).coerceIn(1f, 2.8f)
+                            val minorColor = Color(0xFFE7E5DE)
+                            val majorColor = Color(0xFFD2CFC5)
+
+                            var col = 1
+                            while (col * cellPx < pageWidthPx) {
+                                val x = topLeft.x + col * cellPx
+                                val isMajor = col % 5 == 0
+                                drawLine(
+                                    color = if (isMajor) majorColor else minorColor,
+                                    start = Offset(x, topLeft.y),
+                                    end = Offset(x, topLeft.y + pageHeightPx),
+                                    strokeWidth = if (isMajor) majorStroke else minorStroke,
+                                )
+                                col++
+                            }
+
+                            var row = 1
+                            while (row * cellPx < pageHeightPx) {
+                                val y = topLeft.y + row * cellPx
+                                val isMajor = row % 5 == 0
+                                drawLine(
+                                    color = if (isMajor) majorColor else minorColor,
+                                    start = Offset(topLeft.x, y),
+                                    end = Offset(topLeft.x + pageWidthPx, y),
+                                    strokeWidth = if (isMajor) majorStroke else minorStroke,
+                                )
+                                row++
+                            }
+                        }
                     }
                 }
             }
 
-            PageTemplate.GRID -> {
-                val cellWorld = 40f
-                val spacingPx = cellWorld * zoomScale
-                if (spacingPx >= 8f) {
-                    val minorStroke = (1.0f * zoomScale).coerceIn(0.8f, 2.2f)
-                    val majorStroke = (1.5f * zoomScale).coerceIn(1.2f, 3.0f)
-                    val minorColor = Color(0xFFE1DFD6)
-                    val majorColor = Color(0xFFCBC8BC)
-
-                    val firstWorldCol = floor(-panOffset.x / spacingPx).toInt()
-                    val lastWorldCol = floor((size.width - panOffset.x) / spacingPx).toInt()
-                    for (col in firstWorldCol..lastWorldCol) {
-                        val x = col * spacingPx + panOffset.x
-                        val isMajor = col % 5 == 0
-                        drawLine(
-                            color = if (isMajor) majorColor else minorColor,
-                            start = Offset(x, 0f),
-                            end = Offset(x, size.height),
-                            strokeWidth = if (isMajor) majorStroke else minorStroke,
-                        )
-                    }
-
-                    val firstWorldRow = floor(-panOffset.y / spacingPx).toInt()
-                    val lastWorldRow = floor((size.height - panOffset.y) / spacingPx).toInt()
-                    for (row in firstWorldRow..lastWorldRow) {
-                        val y = row * spacingPx + panOffset.y
-                        val isMajor = row % 5 == 0
-                        drawLine(
-                            color = if (isMajor) majorColor else minorColor,
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = if (isMajor) majorStroke else minorStroke,
-                        )
-                    }
-                }
-            }
+            // Hairline page edge border
+            drawRoundRect(
+                color = Color(0x24000000),
+                topLeft = topLeft,
+                size = Size(pageWidthPx, pageHeightPx),
+                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                style = ComposeStroke(width = 1f),
+            )
         }
     }
 }
@@ -256,21 +324,21 @@ private enum class ActiveStylusGesture {
 
 /**
  * Native View host stacking [FinishedStrokesView] (Layer 2) directly beneath
- * [InProgressStrokesView] (Layer 3), enforcing strict S Pen palm rejection, side-button erasing,
- * and Lasso polygon selection + drag-to-move.
+ * [InProgressStrokesView] (Layer 3), routing S Pen strokes, erasing, and Lasso selection into the
+ * exact touched page's local coordinate system.
  */
 internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private val finishedStrokesView = FinishedStrokesView(context)
     private val inProgressStrokesView = InProgressStrokesView(context)
 
     private val identityMatrix = Matrix()
-    private val viewToWorldMatrix = Matrix()
 
-    private var boundPageId: String = ""
+    private var pages: List<NotePage> = emptyList()
     private var currentViewport: CanvasViewportTransform = CanvasViewportTransform()
     private val currentZoomScale: Float get() = currentViewport.scale
     private var currentSelectedTool: ToolType = ToolType.PEN
-    private var currentSelectionBoundsWorld: WorldBounds? = null
+    private var currentSelectionPageId: String? = null
+    private var currentSelectionBoundsLocal: WorldBounds? = null
     private var currentBrush: Brush = InkToolManager.createBrush(
         toolType = ToolType.PEN,
         colorPreset = InkColorPreset.BLACK,
@@ -280,34 +348,45 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var activeStrokeId: InProgressStrokeId? = null
     private var activeGesture: ActiveStylusGesture = ActiveStylusGesture.NONE
+    private var activeGesturePageId: String = ""
+    private var activeGesturePageIndex: Int = 0
+    private val strokeIdToPageId = HashMap<InProgressStrokeId, String>()
 
-    private var lastEraseWorldX: Float = 0f
-    private var lastEraseWorldY: Float = 0f
+    private var lastEraseLocalX: Float = 0f
+    private var lastEraseLocalY: Float = 0f
     private var lastReportedTempEraser: Boolean = false
 
-    private val lassoPointsWorld = ArrayList<WorldPoint>(64)
-    private var selectionDragStartWorldX: Float = 0f
-    private var selectionDragStartWorldY: Float = 0f
-    private var selectionDragDeltaWorldX: Float = 0f
-    private var selectionDragDeltaWorldY: Float = 0f
+    private val lassoPointsLocal = ArrayList<WorldPoint>(64)
+    private var selectionDragStartLocalX: Float = 0f
+    private var selectionDragStartLocalY: Float = 0f
+    private var selectionDragDeltaLocalX: Float = 0f
+    private var selectionDragDeltaLocalY: Float = 0f
 
-    var onStrokesFinishedCallback: ((List<Stroke>) -> Unit)? = null
-    var onEraseStartCallback: (() -> Unit)? = null
-    var onEraseSegmentCallback: ((Float, Float, Float, Float, Float) -> Unit)? = null
-    var onEraseEndCallback: (() -> Unit)? = null
+    var onActivePageTouchedCallback: ((Int) -> Unit)? = null
+    var onStrokesFinishedCallback: ((String, List<Stroke>) -> Unit)? = null
+    var onEraseStartCallback: ((String) -> Unit)? = null
+    var onEraseSegmentCallback: ((String, Float, Float, Float, Float, Float) -> Unit)? = null
+    var onEraseEndCallback: ((String) -> Unit)? = null
     var onTempEraserChangedCallback: ((Boolean) -> Unit)? = null
-    var onLassoCompletedCallback: ((List<WorldPoint>) -> Unit)? = null
+    var onLassoCompletedCallback: ((String, List<WorldPoint>) -> Unit)? = null
     var onClearSelectionCallback: (() -> Unit)? = null
     var onMoveSelectedStrokesCallback: ((Float, Float) -> Unit)? = null
 
     private val strokesFinishedListener = object : InProgressStrokesFinishedListener {
         override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
-            if (strokes.isNotEmpty()) {
-                val newlyFinished = strokes.values.toList()
-                finishedStrokesView.addPendingFinishedStrokes(newlyFinished)
-                onStrokesFinishedCallback?.invoke(newlyFinished)
-                inProgressStrokesView.removeFinishedStrokes(strokes.keys)
+            if (strokes.isEmpty()) return
+            val groupedByPage = LinkedHashMap<String, MutableList<Stroke>>()
+            for ((strokeId, stroke) in strokes) {
+                val pageId = strokeIdToPageId.remove(strokeId) ?: activeGesturePageId
+                if (pageId.isNotEmpty()) {
+                    groupedByPage.getOrPut(pageId) { mutableListOf() }.add(stroke)
+                }
             }
+            for ((pageId, newlyFinished) in groupedByPage) {
+                finishedStrokesView.addPendingFinishedStrokes(pageId, newlyFinished)
+                onStrokesFinishedCallback?.invoke(pageId, newlyFinished)
+            }
+            inProgressStrokesView.removeFinishedStrokes(strokes.keys)
         }
     }
 
@@ -325,32 +404,30 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     fun updateState(
-        pageId: String,
-        strokes: List<Stroke>,
+        pages: List<NotePage>,
+        strokesByPageId: Map<String, List<Stroke>>,
+        selectionPageId: String?,
         selectedStrokeIndices: Set<Int>,
-        selectionBoundsWorld: WorldBounds?,
+        selectionBoundsLocal: WorldBounds?,
         selectedTool: ToolType,
         brush: Brush,
         viewport: CanvasViewportTransform,
     ) {
-        if (boundPageId != pageId) {
-            boundPageId = pageId
-            resetGestureState()
-            inProgressStrokesView.cancelUnfinishedStrokes()
-            finishedStrokesView.updateEraserCursor(visible = false)
-            finishedStrokesView.updateActiveLassoPolygon(emptyList())
-            finishedStrokesView.updateSelectionDragOffset(0f, 0f)
-        }
-
+        this.pages = pages
         currentSelectedTool = selectedTool
         currentBrush = brush
         currentViewport = viewport
-        currentSelectionBoundsWorld = selectionBoundsWorld
+        currentSelectionPageId = selectionPageId
+        currentSelectionBoundsLocal = selectionBoundsLocal
 
-        viewport.populateViewToWorldMatrix(viewToWorldMatrix)
-        finishedStrokesView.setWorldToViewTransform(viewport)
-        finishedStrokesView.setStrokes(strokes)
-        finishedStrokesView.updateSelectionState(selectedStrokeIndices, selectionBoundsWorld)
+        finishedStrokesView.setDocumentState(
+            pages = pages,
+            strokesByPageId = strokesByPageId,
+            viewport = viewport,
+            selectionPageId = selectionPageId,
+            selectedIndices = selectedStrokeIndices,
+            selectionBoundsLocal = selectionBoundsLocal,
+        )
     }
 
     override fun onDetachedFromWindow() {
@@ -387,6 +464,8 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (pages.isEmpty()) return false
+
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val pointerIndex = event.actionIndex
@@ -403,53 +482,69 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
 
                 val viewX = event.getX(pointerIndex)
                 val viewY = event.getY(pointerIndex)
+                val worldPoint = currentViewport.screenToWorld(viewX, viewY)
+                val hitPageIndex = DocumentLayout.pageIndexForWorldY(worldPoint.y, pages.size)
+                val hitPage = pages.getOrNull(hitPageIndex) ?: return false
+
+                activeGesturePageIndex = hitPageIndex
+                activeGesturePageId = hitPage.id
+                onActivePageTouchedCallback?.invoke(hitPageIndex)
+
+                val localPoint = DocumentLayout.worldToPageLocal(worldPoint.x, worldPoint.y, hitPageIndex)
 
                 when {
                     hwEraser || currentSelectedTool == ToolType.ERASER -> {
-                        if (currentSelectionBoundsWorld != null) {
+                        if (currentSelectionBoundsLocal != null) {
                             onClearSelectionCallback?.invoke()
                         }
-                        beginErasingAt(viewX, viewY)
+                        beginErasingAt(viewX, viewY, localPoint.x, localPoint.y)
                     }
 
                     currentSelectedTool == ToolType.LASSO -> {
-                        val (worldX, worldY) = mapViewToWorld(viewX, viewY)
-                        val bounds = currentSelectionBoundsWorld
+                        val bounds = currentSelectionBoundsLocal
                         val hitPaddingWorld = 18f / currentZoomScale
-                        if (bounds != null && bounds.contains(worldX, worldY, padding = hitPaddingWorld)) {
+                        if (
+                            bounds != null &&
+                            currentSelectionPageId == hitPage.id &&
+                            bounds.contains(localPoint.x, localPoint.y, padding = hitPaddingWorld)
+                        ) {
                             activeGesture = ActiveStylusGesture.SELECTION_DRAGGING
-                            selectionDragStartWorldX = worldX
-                            selectionDragStartWorldY = worldY
-                            selectionDragDeltaWorldX = 0f
-                            selectionDragDeltaWorldY = 0f
+                            selectionDragStartLocalX = localPoint.x
+                            selectionDragStartLocalY = localPoint.y
+                            selectionDragDeltaLocalX = 0f
+                            selectionDragDeltaLocalY = 0f
                             finishedStrokesView.updateSelectionDragOffset(0f, 0f)
                         } else {
                             if (bounds != null) {
                                 onClearSelectionCallback?.invoke()
                             }
                             activeGesture = ActiveStylusGesture.LASSO_DRAWING
-                            lassoPointsWorld.clear()
-                            lassoPointsWorld.add(WorldPoint(worldX, worldY))
-                            finishedStrokesView.updateActiveLassoPolygon(lassoPointsWorld.toList())
+                            lassoPointsLocal.clear()
+                            lassoPointsLocal.add(localPoint)
+                            finishedStrokesView.updateActiveLassoPolygon(
+                                hitPageIndex,
+                                lassoPointsLocal.toList(),
+                            )
                         }
                     }
 
                     else -> {
-                        if (currentSelectionBoundsWorld != null) {
+                        if (currentSelectionBoundsLocal != null) {
                             onClearSelectionCallback?.invoke()
                         }
                         activeGesture = ActiveStylusGesture.DRAWING
                         finishedStrokesView.updateEraserCursor(visible = false)
-                        // Snapshot the view->world transform for this stroke so wet ink aligns 1:1
-                        // with the S Pen tip and commits directly in Page World Coordinates.
-                        val strokeMotionToWorld = Matrix(viewToWorldMatrix)
-                        activeStrokeId = inProgressStrokesView.startStroke(
+
+                        val viewToPageMatrix = buildViewToPageMatrix(hitPageIndex)
+                        val strokeId = inProgressStrokesView.startStroke(
                             event = event,
                             pointerId = activePointerId,
                             brush = currentBrush,
-                            motionEventToWorldTransform = strokeMotionToWorld,
+                            motionEventToWorldTransform = viewToPageMatrix,
                             strokeToWorldTransform = identityMatrix,
                         )
+                        activeStrokeId = strokeId
+                        strokeIdToPageId[strokeId] = hitPage.id
                     }
                 }
                 return true
@@ -467,13 +562,16 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 val hwEraser = isHardwareEraserActive(event, pointerIndex)
                 reportTempEraser(hwEraser)
 
-                // Support pressing S Pen side button mid-stroke to switch seamlessly to eraser
                 if (activeGesture == ActiveStylusGesture.DRAWING && hwEraser) {
                     activeStrokeId?.let { id ->
+                        strokeIdToPageId.remove(id)
                         inProgressStrokesView.cancelStroke(id, event)
                     }
                     activeStrokeId = null
-                    beginErasingAt(event.getX(pointerIndex), event.getY(pointerIndex))
+                    val vx = event.getX(pointerIndex)
+                    val vy = event.getY(pointerIndex)
+                    val lp = mapViewToPageLocal(vx, vy, activeGesturePageIndex)
+                    beginErasingAt(vx, vy, lp.x, lp.y)
                     return true
                 }
 
@@ -505,19 +603,23 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                             event.getY(pointerIndex),
                             minDistWorld,
                         )
-                        finishedStrokesView.updateActiveLassoPolygon(lassoPointsWorld.toList())
+                        finishedStrokesView.updateActiveLassoPolygon(
+                            activeGesturePageIndex,
+                            lassoPointsLocal.toList(),
+                        )
                     }
 
                     ActiveStylusGesture.SELECTION_DRAGGING -> {
-                        val (worldX, worldY) = mapViewToWorld(
+                        val lp = mapViewToPageLocal(
                             event.getX(pointerIndex),
                             event.getY(pointerIndex),
+                            activeGesturePageIndex,
                         )
-                        selectionDragDeltaWorldX = worldX - selectionDragStartWorldX
-                        selectionDragDeltaWorldY = worldY - selectionDragStartWorldY
+                        selectionDragDeltaLocalX = lp.x - selectionDragStartLocalX
+                        selectionDragDeltaLocalY = lp.y - selectionDragStartLocalY
                         finishedStrokesView.updateSelectionDragOffset(
-                            selectionDragDeltaWorldX,
-                            selectionDragDeltaWorldY,
+                            selectionDragDeltaLocalX,
+                            selectionDragDeltaLocalY,
                         )
                     }
 
@@ -553,21 +655,22 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                     }
 
                     ActiveStylusGesture.LASSO_DRAWING -> {
-                        val polygon = lassoPointsWorld.toList()
-                        lassoPointsWorld.clear()
-                        finishedStrokesView.updateActiveLassoPolygon(emptyList())
-                        if (polygon.size >= 3) {
-                            onLassoCompletedCallback?.invoke(polygon)
+                        val polygon = lassoPointsLocal.toList()
+                        val pageId = activeGesturePageId
+                        lassoPointsLocal.clear()
+                        finishedStrokesView.updateActiveLassoPolygon(-1, emptyList())
+                        if (polygon.size >= 3 && pageId.isNotEmpty()) {
+                            onLassoCompletedCallback?.invoke(pageId, polygon)
                         } else {
                             onClearSelectionCallback?.invoke()
                         }
                     }
 
                     ActiveStylusGesture.SELECTION_DRAGGING -> {
-                        val dx = selectionDragDeltaWorldX
-                        val dy = selectionDragDeltaWorldY
-                        selectionDragDeltaWorldX = 0f
-                        selectionDragDeltaWorldY = 0f
+                        val dx = selectionDragDeltaLocalX
+                        val dy = selectionDragDeltaLocalY
+                        selectionDragDeltaLocalX = 0f
+                        selectionDragDeltaLocalY = 0f
                         finishedStrokesView.updateSelectionDragOffset(0f, 0f)
                         if (hypot(dx, dy) > 1.5f) {
                             onMoveSelectedStrokesCallback?.invoke(dx, dy)
@@ -590,22 +693,24 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                     ActiveStylusGesture.ERASING -> endErasing()
                     ActiveStylusGesture.DRAWING -> {
                         activeStrokeId?.let { id ->
+                            strokeIdToPageId.remove(id)
                             inProgressStrokesView.cancelStroke(id, event)
                         }
                         activeStrokeId = null
                     }
                     ActiveStylusGesture.LASSO_DRAWING -> {
-                        lassoPointsWorld.clear()
-                        finishedStrokesView.updateActiveLassoPolygon(emptyList())
+                        lassoPointsLocal.clear()
+                        finishedStrokesView.updateActiveLassoPolygon(-1, emptyList())
                     }
                     ActiveStylusGesture.SELECTION_DRAGGING -> {
-                        selectionDragDeltaWorldX = 0f
-                        selectionDragDeltaWorldY = 0f
+                        selectionDragDeltaLocalX = 0f
+                        selectionDragDeltaLocalY = 0f
                         finishedStrokesView.updateSelectionDragOffset(0f, 0f)
                     }
                     ActiveStylusGesture.NONE -> Unit
                 }
-                resetGestureState()
+                activeGesture = ActiveStylusGesture.NONE
+                activePointerId = MotionEvent.INVALID_POINTER_ID
                 reportTempEraser(false)
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
@@ -614,31 +719,34 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         return false
     }
 
-    private fun resetGestureState() {
-        activeGesture = ActiveStylusGesture.NONE
-        activeStrokeId = null
-        activePointerId = MotionEvent.INVALID_POINTER_ID
-        lassoPointsWorld.clear()
-        selectionDragDeltaWorldX = 0f
-        selectionDragDeltaWorldY = 0f
+    private fun buildViewToPageMatrix(pageIndex: Int): Matrix {
+        val matrix = Matrix()
+        currentViewport.populateViewToWorldMatrix(matrix)
+        matrix.postTranslate(0f, -DocumentLayout.pageTopWorld(pageIndex))
+        return matrix
+    }
+
+    private fun mapViewToPageLocal(viewX: Float, viewY: Float, pageIndex: Int): WorldPoint {
+        val world = currentViewport.screenToWorld(viewX, viewY)
+        return DocumentLayout.worldToPageLocal(world.x, world.y, pageIndex)
     }
 
     private fun appendLassoPoint(viewX: Float, viewY: Float, minDistWorld: Float) {
-        val (worldX, worldY) = mapViewToWorld(viewX, viewY)
-        val last = lassoPointsWorld.lastOrNull()
-        if (last == null || hypot(worldX - last.x, worldY - last.y) >= minDistWorld) {
-            lassoPointsWorld.add(WorldPoint(worldX, worldY))
+        val lp = mapViewToPageLocal(viewX, viewY, activeGesturePageIndex)
+        val last = lassoPointsLocal.lastOrNull()
+        if (last == null || hypot(lp.x - last.x, lp.y - last.y) >= minDistWorld) {
+            lassoPointsLocal.add(lp)
         }
     }
 
-    private fun beginErasingAt(viewX: Float, viewY: Float) {
+    private fun beginErasingAt(viewX: Float, viewY: Float, localX: Float, localY: Float) {
         activeGesture = ActiveStylusGesture.ERASING
-        onEraseStartCallback?.invoke()
-        val (worldX, worldY) = mapViewToWorld(viewX, viewY)
-        lastEraseWorldX = worldX
-        lastEraseWorldY = worldY
+        val pageId = activeGesturePageId
+        onEraseStartCallback?.invoke(pageId)
+        lastEraseLocalX = localX
+        lastEraseLocalY = localY
         val radiusWorld = InkToolManager.DEFAULT_ERASER_RADIUS_PX / currentZoomScale
-        onEraseSegmentCallback?.invoke(worldX, worldY, worldX, worldY, radiusWorld)
+        onEraseSegmentCallback?.invoke(pageId, localX, localY, localX, localY, radiusWorld)
         finishedStrokesView.updateEraserCursor(
             visible = true,
             viewX = viewX,
@@ -648,22 +756,24 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     private fun processEraserMove(event: MotionEvent, pointerIndex: Int) {
+        val pageId = activeGesturePageId
         val radiusWorld = InkToolManager.DEFAULT_ERASER_RADIUS_PX / currentZoomScale
         for (h in 0 until event.historySize) {
-            val (hx, hy) = mapViewToWorld(
+            val hp = mapViewToPageLocal(
                 event.getHistoricalX(pointerIndex, h),
                 event.getHistoricalY(pointerIndex, h),
+                activeGesturePageIndex,
             )
-            onEraseSegmentCallback?.invoke(lastEraseWorldX, lastEraseWorldY, hx, hy, radiusWorld)
-            lastEraseWorldX = hx
-            lastEraseWorldY = hy
+            onEraseSegmentCallback?.invoke(pageId, lastEraseLocalX, lastEraseLocalY, hp.x, hp.y, radiusWorld)
+            lastEraseLocalX = hp.x
+            lastEraseLocalY = hp.y
         }
         val currViewX = event.getX(pointerIndex)
         val currViewY = event.getY(pointerIndex)
-        val (worldX, worldY) = mapViewToWorld(currViewX, currViewY)
-        onEraseSegmentCallback?.invoke(lastEraseWorldX, lastEraseWorldY, worldX, worldY, radiusWorld)
-        lastEraseWorldX = worldX
-        lastEraseWorldY = worldY
+        val lp = mapViewToPageLocal(currViewX, currViewY, activeGesturePageIndex)
+        onEraseSegmentCallback?.invoke(pageId, lastEraseLocalX, lastEraseLocalY, lp.x, lp.y, radiusWorld)
+        lastEraseLocalX = lp.x
+        lastEraseLocalY = lp.y
 
         finishedStrokesView.updateEraserCursor(
             visible = true,
@@ -675,12 +785,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
 
     private fun endErasing() {
         finishedStrokesView.updateEraserCursor(visible = false)
-        onEraseEndCallback?.invoke()
-    }
-
-    private fun mapViewToWorld(viewX: Float, viewY: Float): Pair<Float, Float> {
-        val worldPoint = currentViewport.screenToWorld(viewX, viewY)
-        return worldPoint.x to worldPoint.y
+        onEraseEndCallback?.invoke(activeGesturePageId)
     }
 
     private fun reportTempEraser(active: Boolean) {

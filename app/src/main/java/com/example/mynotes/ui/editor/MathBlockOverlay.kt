@@ -54,110 +54,125 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mynotes.domain.model.MathBlock
+import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.engine.ink.CanvasViewportTransform
+import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ocr.LatexDrawableRenderer
 import kotlin.math.roundToInt
 
 /**
- * Renders persisted [MathBlock] formulas directly over the canvas synchronized with
- * the active 2D zoom/pan [viewport]. Each block renders via `JLatexMathDrawable` (no WebView),
- * supports dragging to reposition, and tapping to inspect/edit/copy its raw LaTeX.
+ * Renders persisted [MathBlock] formulas across all visible pages in the continuous vertical
+ * document canvas, synchronized with [viewport]. Each block renders via `JLatexMathDrawable`,
+ * supports dragging to reposition in page-local coordinates, and tapping to inspect/edit/copy.
  */
 @Composable
 fun MathBlockOverlayLayer(
-    mathBlocks: List<MathBlock>,
+    pages: List<NotePage>,
+    mathBlocksByPageId: Map<String, List<MathBlock>>,
     viewport: CanvasViewportTransform,
+    viewportHeightPx: Float,
     onTapMathBlock: (MathBlock) -> Unit,
-    onMoveMathBlock: (blockId: String, newWorldX: Float, newWorldY: Float) -> Unit,
+    onMoveMathBlock: (pageId: String, blockId: String, newLocalX: Float, newLocalY: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val zoomScale = viewport.scale
+    val visibleRange = DocumentLayout.visiblePageRange(
+        viewport = viewport,
+        viewportHeightPx = viewportHeightPx,
+        pageCount = pages.size,
+        prefetchMarginPages = 0,
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
-        mathBlocks.forEach { block ->
-            var liveDragDeltaPx by remember(block.id, block.x, block.y) {
-                mutableStateOf(Offset.Zero)
-            }
-            var isDragging by remember(block.id) { mutableStateOf(false) }
+        for (pageIndex in visibleRange) {
+            val page = pages.getOrNull(pageIndex) ?: continue
+            val pageBlocks = mathBlocksByPageId[page.id].orEmpty()
+            pageBlocks.forEach { block ->
+                var liveDragDeltaPx by remember(block.id, block.x, block.y) {
+                    mutableStateOf(Offset.Zero)
+                }
+                var isDragging by remember(block.id) { mutableStateOf(false) }
 
-            val renderedBitmap = rememberRenderedLatexBitmap(
-                latex = block.latex,
-                fontSizePx = block.fontSize.coerceAtLeast(64f),
-                colorArgb = block.textColorArgb,
-            )
+                val renderedBitmap = rememberRenderedLatexBitmap(
+                    latex = block.latex,
+                    fontSizePx = block.fontSize.coerceAtLeast(64f),
+                    colorArgb = block.textColorArgb,
+                )
 
-            val screenOrigin = viewport.worldToScreen(block.x, block.y)
-            val screenX = screenOrigin.x + liveDragDeltaPx.x
-            val screenY = screenOrigin.y + liveDragDeltaPx.y
-            val widthDp = with(density) { (block.width * zoomScale).coerceAtLeast(48f).toDp() }
-            val heightDp = with(density) { (block.height * zoomScale).coerceAtLeast(32f).toDp() }
+                val worldOrigin = DocumentLayout.pageLocalToWorld(block.x, block.y, pageIndex)
+                val screenOrigin = viewport.worldToScreen(worldOrigin.x, worldOrigin.y)
+                val screenX = screenOrigin.x + liveDragDeltaPx.x
+                val screenY = screenOrigin.y + liveDragDeltaPx.y
+                val widthDp = with(density) { (block.width * zoomScale).coerceAtLeast(48f).toDp() }
+                val heightDp = with(density) { (block.height * zoomScale).coerceAtLeast(32f).toDp() }
 
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(screenX.roundToInt(), screenY.roundToInt()) }
-                    .size(width = widthDp, height = heightDp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        if (isDragging) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-                        } else {
-                            Color.Transparent
-                        },
-                    )
-                    .border(
-                        width = if (isDragging) 1.5.dp else 0.75.dp,
-                        color = if (isDragging) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                    )
-                    .pointerInput(block.id) {
-                        detectTapGestures(
-                            onTap = { onTapMathBlock(block) },
-                        )
-                    }
-                    .pointerInput(block.id, zoomScale, block.x, block.y) {
-                        detectDragGestures(
-                            onDragStart = {
-                                isDragging = true
-                                liveDragDeltaPx = Offset.Zero
-                            },
-                            onDragCancel = {
-                                isDragging = false
-                                liveDragDeltaPx = Offset.Zero
-                            },
-                            onDragEnd = {
-                                val finalWorldX = block.x + liveDragDeltaPx.x / zoomScale
-                                val finalWorldY = block.y + liveDragDeltaPx.y / zoomScale
-                                isDragging = false
-                                liveDragDeltaPx = Offset.Zero
-                                onMoveMathBlock(block.id, finalWorldX, finalWorldY)
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                liveDragDeltaPx += dragAmount
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(screenX.roundToInt(), screenY.roundToInt()) }
+                        .size(width = widthDp, height = heightDp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isDragging) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                            } else {
+                                Color.Transparent
                             },
                         )
+                        .border(
+                            width = if (isDragging) 1.5.dp else 0.75.dp,
+                            color = if (isDragging) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                        )
+                        .pointerInput(block.id) {
+                            detectTapGestures(
+                                onTap = { onTapMathBlock(block) },
+                            )
+                        }
+                        .pointerInput(block.id, zoomScale, block.x, block.y) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    isDragging = true
+                                    liveDragDeltaPx = Offset.Zero
+                                },
+                                onDragCancel = {
+                                    isDragging = false
+                                    liveDragDeltaPx = Offset.Zero
+                                },
+                                onDragEnd = {
+                                    val finalLocalX = block.x + liveDragDeltaPx.x / zoomScale
+                                    val finalLocalY = block.y + liveDragDeltaPx.y / zoomScale
+                                    isDragging = false
+                                    liveDragDeltaPx = Offset.Zero
+                                    onMoveMathBlock(page.id, block.id, finalLocalX, finalLocalY)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    liveDragDeltaPx += dragAmount
+                                },
+                            )
+                        }
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (renderedBitmap != null) {
+                        Image(
+                            bitmap = renderedBitmap.asImageBitmap(),
+                            contentDescription = "LaTeX: ${block.latex}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = block.latex,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
-                    .padding(4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (renderedBitmap != null) {
-                    Image(
-                        bitmap = renderedBitmap.asImageBitmap(),
-                        contentDescription = "LaTeX: ${block.latex}",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Text(
-                        text = block.latex,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
                 }
             }
         }

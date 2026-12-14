@@ -48,6 +48,8 @@ data class PageEntity(
     val templateType: PageTemplate,
     @ColumnInfo(name = "stroke_file_path")
     val strokeFilePath: String,
+    @ColumnInfo(name = "is_bookmarked", defaultValue = "0")
+    val isBookmarked: Boolean = false,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long,
 )

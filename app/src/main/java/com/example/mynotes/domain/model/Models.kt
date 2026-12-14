@@ -42,6 +42,7 @@ data class NotePage(
     val pageIndex: Int,
     val templateType: PageTemplate = PageTemplate.BLANK,
     val strokeFilePath: String,
+    val isBookmarked: Boolean = false,
     val pdfAssetPath: String? = null,
     val pdfPageIndex: Int? = null,
     val updatedAt: Long,

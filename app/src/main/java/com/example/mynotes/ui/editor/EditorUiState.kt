@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.MathBlock
+import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
@@ -28,24 +29,34 @@ data class PageContentSnapshot(
 )
 
 /**
- * Immutable UI state for the multi-page offline note editor canvas, Lasso selection,
- * offline Math OCR, and floating toolbars.
+ * Immutable UI state for the continuous vertical multi-page note editor, collapsible 2-column
+ * thumbnail sidebar, Lasso selection, and offline Math OCR.
  */
 data class EditorUiState(
     val notebookTitle: String = "",
-    val currentPageId: String = "",
+    val pages: List<NotePage> = emptyList(),
     val currentPageIndex: Int = 0,
-    val totalPages: Int = 1,
-    val currentTemplate: PageTemplate = PageTemplate.BLANK,
-    val isLoadingPage: Boolean = true,
+    val strokesByPageId: Map<String, List<Stroke>> = emptyMap(),
+    val mathBlocksByPageId: Map<String, List<MathBlock>> = emptyMap(),
+    val thumbnailRevisions: Map<String, Long> = emptyMap(),
+    val isLoadingInitialPages: Boolean = true,
     val saveStatus: SaveStatus = SaveStatus.SAVED,
-    val strokes: List<Stroke> = emptyList(),
-    val mathBlocks: List<MathBlock> = emptyList(),
+
+    // Sidebar state
+    val isSidebarOpen: Boolean = false,
+    val isSelectMode: Boolean = false,
+    val selectedPageIds: Set<String> = emptySet(),
+    val isBookmarkFilterActive: Boolean = false,
+
+    // Lasso & Math OCR state (in page-local coordinates of selectionPageId)
+    val selectionPageId: String? = null,
     val selectedStrokeIndices: Set<Int> = emptySet(),
-    val selectionBoundsWorld: WorldBounds? = null,
+    val selectionBoundsLocal: WorldBounds? = null,
     val isRecognizingMath: Boolean = false,
     val editingMathBlock: MathBlock? = null,
     val statusMessage: String? = null,
+
+    // Active tool & viewport
     val selectedTool: ToolType = ToolType.PEN,
     val isTempEraserActive: Boolean = false,
     val selectedColor: InkColorPreset = InkColorPreset.BLACK,
@@ -54,6 +65,17 @@ data class EditorUiState(
     val canRedo: Boolean = false,
     val viewport: CanvasViewportTransform = CanvasViewportTransform(),
 ) {
+    val totalPages: Int get() = pages.size.coerceAtLeast(1)
+
+    val currentPage: NotePage?
+        get() = pages.getOrNull(currentPageIndex)
+
+    val currentPageId: String
+        get() = currentPage?.id.orEmpty()
+
+    val currentTemplate: PageTemplate
+        get() = currentPage?.templateType ?: PageTemplate.BLANK
+
     val zoomScale: Float get() = viewport.scale
     val panOffset: Offset get() = viewport.offset
 
@@ -61,16 +83,14 @@ data class EditorUiState(
         get() = if (isTempEraserActive) ToolType.ERASER else selectedTool
 
     val hasSelection: Boolean
-        get() = selectedStrokeIndices.isNotEmpty() && selectionBoundsWorld != null
+        get() = selectionPageId != null && selectedStrokeIndices.isNotEmpty() && selectionBoundsLocal != null
 
-    val isZoomOrPanModified: Boolean
-        get() = !viewport.isIdentity
-
-    val canGoPreviousPage: Boolean
-        get() = currentPageIndex > 0 && !isLoadingPage
-
-    val canGoNextPage: Boolean
-        get() = currentPageIndex + 1 < totalPages && !isLoadingPage
+    val currentPageHasContent: Boolean
+        get() {
+            val id = currentPageId
+            if (id.isEmpty()) return false
+            return !strokesByPageId[id].isNullOrEmpty() || !mathBlocksByPageId[id].isNullOrEmpty()
+        }
 
     val activeBrush: Brush
         get() = InkToolManager.createBrush(
@@ -80,7 +100,7 @@ data class EditorUiState(
         )
 
     companion object {
-        const val MIN_ZOOM = 0.5f
-        const val MAX_ZOOM = 4.0f
+        const val MIN_ZOOM = CanvasViewportTransform.MIN_SCALE
+        const val MAX_ZOOM = CanvasViewportTransform.MAX_SCALE
     }
 }
