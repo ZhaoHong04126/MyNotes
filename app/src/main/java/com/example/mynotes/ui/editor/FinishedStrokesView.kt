@@ -8,8 +8,10 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
+import androidx.core.graphics.withMatrix
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 
@@ -86,10 +88,8 @@ class FinishedStrokesView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setWorldToViewTransform(scale: Float, offsetX: Float, offsetY: Float) {
-        worldToViewMatrix.reset()
-        worldToViewMatrix.setScale(scale, scale)
-        worldToViewMatrix.postTranslate(offsetX, offsetY)
+    fun setWorldToViewTransform(viewport: CanvasViewportTransform) {
+        viewport.populateWorldToViewMatrix(worldToViewMatrix)
         invalidate()
     }
 
@@ -125,22 +125,29 @@ class FinishedStrokesView(context: Context) : View(context) {
         super.onDraw(canvas)
 
         val hasSelectionDrag = selectionDragOffsetWorldX != 0f || selectionDragOffsetWorldY != 0f
-        if (hasSelectionDrag) {
-            translatedMatrix.set(worldToViewMatrix)
-            translatedMatrix.preTranslate(selectionDragOffsetWorldX, selectionDragOffsetWorldY)
+
+        // CanvasStrokeRenderer.draw() expects the Canvas itself to already have the
+        // world-to-view transform concatenated, while passing the same matrix as
+        // strokeToScreenTransform for anti-aliasing / tessellation LOD.
+        canvas.withMatrix(worldToViewMatrix) {
+            for (index in committedStrokes.indices) {
+                if (hasSelectionDrag && index in selectedStrokeIndices) continue
+                strokeRenderer.draw(this, committedStrokes[index], worldToViewMatrix)
+            }
+            for (stroke in pendingJustFinished) {
+                strokeRenderer.draw(this, stroke, worldToViewMatrix)
+            }
         }
 
-        for (index in committedStrokes.indices) {
-            val stroke = committedStrokes[index]
-            val matrix = if (hasSelectionDrag && index in selectedStrokeIndices) {
-                translatedMatrix
-            } else {
-                worldToViewMatrix
+        if (hasSelectionDrag && selectedStrokeIndices.isNotEmpty()) {
+            translatedMatrix.set(worldToViewMatrix)
+            translatedMatrix.preTranslate(selectionDragOffsetWorldX, selectionDragOffsetWorldY)
+            canvas.withMatrix(translatedMatrix) {
+                for (index in selectedStrokeIndices) {
+                    val stroke = committedStrokes.getOrNull(index) ?: continue
+                    strokeRenderer.draw(this, stroke, translatedMatrix)
+                }
             }
-            strokeRenderer.draw(canvas, stroke, matrix)
-        }
-        for (stroke in pendingJustFinished) {
-            strokeRenderer.draw(canvas, stroke, worldToViewMatrix)
         }
 
         // Draw selection bounding box highlight if strokes are selected

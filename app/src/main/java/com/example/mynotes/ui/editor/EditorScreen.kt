@@ -125,8 +125,7 @@ fun EditorScreen(
             selectionBoundsWorld = uiState.selectionBoundsWorld,
             activeTool = uiState.selectedTool,
             activeBrush = uiState.activeBrush,
-            zoomScale = uiState.zoomScale,
-            panOffset = uiState.panOffset,
+            viewport = uiState.viewport,
             onTransformGesture = viewModel::onTransformGesture,
             onStrokesFinished = viewModel::onStrokesFinished,
             onEraseDragStarted = viewModel::onEraseDragStarted,
@@ -139,11 +138,10 @@ fun EditorScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Native JLatexMath overlay layer synced with zoom/pan
+        // Native JLatexMath overlay layer synced with the unified viewport transform
         MathBlockOverlayLayer(
             mathBlocks = uiState.mathBlocks,
-            zoomScale = uiState.zoomScale,
-            panOffset = uiState.panOffset,
+            viewport = uiState.viewport,
             onTapMathBlock = viewModel::openMathBlockEditor,
             onMoveMathBlock = viewModel::moveMathBlock,
             modifier = Modifier.fillMaxSize(),
@@ -156,12 +154,14 @@ fun EditorScreen(
             val topSafePx = with(density) { 88.dp.toPx() }
             val marginPx = with(density) { 12.dp.toPx() }
 
-            val centerScreenX = ((bounds.left + bounds.right) * 0.5f) * uiState.zoomScale + uiState.panOffset.x
-            val topScreenY = bounds.top * uiState.zoomScale + uiState.panOffset.y
+            val anchorScreen = uiState.viewport.worldToScreen(
+                worldX = (bounds.left + bounds.right) * 0.5f,
+                worldY = bounds.top,
+            )
 
-            val clampedX = (centerScreenX - menuApproxWidthPx * 0.5f)
+            val clampedX = (anchorScreen.x - menuApproxWidthPx * 0.5f)
                 .coerceIn(marginPx, (viewportWidthPx - menuApproxWidthPx - marginPx).coerceAtLeast(marginPx))
-            val clampedY = (topScreenY - menuApproxHeightPx - marginPx)
+            val clampedY = (anchorScreen.y - menuApproxHeightPx - marginPx)
                 .coerceIn(topSafePx, (viewportHeightPx - menuApproxHeightPx - topSafePx).coerceAtLeast(topSafePx))
 
             LassoActionBar(

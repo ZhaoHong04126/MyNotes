@@ -54,24 +54,25 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mynotes.domain.model.MathBlock
+import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ocr.LatexDrawableRenderer
 import kotlin.math.roundToInt
 
 /**
  * Renders persisted [MathBlock] formulas directly over the canvas synchronized with
- * the active 2D zoom/pan transform. Each block renders via `JLatexMathDrawable` (no WebView),
+ * the active 2D zoom/pan [viewport]. Each block renders via `JLatexMathDrawable` (no WebView),
  * supports dragging to reposition, and tapping to inspect/edit/copy its raw LaTeX.
  */
 @Composable
 fun MathBlockOverlayLayer(
     mathBlocks: List<MathBlock>,
-    zoomScale: Float,
-    panOffset: Offset,
+    viewport: CanvasViewportTransform,
     onTapMathBlock: (MathBlock) -> Unit,
     onMoveMathBlock: (blockId: String, newWorldX: Float, newWorldY: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val zoomScale = viewport.scale
 
     Box(modifier = modifier.fillMaxSize()) {
         mathBlocks.forEach { block ->
@@ -86,8 +87,9 @@ fun MathBlockOverlayLayer(
                 colorArgb = block.textColorArgb,
             )
 
-            val screenX = block.x * zoomScale + panOffset.x + liveDragDeltaPx.x
-            val screenY = block.y * zoomScale + panOffset.y + liveDragDeltaPx.y
+            val screenOrigin = viewport.worldToScreen(block.x, block.y)
+            val screenX = screenOrigin.x + liveDragDeltaPx.x
+            val screenY = screenOrigin.y + liveDragDeltaPx.y
             val widthDp = with(density) { (block.width * zoomScale).coerceAtLeast(48f).toDp() }
             val heightDp = with(density) { (block.height * zoomScale).coerceAtLeast(32f).toDp() }
 

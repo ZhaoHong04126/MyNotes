@@ -10,6 +10,7 @@ import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
+import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.LassoSelectionManager
 import com.example.mynotes.engine.ink.StrokeEraser
@@ -442,8 +443,7 @@ class EditorViewModel(
                 canUndo = false,
                 canRedo = false,
                 saveStatus = SaveStatus.SAVED,
-                zoomScale = if (resetTransform) 1f else it.zoomScale,
-                panOffset = if (resetTransform) Offset.Zero else it.panOffset,
+                viewport = if (resetTransform) CanvasViewportTransform() else it.viewport,
             )
         }
 
@@ -544,30 +544,21 @@ class EditorViewModel(
 
     fun onTransformGesture(centroid: Offset, pan: Offset, zoom: Float) {
         _uiState.update { state ->
-            val oldScale = state.zoomScale
-            val newScale = (oldScale * zoom).coerceIn(EditorUiState.MIN_ZOOM, EditorUiState.MAX_ZOOM)
-            val scaleRatio = newScale / oldScale
-            val newOffset = if (centroid != Offset.Zero) {
-                Offset(
-                    x = centroid.x - (centroid.x - state.panOffset.x) * scaleRatio + pan.x,
-                    y = centroid.y - (centroid.y - state.panOffset.y) * scaleRatio + pan.y,
-                )
-            } else {
-                state.panOffset + pan
-            }
             state.copy(
-                zoomScale = newScale,
-                panOffset = newOffset,
+                viewport = state.viewport.applyGesture(
+                    centroid = centroid,
+                    pan = pan,
+                    zoom = zoom,
+                    minScale = EditorUiState.MIN_ZOOM,
+                    maxScale = EditorUiState.MAX_ZOOM,
+                ),
             )
         }
     }
 
     fun resetZoom() {
         _uiState.update {
-            it.copy(
-                zoomScale = 1f,
-                panOffset = Offset.Zero,
-            )
+            it.copy(viewport = CanvasViewportTransform())
         }
     }
 

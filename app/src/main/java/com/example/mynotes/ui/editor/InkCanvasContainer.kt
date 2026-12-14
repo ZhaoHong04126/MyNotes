@@ -29,6 +29,7 @@ import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
+import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.StrokeWidthPreset
@@ -55,8 +56,7 @@ fun InkCanvasContainer(
     selectionBoundsWorld: WorldBounds?,
     activeTool: ToolType,
     activeBrush: Brush,
-    zoomScale: Float,
-    panOffset: Offset,
+    viewport: CanvasViewportTransform,
     onTransformGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
     onStrokesFinished: (List<Stroke>) -> Unit,
     onEraseDragStarted: () -> Unit,
@@ -103,9 +103,13 @@ fun InkCanvasContainer(
                         val pressedTouches = touchChanges.filter { it.pressed }
                         if (pressedTouches.isEmpty()) break
 
-                        val zoom = event.calculateZoom()
+                        val zoom = if (pressedTouches.size >= 2) event.calculateZoom() else 1f
                         val pan = event.calculatePan()
-                        val centroid = event.calculateCentroid(useCurrent = true)
+                        val centroid = if (pressedTouches.size >= 2) {
+                            event.calculateCentroid(useCurrent = true)
+                        } else {
+                            Offset.Zero
+                        }
 
                         if (zoom != 1f || pan != Offset.Zero) {
                             latestOnTransform(centroid, pan, zoom)
@@ -117,8 +121,7 @@ fun InkCanvasContainer(
     ) {
         PageTemplateBackground(
             template = pageTemplate,
-            zoomScale = zoomScale,
-            panOffset = panOffset,
+            viewport = viewport,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -152,9 +155,7 @@ fun InkCanvasContainer(
                     selectionBoundsWorld = selectionBoundsWorld,
                     selectedTool = activeTool,
                     brush = activeBrush,
-                    zoomScale = zoomScale,
-                    panOffsetX = panOffset.x,
-                    panOffsetY = panOffset.y,
+                    viewport = viewport,
                 )
             },
         )
@@ -164,10 +165,12 @@ fun InkCanvasContainer(
 @Composable
 private fun PageTemplateBackground(
     template: PageTemplate,
-    zoomScale: Float,
-    panOffset: Offset,
+    viewport: CanvasViewportTransform,
     modifier: Modifier = Modifier,
 ) {
+    val zoomScale = viewport.scale
+    val panOffset = viewport.offset
+
     Canvas(modifier = modifier) {
         when (template) {
             PageTemplate.BLANK, PageTemplate.PDF -> Unit
@@ -179,19 +182,19 @@ private fun PageTemplateBackground(
                     val lineStroke = (1.25f * zoomScale).coerceIn(1f, 3f)
                     val ruledLineColor = Color(0xFFD0DCEB)
 
-                    val startY = ((panOffset.y % spacingPx) + spacingPx) % spacingPx
-                    var y = startY
-                    while (y < size.height) {
+                    val firstRow = floor(-panOffset.y / spacingPx).toInt()
+                    val lastRow = floor((size.height - panOffset.y) / spacingPx).toInt()
+                    for (row in firstRow..lastRow) {
+                        val y = row * spacingPx + panOffset.y
                         drawLine(
                             color = ruledLineColor,
                             start = Offset(0f, y),
                             end = Offset(size.width, y),
                             strokeWidth = lineStroke,
                         )
-                        y += spacingPx
                     }
 
-                    val marginX = 128f * zoomScale + panOffset.x
+                    val marginX = viewport.worldToScreen(128f, 0f).x
                     if (marginX in 0f..size.width) {
                         drawLine(
                             color = Color(0xFFE7B9B9),
@@ -262,10 +265,10 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
 
     private val identityMatrix = Matrix()
     private val viewToWorldMatrix = Matrix()
-    private val tempPoint = FloatArray(2)
 
     private var boundPageId: String = ""
-    private var currentZoomScale: Float = 1f
+    private var currentViewport: CanvasViewportTransform = CanvasViewportTransform()
+    private val currentZoomScale: Float get() = currentViewport.scale
     private var currentSelectedTool: ToolType = ToolType.PEN
     private var currentSelectionBoundsWorld: WorldBounds? = null
     private var currentBrush: Brush = InkToolManager.createBrush(
@@ -328,9 +331,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         selectionBoundsWorld: WorldBounds?,
         selectedTool: ToolType,
         brush: Brush,
-        zoomScale: Float,
-        panOffsetX: Float,
-        panOffsetY: Float,
+        viewport: CanvasViewportTransform,
     ) {
         if (boundPageId != pageId) {
             boundPageId = pageId
@@ -343,14 +344,11 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
 
         currentSelectedTool = selectedTool
         currentBrush = brush
-        currentZoomScale = zoomScale
+        currentViewport = viewport
         currentSelectionBoundsWorld = selectionBoundsWorld
 
-        viewToWorldMatrix.reset()
-        viewToWorldMatrix.setTranslate(-panOffsetX, -panOffsetY)
-        viewToWorldMatrix.postScale(1f / zoomScale, 1f / zoomScale)
-
-        finishedStrokesView.setWorldToViewTransform(zoomScale, panOffsetX, panOffsetY)
+        viewport.populateViewToWorldMatrix(viewToWorldMatrix)
+        finishedStrokesView.setWorldToViewTransform(viewport)
         finishedStrokesView.setStrokes(strokes)
         finishedStrokesView.updateSelectionState(selectedStrokeIndices, selectionBoundsWorld)
     }
@@ -442,11 +440,14 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                         }
                         activeGesture = ActiveStylusGesture.DRAWING
                         finishedStrokesView.updateEraserCursor(visible = false)
+                        // Snapshot the view->world transform for this stroke so wet ink aligns 1:1
+                        // with the S Pen tip and commits directly in Page World Coordinates.
+                        val strokeMotionToWorld = Matrix(viewToWorldMatrix)
                         activeStrokeId = inProgressStrokesView.startStroke(
                             event = event,
                             pointerId = activePointerId,
                             brush = currentBrush,
-                            motionEventToWorldTransform = viewToWorldMatrix,
+                            motionEventToWorldTransform = strokeMotionToWorld,
                             strokeToWorldTransform = identityMatrix,
                         )
                     }
@@ -678,10 +679,8 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     private fun mapViewToWorld(viewX: Float, viewY: Float): Pair<Float, Float> {
-        tempPoint[0] = viewX
-        tempPoint[1] = viewY
-        viewToWorldMatrix.mapPoints(tempPoint)
-        return tempPoint[0] to tempPoint[1]
+        val worldPoint = currentViewport.screenToWorld(viewX, viewY)
+        return worldPoint.x to worldPoint.y
     }
 
     private fun reportTempEraser(active: Boolean) {

@@ -1,5 +1,6 @@
 package com.example.mynotes.engine.ink
 
+import androidx.compose.ui.geometry.Offset
 import com.example.mynotes.domain.model.ToolType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,5 +106,25 @@ class InkEngineUnitTest {
                 maxY = 140f,
             ),
         )
+    }
+
+    @Test
+    fun viewportTransformRoundTripsWorldAndScreenAndAnchorsPinchZoom() {
+        val viewport = CanvasViewportTransform(scale = 2.5f, offset = Offset(120f, -80f))
+        val screen = viewport.worldToScreen(worldX = 40f, worldY = 60f)
+        assertEquals(220f, screen.x, 1e-4f)
+        assertEquals(70f, screen.y, 1e-4f)
+
+        val world = viewport.screenToWorld(screen.x, screen.y)
+        assertEquals(40f, world.x, 1e-4f)
+        assertEquals(60f, world.y, 1e-4f)
+
+        // Pinch-zoom around a screen centroid must keep the world point under the centroid fixed
+        val centroid = Offset(300f, 200f)
+        val worldBefore = viewport.screenToWorld(centroid.x, centroid.y)
+        val zoomed = viewport.applyGesture(centroid = centroid, pan = Offset.Zero, zoom = 1.5f)
+        val screenAfter = zoomed.worldToScreen(worldBefore.x, worldBefore.y)
+        assertEquals(centroid.x, screenAfter.x, 1e-3f)
+        assertEquals(centroid.y, screenAfter.y, 1e-3f)
     }
 }

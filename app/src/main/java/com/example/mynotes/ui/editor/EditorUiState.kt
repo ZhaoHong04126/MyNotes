@@ -6,6 +6,7 @@ import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
+import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.StrokeWidthPreset
@@ -51,9 +52,11 @@ data class EditorUiState(
     val selectedWidth: StrokeWidthPreset = StrokeWidthPreset.MEDIUM,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    val zoomScale: Float = 1f,
-    val panOffset: Offset = Offset.Zero,
+    val viewport: CanvasViewportTransform = CanvasViewportTransform(),
 ) {
+    val zoomScale: Float get() = viewport.scale
+    val panOffset: Offset get() = viewport.offset
+
     val effectiveTool: ToolType
         get() = if (isTempEraserActive) ToolType.ERASER else selectedTool
 
@@ -61,7 +64,7 @@ data class EditorUiState(
         get() = selectedStrokeIndices.isNotEmpty() && selectionBoundsWorld != null
 
     val isZoomOrPanModified: Boolean
-        get() = zoomScale != 1f || panOffset != Offset.Zero
+        get() = !viewport.isIdentity
 
     val canGoPreviousPage: Boolean
         get() = currentPageIndex > 0 && !isLoadingPage

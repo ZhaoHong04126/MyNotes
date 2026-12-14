@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.RectF
+import androidx.core.graphics.withMatrix
 import androidx.ink.brush.Brush
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
@@ -73,15 +74,17 @@ object StrokeBitmapRenderer {
         }
 
         val renderer = CanvasStrokeRenderer.create()
-        for (stroke in selectedStrokes) {
-            val highContrastBrush = Brush.createWithColorIntArgb(
-                family = stroke.brush.family,
-                colorIntArgb = Color.BLACK,
-                size = stroke.brush.size,
-                epsilon = stroke.brush.epsilon,
-            )
-            val blackStroke = Stroke(brush = highContrastBrush, inputs = stroke.inputs)
-            renderer.draw(canvas, blackStroke, strokeToBitmapMatrix)
+        canvas.withMatrix(strokeToBitmapMatrix) {
+            for (stroke in selectedStrokes) {
+                val highContrastBrush = Brush.createWithColorIntArgb(
+                    family = stroke.brush.family,
+                    colorIntArgb = Color.BLACK,
+                    size = stroke.brush.size,
+                    epsilon = stroke.brush.epsilon,
+                )
+                val blackStroke = Stroke(brush = highContrastBrush, inputs = stroke.inputs)
+                renderer.draw(this, blackStroke, strokeToBitmapMatrix)
+            }
         }
 
         return bitmap
