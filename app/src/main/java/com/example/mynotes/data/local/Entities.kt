@@ -7,7 +7,12 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.mynotes.domain.model.PageTemplate
 
-@Entity(tableName = "folders")
+@Entity(
+    tableName = "folders",
+    indices = [
+        Index(value = ["parent_id"]),
+    ],
+)
 data class FolderEntity(
     @PrimaryKey
     val id: String,
@@ -15,6 +20,8 @@ data class FolderEntity(
     val color: Int,
     @ColumnInfo(name = "created_at")
     val createdAt: Long,
+    @ColumnInfo(name = "parent_id")
+    val parentId: String? = null,
 )
 
 @Entity(
@@ -116,6 +123,8 @@ data class FolderWithNotebookCount(
     val color: Int,
     @ColumnInfo(name = "created_at")
     val createdAt: Long,
+    @ColumnInfo(name = "parent_id")
+    val parentId: String?,
     @ColumnInfo(name = "notebook_count")
     val notebookCount: Int,
 )

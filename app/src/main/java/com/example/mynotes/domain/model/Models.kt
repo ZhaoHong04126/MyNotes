@@ -50,13 +50,15 @@ enum class PageTemplate(val displayName: String) {
 }
 
 /**
- * Domain model representing a user-created folder for organizing notebooks by subject.
+ * Domain model representing a user-created folder (optionally nested via [parentId])
+ * for organizing notebooks by subject and sub-topic.
  */
 data class Folder(
     val id: String,
     val name: String,
     val color: Int,
     val createdAt: Long,
+    val parentId: String? = null,
     val notebookCount: Int = 0,
 )
 

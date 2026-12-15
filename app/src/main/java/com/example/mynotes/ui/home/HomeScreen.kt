@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -44,12 +45,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -57,6 +60,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.RestoreFromTrash
@@ -134,6 +138,7 @@ fun HomeScreen(
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var createSubfolderParent by remember { mutableStateOf<Folder?>(null) }
     var editFolderTarget by remember { mutableStateOf<Folder?>(null) }
     var deleteFolderTarget by remember { mutableStateOf<Folder?>(null) }
 
@@ -152,7 +157,15 @@ fun HomeScreen(
                 HomeNavigationSidebar(
                     uiState = uiState,
                     onSelectDestination = viewModel::selectDestination,
-                    onCreateFolderClick = { showCreateFolderDialog = true },
+                    onToggleFolderExpanded = viewModel::toggleFolderExpanded,
+                    onCreateFolderClick = {
+                        createSubfolderParent = null
+                        showCreateFolderDialog = true
+                    },
+                    onCreateSubfolder = { parent ->
+                        createSubfolderParent = parent
+                        showCreateFolderDialog = true
+                    },
                     onEditFolder = { editFolderTarget = it },
                     onDeleteFolder = { deleteFolderTarget = it },
                 )
@@ -177,9 +190,16 @@ fun HomeScreen(
                     uiState = uiState,
                     showNewNotebookAction = showNewNotebookAction,
                     onToggleSidebar = viewModel::toggleSidebar,
+                    onSelectDestination = viewModel::selectDestination,
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onSelectSortOrder = viewModel::setSortOrder,
                     onCreateNotebookClick = { showCreateNotebookDialog = true },
+                    onCreateSubfolderClick = {
+                        uiState.activeFolder?.let { parent ->
+                            createSubfolderParent = parent
+                            showCreateFolderDialog = true
+                        }
+                    },
                     onRequestEmptyTrash = { showEmptyTrashConfirm = true },
                 )
             },
@@ -204,13 +224,21 @@ fun HomeScreen(
 
                 else -> {
                     val isTrashView = uiState.selectedDestination is HomeNavDestination.Trash
-                    if (uiState.displayedNotebooks.isEmpty()) {
+                    val isFolderView = uiState.selectedDestination is HomeNavDestination.FolderView
+                    val hasSubfolders = isFolderView && uiState.currentSubfolders.isNotEmpty()
+                    if (uiState.displayedNotebooks.isEmpty() && !hasSubfolders) {
                         HomeShelfEmptyState(
                             destination = uiState.selectedDestination,
                             activeFolderName = uiState.activeFolder?.name,
                             searchQuery = uiState.searchQuery,
                             onClearSearch = { viewModel.updateSearchQuery("") },
                             onCreateClick = { showCreateNotebookDialog = true },
+                            onCreateSubfolderClick = uiState.activeFolder?.let { parent ->
+                                {
+                                    createSubfolderParent = parent
+                                    showCreateFolderDialog = true
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding),
@@ -231,6 +259,54 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(18.dp),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
+                            // Subfolders section inside a FolderView
+                            if (hasSubfolders) {
+                                item(
+                                    key = "subfolders_header",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    Text(
+                                        text = "子資料夾 (${uiState.currentSubfolders.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                items(
+                                    items = uiState.currentSubfolders,
+                                    key = { "subfolder_${it.folder.id}" },
+                                ) { subfolderNode ->
+                                    SubfolderGridCard(
+                                        node = subfolderNode,
+                                        onOpen = {
+                                            viewModel.selectDestination(
+                                                HomeNavDestination.FolderView(subfolderNode.folder.id),
+                                            )
+                                        },
+                                        onCreateSubfolder = {
+                                            createSubfolderParent = subfolderNode.folder
+                                            showCreateFolderDialog = true
+                                        },
+                                        onEdit = { editFolderTarget = subfolderNode.folder },
+                                        onDelete = { deleteFolderTarget = subfolderNode.folder },
+                                    )
+                                }
+                                if (uiState.displayedNotebooks.isNotEmpty()) {
+                                    item(
+                                        key = "notebooks_header",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                    ) {
+                                        Text(
+                                            text = "筆記本 (${uiState.displayedNotebooks.size})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+
                             items(items = uiState.displayedNotebooks, key = { it.id }) { notebook ->
                                 val folder = notebook.folderId?.let { foldersById[it] }
                                 val thumbnailRevision = uiState.thumbnailRevisions[notebook.id] ?: 0L
@@ -265,7 +341,7 @@ fun HomeScreen(
 
     if (showCreateNotebookDialog) {
         CreateNotebookDialog(
-            folders = uiState.folders,
+            folderNodes = uiState.allFolderTreeNodes,
             initialFolderId = uiState.activeFolderId,
             onDismiss = { showCreateNotebookDialog = false },
             onConfirm = { title, coverColor, template, folderId ->
@@ -295,7 +371,7 @@ fun HomeScreen(
     moveFolderTarget?.let { target ->
         MoveToFolderDialog(
             notebook = target,
-            folders = uiState.folders,
+            folderNodes = uiState.allFolderTreeNodes,
             onDismiss = { moveFolderTarget = null },
             onSelectFolder = { folderId ->
                 viewModel.moveNotebookToFolder(target.id, folderId)
@@ -303,6 +379,7 @@ fun HomeScreen(
             },
             onCreateNewFolder = {
                 moveFolderTarget = null
+                createSubfolderParent = null
                 showCreateFolderDialog = true
             },
         )
@@ -396,15 +473,20 @@ fun HomeScreen(
     }
 
     if (showCreateFolderDialog) {
+        val parent = createSubfolderParent
         FolderEditorDialog(
-            dialogTitle = "新增資料夾",
+            dialogTitle = if (parent != null) "在「${parent.name}」新增子資料夾" else "新增資料夾",
             confirmLabel = "建立",
             initialName = "",
-            initialColor = FolderAccentColors.palette.first(),
-            onDismiss = { showCreateFolderDialog = false },
-            onConfirm = { name, color ->
-                viewModel.createFolder(name, color)
+            initialColor = parent?.color ?: FolderAccentColors.palette.first(),
+            onDismiss = {
                 showCreateFolderDialog = false
+                createSubfolderParent = null
+            },
+            onConfirm = { name, color ->
+                viewModel.createFolder(name = name, color = color, parentId = parent?.id)
+                showCreateFolderDialog = false
+                createSubfolderParent = null
             },
         )
     }
@@ -428,7 +510,7 @@ fun HomeScreen(
             onDismissRequest = { deleteFolderTarget = null },
             title = { Text("刪除資料夾？") },
             text = {
-                Text("刪除「${folder.name}」資料夾不會刪除裡面的筆記本，筆記本仍會保留在「所有筆記」中。")
+                Text("刪除「${folder.name}」資料夾不會刪除裡面的筆記本；若有子資料夾將移至上一層，筆記本仍會保留在「所有筆記」中。")
             },
             confirmButton = {
                 TextButton(
@@ -453,7 +535,9 @@ fun HomeScreen(
 private fun HomeNavigationSidebar(
     uiState: HomeUiState,
     onSelectDestination: (HomeNavDestination) -> Unit,
+    onToggleFolderExpanded: (String) -> Unit,
     onCreateFolderClick: () -> Unit,
+    onCreateSubfolder: (Folder) -> Unit,
     onEditFolder: (Folder) -> Unit,
     onDeleteFolder: (Folder) -> Unit,
 ) {
@@ -586,15 +670,20 @@ private fun HomeNavigationSidebar(
                     }
                 }
 
-                items(items = uiState.folders, key = { "folder_${it.id}" }) { folder ->
+                items(
+                    items = uiState.sidebarFolderNodes,
+                    key = { "folder_${it.folder.id}" },
+                ) { node ->
                     val isSelected = (uiState.selectedDestination as? HomeNavDestination.FolderView)
-                        ?.folderId == folder.id
+                        ?.folderId == node.folder.id
                     SidebarFolderItem(
-                        folder = folder,
+                        node = node,
                         selected = isSelected,
-                        onClick = { onSelectDestination(HomeNavDestination.FolderView(folder.id)) },
-                        onEdit = { onEditFolder(folder) },
-                        onDelete = { onDeleteFolder(folder) },
+                        onClick = { onSelectDestination(HomeNavDestination.FolderView(node.folder.id)) },
+                        onToggleExpand = { onToggleFolderExpanded(node.folder.id) },
+                        onCreateSubfolder = { onCreateSubfolder(node.folder) },
+                        onEdit = { onEditFolder(node.folder) },
+                        onDelete = { onDeleteFolder(node.folder) },
                     )
                 }
 
@@ -719,12 +808,15 @@ private fun SidebarNavItem(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SidebarFolderItem(
-    folder: Folder,
+    node: FolderTreeNode,
     selected: Boolean,
     onClick: () -> Unit,
+    onToggleExpand: () -> Unit,
+    onCreateSubfolder: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val folder = node.folder
     var menuExpanded by remember { mutableStateOf(false) }
 
     val containerColor = if (selected) {
@@ -737,6 +829,7 @@ private fun SidebarFolderItem(
     } else {
         MaterialTheme.colorScheme.onSurface
     }
+    val indentDp = (node.depth.coerceAtMost(4) * 14).dp
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -748,16 +841,40 @@ private fun SidebarFolderItem(
                     onClick = onClick,
                     onLongClick = { menuExpanded = true },
                 )
-                .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                .padding(start = 4.dp + indentDp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (node.hasChildren) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleExpand),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (node.isExpanded) {
+                            Icons.Rounded.KeyboardArrowDown
+                        } else {
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                        },
+                        contentDescription = if (node.isExpanded) "收合子資料夾" else "展開子資料夾",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+
             Icon(
                 imageVector = Icons.Rounded.Folder,
                 contentDescription = null,
                 tint = Color(folder.color),
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(18.dp),
             )
+            Spacer(modifier = Modifier.width(2.dp))
             Text(
                 text = folder.name,
                 style = MaterialTheme.typography.bodyMedium,
@@ -767,9 +884,9 @@ private fun SidebarFolderItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (folder.notebookCount > 0) {
+            if (node.totalNotebookCount > 0) {
                 Text(
-                    text = folder.notebookCount.toString(),
+                    text = node.totalNotebookCount.toString(),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -790,6 +907,16 @@ private fun SidebarFolderItem(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
+                    DropdownMenuItem(
+                        text = { Text("新增子資料夾") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.CreateNewFolder, contentDescription = null)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onCreateSubfolder()
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text("編輯資料夾") },
                         leadingIcon = {
@@ -825,9 +952,11 @@ private fun HomeTopSearchSortBar(
     uiState: HomeUiState,
     showNewNotebookAction: Boolean,
     onToggleSidebar: () -> Unit,
+    onSelectDestination: (HomeNavDestination) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectSortOrder: (NotebookSortOrder) -> Unit,
     onCreateNotebookClick: () -> Unit,
+    onCreateSubfolderClick: () -> Unit,
     onRequestEmptyTrash: () -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -1024,6 +1153,29 @@ private fun HomeTopSearchSortBar(
                     }
                 }
 
+                // "+ 子資料夾" compact action when viewing inside a folder
+                if (uiState.selectedDestination is HomeNavDestination.FolderView) {
+                    OutlinedButton(
+                        onClick = onCreateSubfolderClick,
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.height(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CreateNewFolder,
+                            contentDescription = "新增子資料夾",
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "子資料夾",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
                 // Primary "+ 新增筆記本" Button aligned at top-right with search & sort controls
                 if (showNewNotebookAction) {
                     Button(
@@ -1067,9 +1219,195 @@ private fun HomeTopSearchSortBar(
                 }
             }
 
+            // Clickable Breadcrumb Trail when inside a nested subfolder (e.g. 微積分 > 多變量)
+            if (uiState.folderBreadcrumbs.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 24.dp, end = 16.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    uiState.folderBreadcrumbs.forEachIndexed { index, crumb ->
+                        val isLast = index == uiState.folderBreadcrumbs.lastIndex
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .then(
+                                    if (!isLast) {
+                                        Modifier.clickable {
+                                            onSelectDestination(HomeNavDestination.FolderView(crumb.id))
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = Color(crumb.color),
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = crumb.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isLast) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!isLast) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SubfolderGridCard(
+    node: FolderTreeNode,
+    onOpen: () -> Unit,
+    onCreateSubfolder: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val folder = node.folder
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    ElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClick = { menuExpanded = true },
+            ),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(folder.color).copy(alpha = 0.14f),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = Color(folder.color),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val metaParts = buildList {
+                    if (node.directSubfolderCount > 0) {
+                        add("${node.directSubfolderCount} 個子資料夾")
+                    }
+                    add("${node.totalNotebookCount} 本筆記")
+                }
+                Text(
+                    text = metaParts.joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "子資料夾選項",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("新增子資料夾") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.CreateNewFolder, contentDescription = null)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onCreateSubfolder()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("編輯資料夾") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onEdit()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("刪除資料夾", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -1518,6 +1856,7 @@ private fun HomeShelfEmptyState(
     searchQuery: String,
     onClearSearch: () -> Unit,
     onCreateClick: () -> Unit,
+    onCreateSubfolderClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (searchQuery.isNotBlank()) {
@@ -1611,16 +1950,32 @@ private fun HomeShelfEmptyState(
         )
         if (showCreateCta) {
             Spacer(modifier = Modifier.height(24.dp))
-            Button(onClick = onCreateClick) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    if (destination is HomeNavDestination.FolderView) {
-                        "在此資料夾建立筆記本"
-                    } else {
-                        "Create First Notebook"
-                    },
-                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(onClick = onCreateClick) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (destination is HomeNavDestination.FolderView) {
+                            "在此資料夾建立筆記本"
+                        } else {
+                            "Create First Notebook"
+                        },
+                    )
+                }
+                if (destination is HomeNavDestination.FolderView && onCreateSubfolderClick != null) {
+                    OutlinedButton(onClick = onCreateSubfolderClick) {
+                        Icon(
+                            Icons.Rounded.CreateNewFolder,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("新增子資料夾")
+                    }
+                }
             }
         }
     }
@@ -1635,7 +1990,7 @@ private data class Quadruple<A, B, C, D>(
 
 @Composable
 private fun CreateNotebookDialog(
-    folders: List<Folder>,
+    folderNodes: List<FolderTreeNode>,
     initialFolderId: String?,
     onDismiss: () -> Unit,
     onConfirm: (title: String, coverColor: Int, template: PageTemplate, folderId: String?) -> Unit,
@@ -1688,7 +2043,7 @@ private fun CreateNotebookDialog(
                     )
                 }
 
-                if (folders.isNotEmpty()) {
+                if (folderNodes.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "歸屬資料夾",
@@ -1706,13 +2061,14 @@ private fun CreateNotebookDialog(
                                 onClick = { selectedFolderId = null },
                                 label = { Text("未分類") },
                             )
-                            folders.forEach { folder ->
+                            folderNodes.forEach { node ->
+                                val prefix = if (node.depth > 0) "└ " else ""
                                 FilterChip(
-                                    selected = selectedFolderId == folder.id,
-                                    onClick = { selectedFolderId = folder.id },
+                                    selected = selectedFolderId == node.folder.id,
+                                    onClick = { selectedFolderId = node.folder.id },
                                     label = {
                                         Text(
-                                            text = folder.name,
+                                            text = "$prefix${node.folder.name}",
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -1830,7 +2186,7 @@ private fun RenameNotebookDialog(
 @Composable
 private fun MoveToFolderDialog(
     notebook: Notebook,
-    folders: List<Folder>,
+    folderNodes: List<FolderTreeNode>,
     onDismiss: () -> Unit,
     onSelectFolder: (String?) -> Unit,
     onCreateNewFolder: () -> Unit,
@@ -1869,13 +2225,15 @@ private fun MoveToFolderDialog(
                     Text("未分類（不歸屬任何資料夾）")
                 }
 
-                folders.forEach { folder ->
+                folderNodes.forEach { node ->
+                    val folder = node.folder
+                    val indentDp = (node.depth.coerceAtMost(4) * 18).dp
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { selectedFolderId = folder.id }
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                            .padding(start = 4.dp + indentDp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -1897,7 +2255,7 @@ private fun MoveToFolderDialog(
                     }
                 }
 
-                if (folders.isEmpty()) {
+                if (folderNodes.isEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     TextButton(onClick = onCreateNewFolder) {
                         Icon(

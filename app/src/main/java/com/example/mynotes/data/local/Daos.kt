@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.Flow
 interface FolderDao {
     @Query(
         """
-        SELECT f.id, f.name, f.color, f.created_at,
+        SELECT f.id, f.name, f.color, f.created_at, f.parent_id,
                COUNT(n.id) AS notebook_count
         FROM folders f
         LEFT JOIN notebooks n ON n.folder_id = f.id AND n.is_trashed = 0
@@ -22,11 +22,17 @@ interface FolderDao {
     )
     fun observeFoldersWithNotebookCount(): Flow<List<FolderWithNotebookCount>>
 
+    @Query("SELECT * FROM folders WHERE id = :folderId LIMIT 1")
+    suspend fun getById(folderId: String): FolderEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(folder: FolderEntity)
 
     @Query("UPDATE folders SET name = :name, color = :color WHERE id = :folderId")
     suspend fun updateFolder(folderId: String, name: String, color: Int)
+
+    @Query("UPDATE folders SET parent_id = :newParentId WHERE parent_id = :oldParentId")
+    suspend fun reparentChildren(oldParentId: String, newParentId: String?)
 
     @Query("DELETE FROM folders WHERE id = :folderId")
     suspend fun deleteById(folderId: String)

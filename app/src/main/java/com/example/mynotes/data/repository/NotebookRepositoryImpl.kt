@@ -166,13 +166,15 @@ class NotebookRepositoryImpl(
         }
     }
 
-    override suspend fun createFolder(name: String, color: Int): Folder {
+    override suspend fun createFolder(name: String, color: Int, parentId: String?): Folder {
         val cleanName = name.trim().ifEmpty { "未命名資料夾" }
+        val resolvedParentId = parentId?.takeIf { folderDao.getById(it) != null }
         val entity = FolderEntity(
             id = UUID.randomUUID().toString(),
             name = cleanName,
             color = color,
             createdAt = System.currentTimeMillis(),
+            parentId = resolvedParentId,
         )
         folderDao.insert(entity)
         return entity.toDomain(notebookCount = 0)
@@ -185,7 +187,11 @@ class NotebookRepositoryImpl(
     }
 
     override suspend fun deleteFolder(folderId: String) {
-        folderDao.deleteById(folderId)
+        database.withTransaction {
+            val target = folderDao.getById(folderId)
+            folderDao.reparentChildren(oldParentId = folderId, newParentId = target?.parentId)
+            folderDao.deleteById(folderId)
+        }
     }
 
     override suspend fun addPage(notebookId: String, template: PageTemplate?): NotePage {
@@ -393,6 +399,7 @@ private fun FolderWithNotebookCount.toDomain(): Folder = Folder(
     name = name,
     color = color,
     createdAt = createdAt,
+    parentId = parentId,
     notebookCount = notebookCount,
 )
 
@@ -401,6 +408,7 @@ private fun FolderEntity.toDomain(notebookCount: Int): Folder = Folder(
     name = name,
     color = color,
     createdAt = createdAt,
+    parentId = parentId,
     notebookCount = notebookCount,
 )
 

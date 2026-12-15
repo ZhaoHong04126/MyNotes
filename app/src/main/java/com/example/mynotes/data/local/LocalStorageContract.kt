@@ -65,7 +65,7 @@ interface NotebookRepository {
     suspend fun emptyTrash()
     suspend fun deleteNotebook(notebookId: String)
 
-    suspend fun createFolder(name: String, color: Int): Folder
+    suspend fun createFolder(name: String, color: Int, parentId: String? = null): Folder
     suspend fun renameFolder(folderId: String, newName: String, newColor: Int)
     suspend fun deleteFolder(folderId: String)
 

@@ -25,7 +25,7 @@ class AppDatabaseConverters {
         NotebookEntity::class,
         PageEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(AppDatabaseConverters::class)
@@ -49,6 +49,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Preserves existing folders, notebooks, and pages when upgrading from v3 -> v4 by adding
+         * nullable `parent_id` and its index to `folders` for nested subfolder support.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE folders ADD COLUMN parent_id TEXT")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_folders_parent_id` ON `folders` (`parent_id`)",
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -59,7 +72,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }
