@@ -15,6 +15,7 @@ import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.LassoSelectionManager
+import com.example.mynotes.engine.ink.PageStrokeClipper
 import com.example.mynotes.engine.ink.PageThumbnailCache
 import com.example.mynotes.engine.ink.StrokeEraser
 import com.example.mynotes.engine.ink.StrokeWidthPreset
@@ -481,9 +482,11 @@ class EditorViewModel(
 
     fun onStrokesFinished(pageId: String, newlyFinished: List<Stroke>) {
         if (newlyFinished.isEmpty() || pageId.isEmpty()) return
+        val trimmed = newlyFinished.flatMap { PageStrokeClipper.trimStrokeToPage(it) }
+        if (trimmed.isEmpty()) return
         val history = getOrCreateHistory(pageId)
         val updated = history.commit(
-            history.currentState.copy(strokes = history.currentState.strokes + newlyFinished),
+            history.currentState.copy(strokes = history.currentState.strokes + trimmed),
         )
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
     }
@@ -577,16 +580,35 @@ class EditorViewModel(
 
         val history = getOrCreateHistory(pageId)
         val current = history.currentState
-        val translatedStrokes = LassoSelectionManager.translateSelectedStrokes(
-            strokes = current.strokes,
-            selectedIndices = selected,
-            dx = dxLocal,
-            dy = dyLocal,
-        )
-        val updatedBounds = LassoSelectionManager.computeUnionBounds(translatedStrokes, selected)
-        val updated = history.commit(current.copy(strokes = translatedStrokes))
-        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
-        _uiState.update { it.copy(selectionBoundsLocal = updatedBounds) }
+        val newStrokes = ArrayList<Stroke>(current.strokes.size)
+        val newSelectedIndices = LinkedHashSet<Int>()
+
+        current.strokes.forEachIndexed { idx, stroke ->
+            if (idx in selected) {
+                val moved = LassoSelectionManager.translateStroke(stroke, dxLocal, dyLocal)
+                // Permanently cut/delete any portion moved outside the white page sheet
+                val trimmedPieces = PageStrokeClipper.trimStrokeToPage(moved)
+                for (piece in trimmedPieces) {
+                    newSelectedIndices.add(newStrokes.size)
+                    newStrokes.add(piece)
+                }
+            } else {
+                newStrokes.add(stroke)
+            }
+        }
+
+        val updatedBounds = LassoSelectionManager.computeUnionBounds(newStrokes, newSelectedIndices)
+        val updated = history.commit(current.copy(strokes = newStrokes))
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = newSelectedIndices.isEmpty())
+        if (newSelectedIndices.isNotEmpty() && updatedBounds != null) {
+            _uiState.update {
+                it.copy(
+                    selectionPageId = pageId,
+                    selectedStrokeIndices = newSelectedIndices,
+                    selectionBoundsLocal = updatedBounds,
+                )
+            }
+        }
     }
 
     fun deleteSelectedStrokes() {

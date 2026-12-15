@@ -186,4 +186,43 @@ class InkEngineUnitTest {
         assertEquals(-400f, clampedIn.offset.x, 1e-3f)
         assertEquals(-200f, clampedIn.offset.y, 1e-3f)
     }
+
+    @Test
+    fun pageStrokeClipperTrimsAndSplitsOutOfBoundsSegments() {
+        // 1. Completely outside -> deleted (empty)
+        val outside = listOf(
+            TrimmablePoint(-100f, 50f, 0L),
+            TrimmablePoint(-20f, 150f, 20L),
+        )
+        assertTrue(PageStrokeClipper.trimPolylineToRect(outside).isEmpty())
+
+        // 2. Crosses left edge (x = 50 -> x = -50) -> cut precisely at x = 0
+        val crossing = listOf(
+            TrimmablePoint(50f, 100f, 0L),
+            TrimmablePoint(-50f, 200f, 100L),
+        )
+        val trimmedSingle = PageStrokeClipper.trimPolylineToRect(crossing)
+        assertEquals(1, trimmedSingle.size)
+        assertEquals(2, trimmedSingle[0].size)
+        assertEquals(50f, trimmedSingle[0][0].x, 1e-3f)
+        assertEquals(0f, trimmedSingle[0][1].x, 1e-3f)
+        assertEquals(150f, trimmedSingle[0][1].y, 1e-3f)
+        assertEquals(50L, trimmedSingle[0][1].elapsedTimeMillis)
+
+        // 3. Exits left edge and re-enters later -> splits into 2 separate sub-strokes
+        val exitAndReenter = listOf(
+            TrimmablePoint(40f, 20f, 0L),
+            TrimmablePoint(-40f, 20f, 40L),
+            TrimmablePoint(-40f, 80f, 80L),
+            TrimmablePoint(40f, 80f, 120L),
+        )
+        val split = PageStrokeClipper.trimPolylineToRect(exitAndReenter)
+        assertEquals(2, split.size)
+        assertEquals(40f, split[0].first().x, 1e-3f)
+        assertEquals(0f, split[0].last().x, 1e-3f)
+        assertEquals(20f, split[0].last().y, 1e-3f)
+        assertEquals(0f, split[1].first().x, 1e-3f)
+        assertEquals(80f, split[1].first().y, 1e-3f)
+        assertEquals(40f, split[1].last().x, 1e-3f)
+    }
 }

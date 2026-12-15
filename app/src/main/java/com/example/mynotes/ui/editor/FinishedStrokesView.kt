@@ -25,7 +25,6 @@ import com.example.mynotes.engine.ink.WorldPoint
  */
 class FinishedStrokesView(context: Context) : View(context) {
     private val strokeRenderer: CanvasStrokeRenderer = CanvasStrokeRenderer.create()
-    private val worldToViewMatrix = Matrix()
     private val pageToViewMatrix = Matrix()
     private val translatedMatrix = Matrix()
 
@@ -101,7 +100,6 @@ class FinishedStrokesView(context: Context) : View(context) {
         this.selectionPageId = selectionPageId
         this.selectedStrokeIndices = selectedIndices
         this.selectionBoundsLocal = selectionBoundsLocal
-        viewport.populateWorldToViewMatrix(worldToViewMatrix)
         pendingJustFinished.clear()
         pendingPageId = null
         invalidate()
@@ -152,16 +150,18 @@ class FinishedStrokesView(context: Context) : View(context) {
 
         for (pageIndex in visibleRange) {
             val page = pages.getOrNull(pageIndex) ?: continue
-            val pageTopWorld = DocumentLayout.pageTopWorld(pageIndex)
+            val pageTopLeft = viewport.worldToScreen(0f, DocumentLayout.pageTopWorld(pageIndex))
 
-            pageToViewMatrix.set(worldToViewMatrix)
-            pageToViewMatrix.preTranslate(0f, pageTopWorld)
+            pageToViewMatrix.reset()
+            pageToViewMatrix.setScale(viewport.scale, viewport.scale)
+            pageToViewMatrix.postTranslate(pageTopLeft.x, pageTopLeft.y)
 
             val pageStrokes = strokesByPageId[page.id].orEmpty()
             val isSelectedPage = page.id == selectionPageId
 
-            // Draw non-dragged strokes for this page
+            // Draw non-dragged strokes strictly clipped to this page sheet's world bounds
             canvas.withMatrix(pageToViewMatrix) {
+                clipRect(0f, 0f, DocumentLayout.PAGE_WIDTH_WORLD, DocumentLayout.PAGE_HEIGHT_WORLD)
                 for (index in pageStrokes.indices) {
                     if (isSelectedPage && hasSelectionDrag && index in selectedStrokeIndices) continue
                     strokeRenderer.draw(this, pageStrokes[index], pageToViewMatrix)
@@ -173,11 +173,13 @@ class FinishedStrokesView(context: Context) : View(context) {
                 }
             }
 
-            // Draw dragged selected strokes smoothly translated
+            // Draw dragged selected strokes smoothly translated, still clipped to this page sheet
             if (isSelectedPage && hasSelectionDrag && selectedStrokeIndices.isNotEmpty()) {
                 translatedMatrix.set(pageToViewMatrix)
                 translatedMatrix.preTranslate(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
-                canvas.withMatrix(translatedMatrix) {
+                canvas.withMatrix(pageToViewMatrix) {
+                    clipRect(0f, 0f, DocumentLayout.PAGE_WIDTH_WORLD, DocumentLayout.PAGE_HEIGHT_WORLD)
+                    translate(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
                     for (index in selectedStrokeIndices) {
                         val stroke = pageStrokes.getOrNull(index) ?: continue
                         strokeRenderer.draw(this, stroke, translatedMatrix)

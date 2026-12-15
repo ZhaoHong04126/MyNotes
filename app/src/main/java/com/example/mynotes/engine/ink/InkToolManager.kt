@@ -19,23 +19,25 @@ enum class InkColorPreset(
 }
 
 /**
- * Three tactile stroke thickness presets tailored separately for Pen and Highlighter.
+ * Three tactile stroke thickness presets calibrated in **Page World Units**
+ * (relative to `DocumentLayout.PAGE_WIDTH_WORLD = 1000f`) so pen widths stay naturally
+ * proportional to ruled/grid lines at any tablet DPI and zoom level.
  */
 enum class StrokeWidthPreset(
     val displayName: String,
     val penSizePx: Float,
     val highlighterSizePx: Float,
 ) {
-    FINE("Fine", penSizePx = 3.5f, highlighterSizePx = 16f),
-    MEDIUM("Medium", penSizePx = 6.5f, highlighterSizePx = 26f),
-    THICK("Thick", penSizePx = 11.5f, highlighterSizePx = 38f),
+    FINE("Fine", penSizePx = 2.5f, highlighterSizePx = 16.0f),
+    MEDIUM("Medium", penSizePx = 5.0f, highlighterSizePx = 24.0f),
+    THICK("Thick", penSizePx = 9.0f, highlighterSizePx = 34.0f),
 }
 
 /**
  * Factory and helper for building Jetpack Ink [Brush] instances from app tool settings.
  */
 object InkToolManager {
-    private const val DEFAULT_EPSILON = 0.1f
+    private const val DEFAULT_EPSILON = 0.05f
     const val DEFAULT_HIGHLIGHTER_ALPHA = 0.35f
     const val DEFAULT_ERASER_RADIUS_PX = 18f
 

@@ -39,6 +39,7 @@ import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
+import com.example.mynotes.engine.ink.PageStrokeClipper
 import com.example.mynotes.engine.ink.StrokeWidthPreset
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
@@ -383,8 +384,11 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 }
             }
             for ((pageId, newlyFinished) in groupedByPage) {
-                finishedStrokesView.addPendingFinishedStrokes(pageId, newlyFinished)
-                onStrokesFinishedCallback?.invoke(pageId, newlyFinished)
+                val trimmed = newlyFinished.flatMap { PageStrokeClipper.trimStrokeToPage(it) }
+                if (trimmed.isNotEmpty()) {
+                    finishedStrokesView.addPendingFinishedStrokes(pageId, trimmed)
+                    onStrokesFinishedCallback?.invoke(pageId, trimmed)
+                }
             }
             inProgressStrokesView.removeFinishedStrokes(strokes.keys)
         }
@@ -401,6 +405,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
             inProgressStrokesView,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
         )
+        inProgressStrokesView.motionEventToViewTransform = identityMatrix
         inProgressStrokesView.addFinishedStrokesListener(strokesFinishedListener)
         inProgressStrokesView.eagerInit()
     }
@@ -475,6 +480,21 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                     return false
                 }
 
+                val viewX = event.getX(pointerIndex)
+                val viewY = event.getY(pointerIndex)
+                val worldPoint = currentViewport.screenToWorld(viewX, viewY)
+                val hitPageIndex = DocumentLayout.pageIndexForWorldY(worldPoint.y, pages.size)
+                val hitPage = pages.getOrNull(hitPageIndex) ?: return false
+
+                val localPoint = DocumentLayout.worldToPageLocal(worldPoint.x, worldPoint.y, hitPageIndex)
+                // Ignore stylus ACTION_DOWN events outside the white page sheet bounds
+                if (
+                    localPoint.x < 0f || localPoint.x > DocumentLayout.PAGE_WIDTH_WORLD ||
+                    localPoint.y < 0f || localPoint.y > DocumentLayout.PAGE_HEIGHT_WORLD
+                ) {
+                    return false
+                }
+
                 parent?.requestDisallowInterceptTouchEvent(true)
                 requestUnbufferedDispatch(event)
 
@@ -482,17 +502,9 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 val hwEraser = isHardwareEraserActive(event, pointerIndex)
                 reportTempEraser(hwEraser)
 
-                val viewX = event.getX(pointerIndex)
-                val viewY = event.getY(pointerIndex)
-                val worldPoint = currentViewport.screenToWorld(viewX, viewY)
-                val hitPageIndex = DocumentLayout.pageIndexForWorldY(worldPoint.y, pages.size)
-                val hitPage = pages.getOrNull(hitPageIndex) ?: return false
-
                 activeGesturePageIndex = hitPageIndex
                 activeGesturePageId = hitPage.id
                 onActivePageTouchedCallback?.invoke(hitPageIndex)
-
-                val localPoint = DocumentLayout.worldToPageLocal(worldPoint.x, worldPoint.y, hitPageIndex)
 
                 when {
                     hwEraser || currentSelectedTool == ToolType.ERASER -> {
@@ -722,10 +734,11 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     private fun buildViewToPageMatrix(pageIndex: Int): Matrix {
-        val matrix = Matrix()
-        currentViewport.populateViewToWorldMatrix(matrix)
-        matrix.postTranslate(0f, -DocumentLayout.pageTopWorld(pageIndex))
-        return matrix
+        val pageTopLeft = currentViewport.worldToScreen(0f, DocumentLayout.pageTopWorld(pageIndex))
+        return Matrix().apply {
+            setTranslate(-pageTopLeft.x, -pageTopLeft.y)
+            postScale(1f / currentViewport.scale, 1f / currentViewport.scale)
+        }
     }
 
     private fun mapViewToPageLocal(viewX: Float, viewY: Float, pageIndex: Int): WorldPoint {
