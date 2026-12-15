@@ -13,8 +13,11 @@
   - 嚴格過濾 `MotionEvent`：僅允許 `TOOL_TYPE_STYLUS`（與 `TOOL_TYPE_ERASER`）繪製／擦除／套索，`TOOL_TYPE_FINGER` 專責 2D 平移與以雙指中心點為錨點的縮放。
   - 按住 S Pen 側鍵（`BUTTON_STYLUS_PRIMARY`）即時切換為筆畫橡皮擦，放開自動復原原筆刷。
   - **S Pen 懸浮功能提示**：S Pen 筆尖移至標題列或書寫工具列任一按鈕上方時，即時於下方顯示中文功能名稱（亦支援手指長按顯示）。
+- **平板雙欄書架與資料夾／最愛／書籤／垃圾桶管理（`HomeScreen`）**
+  - 採用 GoodNotes／Samsung Notes 風格可收合 `220.dp` 左側導覽側邊欄（`HomeNavigationSidebar`），整合「所有筆記」、「已加星號」、「書籤頁面」（跨筆記本一鍵跳轉至對應頁碼）、自訂科目「資料夾分類」（含色標與筆記本計數）及底部「最近刪除」軟刪除垃圾桶（支援還原、永久刪除與清空垃圾桶）。
+  - 右側書架頂部提供即時搜尋框（`搜尋筆記本...`）與排序切換（`最近修改`／`名稱`）；筆記本卡片支援星號最愛切換、資料夾標籤與三點選單（移動至資料夾、重新命名、移至垃圾桶）。
 - **連續多頁畫布與左側雙欄縮圖側邊欄**
-  - 採垂直連續捲動 A4 文件排版（`1000 × 1414` 頁面世界座標、柔和立體紙張陰影與頁間距），支援 Blank／Ruled／Grid 三種向量紙張範本。
+  - 採垂直連續捲動 A4 文件排版（`1000 × 1414` 頁面世界座標、柔和立體紙張陰影與頁間距），支援「空白／橫線／方格」三種向量紙張範本。
   - 以 Fit-to-Width 作為 `100%` 基準，縮小時自動水平置中不飄移、放大時自由平移並支援一鍵重設 `100%`。
   - **左側可收合 2 欄縮圖側邊欄（`PageThumbnailSidebar`）**：非同步 `Dispatchers.Default` + 16 MB `LruCache` 縮圖快取、當前頁藍框高亮、書籤標記與篩選、指定頁碼跳轉、「選擇」多頁批次刪除與上下重排，以及在當前頁後快速插入新頁。
   - **向量邊界實際裁切（`PageStrokeClipper`）**：使用 Liang-Barsky 演算法將超出白紙邊界的筆跡直接裁切刪除（進出邊界自動拆分為獨立子筆畫），不殘留隱藏線段。
@@ -24,7 +27,7 @@
   - 內建離線 **Pix2Text MFR 1.5**（DeiT Encoder + TrOCR Decoder）ONNX 模型，將選取筆跡轉為高對比黑字白底 Bitmap 後於本機執行自回歸解碼與 ByteLevel BPE 轉譯（無模型檔時自動降級至 `MockMathRecognizer`）。
   - 使用 `ru.noties:jlatexmath-android`（`JLatexMathDrawable`）無框融合渲染至筆記紙面（無 WebView 開銷），支援拖曳移位、點擊檢視／編輯／複製 LaTeX，且可按 Undo 一鍵還原回手寫筆跡。
 - **本機原子持久化與 PDF 規劃**
-  - 使用 **Room（SQLite + KSP，v2 含 `MIGRATION_1_2`）** 管理筆記本、頁面範本、排序與書籤狀態。
+  - 使用 **Room（SQLite + KSP，v3）** 管理資料夾分類、筆記本（最愛、歸屬資料夾、軟刪除狀態）、頁面範本、排序與書籤狀態。
   - 每頁筆跡以 `androidx.ink:ink-storage` 編碼保存於 `context.filesDir/strokes/{pageId}.ink`，公式區塊保存於 `{pageId}.math.json`，皆採 `.tmp` + `fd.sync()` + 原子重新命名寫入，並支援 500ms 防抖、切頁、返回與 `ON_PAUSE` 自動存檔。
   - Phase 5 將整合 Android 原生 `PdfRenderer`（匯入 PDF 作為頁面底圖）與 `PdfDocument`（平面化 PDF 匯出）。
 
@@ -49,17 +52,17 @@
 ```text
 app/src/main/java/com/example/mynotes/
 ├── data/
-│   ├── local/          # AppDatabase (Room v2)、Entities、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)
+│   ├── local/          # AppDatabase (Room v3)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)
 │   └── repository/     # NotebookRepositoryImpl（協調 Room 交易與檔案原子存取）
 ├── domain/
-│   └── model/          # 領域模型（Notebook、NotePage、PageTemplate、MathBlock、ToolType）
+│   └── model/          # 領域模型（Folder、Notebook、NotePage、BookmarkedPageSummary、PageTemplate、MathBlock、ToolType）
 ├── engine/
 │   ├── ink/            # InkToolManager、StrokeEraser、LassoSelectionManager、PageStrokeClipper、UndoRedoManager、CanvasViewportTransform、DocumentLayout、PageThumbnailCache
 │   ├── ocr/            # StrokeBitmapRenderer、MathImagePreprocessor、Pix2TextOnnxMathRecognizer、ByteLevelBpeTokenizer、MathLatexPostProcessor、LatexDrawableRenderer、MockMathRecognizer
 │   └── pdf/            # PdfEngineContract（Phase 5 原生 PDF 匯入與匯出）
 └── ui/
     ├── theme/          # Material 3 色彩與字體主題
-    ├── home/           # 書架主畫面（HomeScreen、HomeViewModel）
+    ├── home/           # 平板雙欄書架主畫面（HomeScreen、HomeNavigationSidebar、HomeViewModel）
     ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、MathBlockOverlay）
     └── MyNotesApp.kt   # Compose Navigation（Home <-> Editor）
 ```
@@ -86,7 +89,7 @@ app/src/main/java/com/example/mynotes/
 - [x] **Phase 2：核心手寫畫布與 S Pen 處理（MVP）**（`InkCanvasContainer` 三層低延遲架構、`FinishedStrokesView`、`InProgressStrokesView`、嚴格防手掌誤觸、側鍵橡皮擦、`StrokeEraser`、`UndoRedoManager` 與工具列）
 - [x] **Phase 3：本機持久化（Room + `ink-storage`）與筆記本／頁面管理**（`AppDatabase`、`InkFileStorage` 原子二進位存取、`NotebookRepositoryImpl`、`HomeScreen` 書架、Compose Navigation、Blank／Ruled／Grid 背景範本與防抖／`ON_PAUSE` 自動存檔）
 - [x] **Phase 4：套索選取、離線 ONNX Math OCR 與 JLatexMath 整合**（`LassoSelectionManager`、`StrokeBitmapRenderer`、`Pix2TextOnnxMathRecognizer`、無框 `MathBlockOverlay` 編輯／複製／拖曳與 `{pageId}.math.json` 原子持久化）
-- [x] **平板 UX 進階升級**（左側可收合雙欄縮圖側邊欄＋書籤／批次選擇／跳頁、垂直連續多頁捲動、Fit-to-Width 置中與雙指焦點縮放、Liang-Barsky 向量紙界裁切刪除、世界單位筆寬校準、S Pen 工具列懸浮功能名稱提示）
+- [x] **平板 UX 進階升級**（書架左側可收合導覽側邊欄＋資料夾／最愛／跨本跳轉書籤頁／搜尋排序／最近刪除垃圾桶、編輯器左側雙欄縮圖側邊欄＋書籤／批次選擇／跳頁、垂直連續多頁捲動、Fit-to-Width 置中與雙指焦點縮放、Liang-Barsky 向量紙界裁切刪除、世界單位筆寬校準、S Pen 工具列懸浮功能名稱提示與頁面樣式中文化）
 - [ ] **Phase 5：PDF 匯入底圖與平面化 PDF 匯出**
 
 ---
