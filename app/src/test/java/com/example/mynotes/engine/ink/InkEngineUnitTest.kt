@@ -147,4 +147,43 @@ class InkEngineUnitTest {
         assertTrue(4 in visible)
         assertFalse(0 in visible)
     }
+
+    @Test
+    fun documentLayoutAutoCentersHorizontallyWhenFittingAndClampsTopOffset() {
+        val viewportWidth = 1200f
+        val viewportHeight = 800f
+        val topPadding = 48f
+
+        // 100% Fit-to-Width = 92% of viewport width / PAGE_WIDTH_WORLD
+        val fitScale = DocumentLayout.fitWidthScale(viewportWidth)
+        assertEquals(1.104f, fitScale, 1e-3f)
+
+        // When zoomed out to 80% of fitScale (scaled width < viewportWidth), horizontal offset MUST stay centered
+        // and vertical offset MUST NOT exceed topPadding (no huge gray void at top or left).
+        val zoomedOutScale = fitScale * 0.8f
+        val drifted = CanvasViewportTransform(scale = zoomedOutScale, offset = Offset(450f, 320f))
+        val clamped = DocumentLayout.clampViewport(
+            viewport = drifted,
+            viewportWidthPx = viewportWidth,
+            viewportHeightPx = viewportHeight,
+            pageCount = 2,
+            topPaddingPx = topPadding,
+        )
+        val expectedCenteredX = (viewportWidth - DocumentLayout.PAGE_WIDTH_WORLD * zoomedOutScale) * 0.5f
+        assertEquals(expectedCenteredX, clamped.offset.x, 1e-3f)
+        assertEquals(topPadding, clamped.offset.y, 1e-3f)
+
+        // When zoomed in wider than viewport (200% of fitScale), horizontal panning is allowed within bounds
+        val zoomedInScale = fitScale * 2f
+        val pannedLeft = CanvasViewportTransform(scale = zoomedInScale, offset = Offset(-400f, -200f))
+        val clampedIn = DocumentLayout.clampViewport(
+            viewport = pannedLeft,
+            viewportWidthPx = viewportWidth,
+            viewportHeightPx = viewportHeight,
+            pageCount = 2,
+            topPaddingPx = topPadding,
+        )
+        assertEquals(-400f, clampedIn.offset.x, 1e-3f)
+        assertEquals(-200f, clampedIn.offset.y, 1e-3f)
+    }
 }

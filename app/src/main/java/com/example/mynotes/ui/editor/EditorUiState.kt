@@ -12,6 +12,7 @@ import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.StrokeWidthPreset
 import com.example.mynotes.engine.ink.WorldBounds
+import kotlin.math.roundToInt
 
 enum class SaveStatus {
     SAVED,
@@ -63,6 +64,7 @@ data class EditorUiState(
     val selectedWidth: StrokeWidthPreset = StrokeWidthPreset.MEDIUM,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val fitWidthScale: Float = 1f,
     val viewport: CanvasViewportTransform = CanvasViewportTransform(),
 ) {
     val totalPages: Int get() = pages.size.coerceAtLeast(1)
@@ -78,6 +80,16 @@ data class EditorUiState(
 
     val zoomScale: Float get() = viewport.scale
     val panOffset: Offset get() = viewport.offset
+
+    /**
+     * Zoom percentage displayed in the top bar, where `100%` corresponds to Fit-to-Width.
+     */
+    val displayZoomPercent: Int
+        get() = if (fitWidthScale > 0f) {
+            ((viewport.scale / fitWidthScale) * 100f).roundToInt()
+        } else {
+            100
+        }
 
     val effectiveTool: ToolType
         get() = if (isTempEraserActive) ToolType.ERASER else selectedTool

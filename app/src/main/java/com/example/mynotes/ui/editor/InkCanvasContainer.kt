@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
@@ -63,7 +65,7 @@ fun InkCanvasContainer(
     activeTool: ToolType,
     activeBrush: Brush,
     viewport: CanvasViewportTransform,
-    onViewportSizeChanged: (widthPx: Float, heightPx: Float) -> Unit,
+    onViewportSizeChanged: (widthPx: Float, heightPx: Float, topPaddingPx: Float) -> Unit,
     onTransformGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
     onActivePageTouched: (pageIndex: Int) -> Unit,
     onStrokesFinished: (pageId: String, List<Stroke>) -> Unit,
@@ -88,13 +90,16 @@ fun InkCanvasContainer(
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
     val latestOnMoveSelected by rememberUpdatedState(onMoveSelectedStrokes)
 
+    val density = LocalDensity.current
+    val topPaddingPx = with(density) { 24.dp.toPx() }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFFE5E7EB))
             .onSizeChanged { size ->
                 if (size.width > 0 && size.height > 0) {
-                    latestOnSizeChanged(size.width.toFloat(), size.height.toFloat())
+                    latestOnSizeChanged(size.width.toFloat(), size.height.toFloat(), topPaddingPx)
                 }
             }
             // Layer 1 Gesture Handler: strictly processes PointerType.Touch (finger) for 2D pan/zoom.

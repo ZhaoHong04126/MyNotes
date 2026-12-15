@@ -2,7 +2,7 @@ package com.example.mynotes.engine.ink
 
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.floor
-import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Pure-Kotlin geometry layout for the continuous vertical multi-page document canvas.
@@ -18,6 +18,11 @@ object DocumentLayout {
     const val PAGE_ASPECT_RATIO = PAGE_WIDTH_WORLD / PAGE_HEIGHT_WORLD // ~0.7072f (A4)
     const val PAGE_GAP_WORLD = 28f
     const val PAGE_STRIDE_WORLD = PAGE_HEIGHT_WORLD + PAGE_GAP_WORLD
+
+    const val FIT_WIDTH_FILL_FRACTION = 0.92f
+    const val DEFAULT_TOP_PADDING_PX = 24f
+    const val HORIZONTAL_PAN_PADDING_PX = 32f
+    const val BOTTOM_OVERSCROLL_PADDING_PX = 64f
 
     fun pageTopWorld(pageIndex: Int): Float = pageIndex.coerceAtLeast(0) * PAGE_STRIDE_WORLD
 
@@ -86,76 +91,79 @@ object DocumentLayout {
     }
 
     /**
-     * Computes a clean fit-to-width zoom scale for the tablet viewport.
+     * Defines `100%` Fit-to-Width scale (`viewportWidth * 0.92f / PAGE_WIDTH_WORLD`).
      */
-    fun fitWidthScale(
-        viewportWidthPx: Float,
-        horizontalMarginPx: Float = 48f,
-    ): Float {
+    fun fitWidthScale(viewportWidthPx: Float): Float {
         if (viewportWidthPx <= 0f) return 1f
-        val usableWidth = max(viewportWidthPx - horizontalMarginPx, 240f)
-        return (usableWidth / PAGE_WIDTH_WORLD).coerceIn(
-            CanvasViewportTransform.MIN_SCALE,
-            CanvasViewportTransform.MAX_SCALE,
-        )
+        return ((viewportWidthPx * FIT_WIDTH_FILL_FRACTION) / PAGE_WIDTH_WORLD).coerceAtLeast(0.25f)
     }
 
     /**
-     * Builds a [CanvasViewportTransform] cleanly scrolled to the top of [pageIndex],
-     * horizontally centered inside [viewportWidthPx].
+     * Builds a [CanvasViewportTransform] cleanly positioned at the top of [pageIndex],
+     * horizontally centered inside [viewportWidthPx] and clamped to valid document bounds.
      */
     fun viewportForPage(
         pageIndex: Int,
         viewportWidthPx: Float,
         scale: Float,
-        topPaddingPx: Float = 20f,
+        topPaddingPx: Float = DEFAULT_TOP_PADDING_PX,
+        viewportHeightPx: Float = 0f,
+        pageCount: Int = 1,
     ): CanvasViewportTransform {
-        val clampedScale = scale.coerceIn(
-            CanvasViewportTransform.MIN_SCALE,
-            CanvasViewportTransform.MAX_SCALE,
-        )
-        val pageScreenWidth = PAGE_WIDTH_WORLD * clampedScale
+        val pageScreenWidth = PAGE_WIDTH_WORLD * scale
         val centeredOffsetX = if (viewportWidthPx > 0f) {
             (viewportWidthPx - pageScreenWidth) * 0.5f
         } else {
             0f
         }
-        val offsetY = topPaddingPx - pageTopWorld(pageIndex) * clampedScale
-        return CanvasViewportTransform(
-            scale = clampedScale,
+        val offsetY = topPaddingPx - pageTopWorld(pageIndex) * scale
+        val raw = CanvasViewportTransform(
+            scale = scale,
             offset = Offset(centeredOffsetX, offsetY),
         )
+        return if (viewportWidthPx > 0f && viewportHeightPx > 0f) {
+            clampViewport(
+                viewport = raw,
+                viewportWidthPx = viewportWidthPx,
+                viewportHeightPx = viewportHeightPx,
+                pageCount = pageCount,
+                topPaddingPx = topPaddingPx,
+            )
+        } else {
+            raw
+        }
     }
 
     /**
-     * Clamps pan offsets gently so the user can always reach every page smoothly without
-     * scrolling completely off into empty void.
+     * Auto-centers the page sheet horizontally whenever its scaled width fits inside the viewport,
+     * allows clamped horizontal panning when zoomed in wider than the viewport, and clamps
+     * vertical scroll strictly within `[minY, topPaddingPx]` so Page 1 never drifts down into void.
      */
     fun clampViewport(
         viewport: CanvasViewportTransform,
         viewportWidthPx: Float,
         viewportHeightPx: Float,
         pageCount: Int,
+        topPaddingPx: Float = DEFAULT_TOP_PADDING_PX,
     ): CanvasViewportTransform {
         if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) return viewport
-        val pageScreenWidth = PAGE_WIDTH_WORLD * viewport.scale
-        val totalDocHeightPx = totalDocumentHeightWorld(pageCount) * viewport.scale
 
-        val horizontalPadding = 64f
-        val clampedX = if (pageScreenWidth <= viewportWidthPx) {
-            val center = (viewportWidthPx - pageScreenWidth) * 0.5f
-            val slack = (viewportWidthPx - pageScreenWidth) * 0.5f + horizontalPadding
-            viewport.offset.x.coerceIn(center - slack, center + slack)
+        val scaledPageWidth = PAGE_WIDTH_WORLD * viewport.scale
+        val clampedX = if (scaledPageWidth <= viewportWidthPx) {
+            // Auto-center horizontally so zooming out never drifts the sheet off-center
+            (viewportWidthPx - scaledPageWidth) * 0.5f
         } else {
-            val minX = viewportWidthPx - pageScreenWidth - horizontalPadding
-            val maxX = horizontalPadding
+            val minX = viewportWidthPx - scaledPageWidth - HORIZONTAL_PAN_PADDING_PX
+            val maxX = HORIZONTAL_PAN_PADDING_PX
             viewport.offset.x.coerceIn(minX, maxX)
         }
 
-        val topMargin = viewportHeightPx * 0.25f
-        val bottomMargin = viewportHeightPx * 0.35f
-        val minY = (viewportHeightPx - totalDocHeightPx - bottomMargin).coerceAtMost(topMargin)
-        val clampedY = viewport.offset.y.coerceIn(minY, topMargin)
+        val totalDocHeightPx = totalDocumentHeightWorld(pageCount) * viewport.scale
+        val minY = min(
+            topPaddingPx,
+            viewportHeightPx - totalDocHeightPx - BOTTOM_OVERSCROLL_PADDING_PX,
+        )
+        val clampedY = viewport.offset.y.coerceIn(minY, topPaddingPx)
 
         return if (clampedX == viewport.offset.x && clampedY == viewport.offset.y) {
             viewport

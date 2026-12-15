@@ -64,6 +64,7 @@ class EditorViewModel(
 
     private var viewportWidthPx: Float = 0f
     private var viewportHeightPx: Float = 0f
+    private var topPaddingPx: Float = DocumentLayout.DEFAULT_TOP_PADDING_PX
     private var hasAppliedInitialViewport: Boolean = false
     private var pendingScrollToPageIndex: Int? = initialPageIndex
 
@@ -117,26 +118,45 @@ class EditorViewModel(
 
     // --- Viewport & Continuous Scroll ---
 
-    fun onViewportSizeChanged(widthPx: Float, heightPx: Float) {
+    fun onViewportSizeChanged(widthPx: Float, heightPx: Float, topPaddingPx: Float) {
         if (widthPx <= 0f || heightPx <= 0f) return
+        val oldWidth = viewportWidthPx
         val changed = viewportWidthPx != widthPx || viewportHeightPx != heightPx
         viewportWidthPx = widthPx
         viewportHeightPx = heightPx
+        this.topPaddingPx = topPaddingPx
 
+        val newFitScale = DocumentLayout.fitWidthScale(widthPx)
         val pages = _uiState.value.pages
+
         if (!hasAppliedInitialViewport && pages.isNotEmpty()) {
             applyInitialViewportIfReady(pages)
         } else if (changed && pages.isNotEmpty()) {
-            // Re-center gracefully when sidebar toggles open/closed
+            // Preserve the user's relative zoom percentage and smoothly re-center when the
+            // left sidebar opens or closes (changing right-pane width).
             val state = _uiState.value
-            val clamped = DocumentLayout.clampViewport(
-                viewport = state.viewport,
+            val oldFitScale = if (oldWidth > 0f) DocumentLayout.fitWidthScale(oldWidth) else state.fitWidthScale
+            val relativeZoom = (state.viewport.scale / oldFitScale).coerceIn(
+                EditorUiState.MIN_ZOOM,
+                EditorUiState.MAX_ZOOM,
+            )
+            val adjustedScale = newFitScale * relativeZoom
+            val adjustedViewport = DocumentLayout.clampViewport(
+                viewport = state.viewport.copy(scale = adjustedScale),
                 viewportWidthPx = widthPx,
                 viewportHeightPx = heightPx,
                 pageCount = pages.size,
+                topPaddingPx = topPaddingPx,
             )
-            _uiState.update { it.copy(viewport = clamped) }
+            _uiState.update {
+                it.copy(
+                    fitWidthScale = newFitScale,
+                    viewport = adjustedViewport,
+                )
+            }
             ensureVisiblePagesLoaded()
+        } else {
+            _uiState.update { it.copy(fitWidthScale = newFitScale) }
         }
     }
 
@@ -150,10 +170,14 @@ class EditorViewModel(
             pageIndex = targetIdx,
             viewportWidthPx = viewportWidthPx,
             scale = fitScale,
+            topPaddingPx = topPaddingPx,
+            viewportHeightPx = viewportHeightPx,
+            pageCount = pages.size,
         )
         _uiState.update {
             it.copy(
                 currentPageIndex = targetIdx,
+                fitWidthScale = fitScale,
                 viewport = initialViewport,
             )
         }
@@ -165,18 +189,20 @@ class EditorViewModel(
         if (pages.isEmpty()) return
 
         _uiState.update { state ->
+            val fitScale = state.fitWidthScale.coerceAtLeast(0.25f)
             val raw = state.viewport.applyGesture(
                 centroid = centroid,
                 pan = pan,
                 zoom = zoom,
-                minScale = EditorUiState.MIN_ZOOM,
-                maxScale = EditorUiState.MAX_ZOOM,
+                minScale = fitScale * EditorUiState.MIN_ZOOM,
+                maxScale = fitScale * EditorUiState.MAX_ZOOM,
             )
             val clamped = DocumentLayout.clampViewport(
                 viewport = raw,
                 viewportWidthPx = viewportWidthPx,
                 viewportHeightPx = viewportHeightPx,
                 pageCount = pages.size,
+                topPaddingPx = topPaddingPx,
             )
             val activeIdx = if (viewportHeightPx > 0f) {
                 DocumentLayout.activePageIndexForViewport(clamped, viewportHeightPx, pages.size)
@@ -198,13 +224,25 @@ class EditorViewModel(
     fun resetZoom() {
         val state = _uiState.value
         if (state.pages.isEmpty()) return
-        val fitScale = if (viewportWidthPx > 0f) DocumentLayout.fitWidthScale(viewportWidthPx) else 1f
+        val fitScale = if (viewportWidthPx > 0f) {
+            DocumentLayout.fitWidthScale(viewportWidthPx)
+        } else {
+            state.fitWidthScale
+        }
         val resetViewport = DocumentLayout.viewportForPage(
             pageIndex = state.currentPageIndex,
             viewportWidthPx = viewportWidthPx,
             scale = fitScale,
+            topPaddingPx = topPaddingPx,
+            viewportHeightPx = viewportHeightPx,
+            pageCount = state.pages.size,
         )
-        _uiState.update { it.copy(viewport = resetViewport) }
+        _uiState.update {
+            it.copy(
+                fitWidthScale = fitScale,
+                viewport = resetViewport,
+            )
+        }
         ensureVisiblePagesLoaded()
     }
 
@@ -216,6 +254,9 @@ class EditorViewModel(
             pageIndex = targetIndex,
             viewportWidthPx = viewportWidthPx,
             scale = state.viewport.scale,
+            topPaddingPx = topPaddingPx,
+            viewportHeightPx = viewportHeightPx,
+            pageCount = state.pages.size,
         )
         val targetPageId = state.pages[targetIndex].id
         val history = historiesByPageId[targetPageId]

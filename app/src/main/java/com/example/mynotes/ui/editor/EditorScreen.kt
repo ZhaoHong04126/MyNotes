@@ -130,7 +130,7 @@ fun EditorScreen(
             title = uiState.notebookTitle,
             currentTemplate = uiState.currentTemplate,
             saveStatus = uiState.saveStatus,
-            zoomScale = uiState.zoomScale,
+            displayZoomPercent = uiState.displayZoomPercent,
             onBack = onNavigateBack,
             onSelectTemplate = viewModel::updateCurrentPageTemplate,
             onAddPageAfterCurrent = viewModel::addPageAfterCurrent,
@@ -358,7 +358,7 @@ private fun EditorTopTitleBar(
     title: String,
     currentTemplate: PageTemplate,
     saveStatus: SaveStatus,
-    zoomScale: Float,
+    displayZoomPercent: Int,
     onBack: () -> Unit,
     onSelectTemplate: (PageTemplate) -> Unit,
     onAddPageAfterCurrent: () -> Unit,
@@ -431,7 +431,7 @@ private fun EditorTopTitleBar(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "${(zoomScale * 100f).roundToInt()}%",
+                        text = "$displayZoomPercent%",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
