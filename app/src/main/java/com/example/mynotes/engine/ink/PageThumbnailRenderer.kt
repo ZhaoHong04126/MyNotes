@@ -6,6 +6,9 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.LruCache
 import androidx.core.graphics.withMatrix
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
@@ -13,6 +16,7 @@ import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
+import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.engine.ocr.LatexDrawableRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,6 +60,7 @@ class PageThumbnailCache(
         page: NotePage,
         strokes: List<Stroke>,
         mathBlocks: List<MathBlock>,
+        textBlocks: List<TextBlock> = emptyList(),
         revision: Long = 0L,
     ): Bitmap {
         val key = cacheKey(page, revision)
@@ -66,6 +71,7 @@ class PageThumbnailCache(
                 template = page.templateType,
                 strokes = strokes,
                 mathBlocks = mathBlocks,
+                textBlocks = textBlocks,
             )
         }
         cache.put(key, rendered)
@@ -87,6 +93,7 @@ class PageThumbnailCache(
             template: PageTemplate,
             strokes: List<Stroke>,
             mathBlocks: List<MathBlock>,
+            textBlocks: List<TextBlock> = emptyList(),
             widthPx: Int = THUMB_WIDTH_PX,
             heightPx: Int = THUMB_HEIGHT_PX,
             pdfBackground: Bitmap? = null,
@@ -149,6 +156,34 @@ class PageThumbnailCache(
                 drawable.setBounds(0, 0, intrinsicW.toInt(), intrinsicH.toInt())
                 drawable.draw(canvas)
                 canvas.restore()
+            }
+
+            // 4. Printed TextBlocks rendered at relative page coordinates
+            if (textBlocks.isNotEmpty()) {
+                val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    isSubpixelText = true
+                }
+                for (block in textBlocks) {
+                    if (block.text.isBlank()) continue
+                    textPaint.color = block.color
+                    textPaint.textSize = (block.fontSize * scale).coerceAtLeast(6f)
+                    val left = block.x * scale
+                    val top = block.y * scale
+                    val maxWidthPx = ((DocumentLayout.PAGE_WIDTH_WORLD - block.x)
+                        .coerceAtLeast(block.width) * scale)
+                        .toInt()
+                        .coerceAtLeast(16)
+                    val layout = StaticLayout.Builder
+                        .obtain(block.text, 0, block.text.length, textPaint, maxWidthPx)
+                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                        .setLineSpacing(0f, 1.15f)
+                        .setIncludePad(false)
+                        .build()
+                    canvas.save()
+                    canvas.translate(left, top)
+                    layout.draw(canvas)
+                    canvas.restore()
+                }
             }
 
             return bitmap

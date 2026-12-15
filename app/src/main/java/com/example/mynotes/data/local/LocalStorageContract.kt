@@ -7,6 +7,7 @@ import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.Notebook
 import com.example.mynotes.domain.model.PageTemplate
+import com.example.mynotes.domain.model.TextBlock
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -27,6 +28,16 @@ interface MathBlockFileStore {
     suspend fun loadMathBlocks(pageId: String): List<MathBlock>
     suspend fun saveMathBlocks(pageId: String, blocks: List<MathBlock>)
     suspend fun deleteMathBlocks(pageId: String)
+}
+
+/**
+ * Local JSON file store for per-page converted printed [TextBlock] overlays
+ * (`context.filesDir/strokes/{pageId}.text.json`).
+ */
+interface TextBlockFileStore {
+    suspend fun loadTextBlocks(pageId: String): List<TextBlock>
+    suspend fun saveTextBlocks(pageId: String, blocks: List<TextBlock>)
+    suspend fun deleteTextBlocks(pageId: String)
 }
 
 /**
@@ -75,5 +86,11 @@ interface NotebookRepository {
     suspend fun savePageStrokes(page: NotePage, strokes: List<Stroke>)
 
     suspend fun loadPageMathBlocks(page: NotePage): List<MathBlock>
-    suspend fun savePageContent(page: NotePage, strokes: List<Stroke>, mathBlocks: List<MathBlock>)
+    suspend fun loadPageTextBlocks(page: NotePage): List<TextBlock>
+    suspend fun savePageContent(
+        page: NotePage,
+        strokes: List<Stroke>,
+        mathBlocks: List<MathBlock>,
+        textBlocks: List<TextBlock> = emptyList(),
+    )
 }

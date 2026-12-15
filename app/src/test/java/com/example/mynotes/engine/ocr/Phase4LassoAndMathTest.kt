@@ -1,7 +1,9 @@
 package com.example.mynotes.engine.ocr
 
 import com.example.mynotes.data.local.MathBlockJsonCodec
+import com.example.mynotes.data.local.TextBlockJsonCodec
 import com.example.mynotes.domain.model.MathBlock
+import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.engine.ink.LassoSelectionManager
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
@@ -79,6 +81,38 @@ class Phase4LassoAndMathTest {
 
         val encoded = MathBlockJsonCodec.encode(original)
         val decoded = MathBlockJsonCodec.decode(encoded, fallbackPageId = "page-42")
+        assertEquals(original, decoded)
+    }
+
+    @Test
+    fun textBlockJsonCodecRoundTripsEnglishTraditionalChineseQuotesAndNewlines() {
+        val original = listOf(
+            TextBlock(
+                id = "tb-1",
+                pageId = "page-42",
+                text = "Example 1:\n微積分基本定理 \"FTC\"",
+                x = 88.5f,
+                y = 312.0f,
+                width = 240f,
+                height = 68f,
+                fontSize = 44f,
+                color = 0xFF1C1F26.toInt(),
+            ),
+            TextBlock(
+                id = "tb-2",
+                pageId = "page-42",
+                text = "Theorem (Gauss)",
+                x = 120f,
+                y = 510.25f,
+                width = 220f,
+                height = 54f,
+                fontSize = 38f,
+                color = 0xFF1E5AA8.toInt(),
+            ),
+        )
+
+        val encoded = TextBlockJsonCodec.encode(original)
+        val decoded = TextBlockJsonCodec.decode(encoded, fallbackPageId = "page-42")
         assertEquals(original, decoded)
     }
 }

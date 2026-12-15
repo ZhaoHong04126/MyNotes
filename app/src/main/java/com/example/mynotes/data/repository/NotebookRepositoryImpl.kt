@@ -12,12 +12,14 @@ import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookWithPageCount
 import com.example.mynotes.data.local.PageEntity
 import com.example.mynotes.data.local.StrokeFileStore
+import com.example.mynotes.data.local.TextBlockFileStore
 import com.example.mynotes.domain.model.BookmarkedPageSummary
 import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.Notebook
 import com.example.mynotes.domain.model.PageTemplate
+import com.example.mynotes.domain.model.TextBlock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -30,6 +32,7 @@ class NotebookRepositoryImpl(
     private val database: AppDatabase,
     private val strokeFileStore: StrokeFileStore,
     private val mathBlockFileStore: MathBlockFileStore,
+    private val textBlockFileStore: TextBlockFileStore,
 ) : NotebookRepository {
 
     private val folderDao = database.folderDao()
@@ -159,6 +162,7 @@ class NotebookRepositoryImpl(
         pages.forEach { page ->
             strokeFileStore.deleteStrokes(page.strokeFilePath)
             mathBlockFileStore.deleteMathBlocks(page.id)
+            textBlockFileStore.deleteTextBlocks(page.id)
         }
     }
 
@@ -287,6 +291,7 @@ class NotebookRepositoryImpl(
         targets.forEach { target ->
             strokeFileStore.deleteStrokes(target.strokeFilePath)
             mathBlockFileStore.deleteMathBlocks(target.id)
+            textBlockFileStore.deleteTextBlocks(target.id)
         }
     }
 
@@ -337,13 +342,18 @@ class NotebookRepositoryImpl(
     override suspend fun loadPageMathBlocks(page: NotePage): List<MathBlock> =
         mathBlockFileStore.loadMathBlocks(page.id)
 
+    override suspend fun loadPageTextBlocks(page: NotePage): List<TextBlock> =
+        textBlockFileStore.loadTextBlocks(page.id)
+
     override suspend fun savePageContent(
         page: NotePage,
         strokes: List<Stroke>,
         mathBlocks: List<MathBlock>,
+        textBlocks: List<TextBlock>,
     ) {
         strokeFileStore.saveStrokes(page.strokeFilePath, strokes)
         mathBlockFileStore.saveMathBlocks(page.id, mathBlocks)
+        textBlockFileStore.saveTextBlocks(page.id, textBlocks)
         val now = System.currentTimeMillis()
         database.withTransaction {
             pageDao.touchUpdatedAt(page.id, now)

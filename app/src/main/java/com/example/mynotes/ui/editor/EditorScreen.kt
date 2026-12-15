@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -250,13 +251,24 @@ fun EditorScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
+                // Printed TextBlock overlay layer across all visible pages
+                TextBlockOverlayLayer(
+                    pages = uiState.pages,
+                    textBlocksByPageId = uiState.textBlocksByPageId,
+                    viewport = uiState.viewport,
+                    viewportHeightPx = viewportHeightPx,
+                    onTapTextBlock = viewModel::openTextBlockEditor,
+                    onMoveTextBlock = viewModel::moveTextBlock,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
                 // Floating Lasso Selection Action Bar above selected strokes
                 val selPageId = uiState.selectionPageId
                 val selBounds = uiState.selectionBoundsLocal
                 if (uiState.hasSelection && selPageId != null && selBounds != null) {
                     val selPageIndex = uiState.pages.indexOfFirst { it.id == selPageId }
                     if (selPageIndex >= 0) {
-                        val menuApproxWidthPx = with(density) { 320.dp.toPx() }
+                        val menuApproxWidthPx = with(density) { 390.dp.toPx() }
                         val menuApproxHeightPx = with(density) { 52.dp.toPx() }
                         val marginPx = with(density) { 12.dp.toPx() }
 
@@ -273,8 +285,10 @@ fun EditorScreen(
                             .coerceIn(marginPx, (viewportHeightPx - menuApproxHeightPx - marginPx).coerceAtLeast(marginPx))
 
                         LassoActionBar(
-                            isRecognizing = uiState.isRecognizingMath,
+                            isRecognizingMath = uiState.isRecognizingMath,
+                            isRecognizingText = uiState.isRecognizingText,
                             onConvertToMath = viewModel::convertSelectedStrokesToMath,
+                            onConvertToText = viewModel::convertSelectedStrokesToText,
                             onDelete = viewModel::deleteSelectedStrokes,
                             onDeselect = viewModel::clearSelection,
                             modifier = Modifier.offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) },
@@ -341,6 +355,18 @@ fun EditorScreen(
             onDeleteBlock = viewModel::deleteMathBlock,
             onCopiedToClipboard = {
                 viewModel.showStatusMessage("LaTeX copied to clipboard")
+            },
+        )
+    }
+
+    uiState.editingTextBlock?.let { block ->
+        TextBlockEditDialog(
+            block = block,
+            onDismiss = viewModel::dismissTextBlockEditor,
+            onSave = viewModel::updateTextBlock,
+            onDeleteBlock = viewModel::deleteTextBlock,
+            onCopiedToClipboard = {
+                viewModel.showStatusMessage("已複製文字至剪貼簿")
             },
         )
     }
@@ -556,7 +582,7 @@ private fun EditorWritingToolbarRow(
             )
             ToolToggleButton(
                 icon = Icons.Rounded.Gesture,
-                tooltipLabel = "套索選取 / 轉 LaTeX",
+                tooltipLabel = "套索選取 / 轉公式或文字",
                 selected = uiState.effectiveTool == ToolType.LASSO,
                 onClick = { onSelectTool(ToolType.LASSO) },
             )
@@ -625,12 +651,15 @@ private fun EditorWritingToolbarRow(
 
 @Composable
 private fun LassoActionBar(
-    isRecognizing: Boolean,
+    isRecognizingMath: Boolean,
+    isRecognizingText: Boolean,
     onConvertToMath: () -> Unit,
+    onConvertToText: () -> Unit,
     onDelete: () -> Unit,
     onDeselect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isBusy = isRecognizingMath || isRecognizingText
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(24.dp),
@@ -642,44 +671,68 @@ private fun LassoActionBar(
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             TextButton(
                 onClick = onConvertToMath,
-                enabled = !isRecognizing,
+                enabled = !isBusy,
             ) {
-                if (isRecognizing) {
+                if (isRecognizingMath) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Recognizing…")
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("辨識公式…")
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Functions,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Convert to Math (fx)")
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("公式 (Math)")
                 }
             }
 
             ToolbarDivider()
 
-            IconButton(onClick = onDelete, enabled = !isRecognizing) {
+            TextButton(
+                onClick = onConvertToText,
+                enabled = !isBusy,
+            ) {
+                if (isRecognizingText) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("辨識文字…")
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Title,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("文字 (Text)")
+                }
+            }
+
+            ToolbarDivider()
+
+            IconButton(onClick = onDelete, enabled = !isBusy) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Delete Selected Strokes",
+                    contentDescription = "刪除選取筆畫",
                     tint = MaterialTheme.colorScheme.error,
                 )
             }
 
-            IconButton(onClick = onDeselect, enabled = !isRecognizing) {
+            IconButton(onClick = onDeselect, enabled = !isBusy) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Deselect",
+                    contentDescription = "取消選取",
                 )
             }
         }

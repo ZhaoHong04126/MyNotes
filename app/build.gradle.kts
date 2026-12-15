@@ -18,7 +18,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.14.0"
+        versionName = "0.15.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -88,9 +88,10 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 
-    // Offline Math OCR & LaTeX Rendering
+    // Offline Math OCR, Handwritten Text Recognition (ML Kit Digital Ink) & LaTeX Rendering
     implementation(libs.onnxruntime.android)
     implementation(libs.jlatexmath.android)
+    implementation(libs.mlkit.digital.ink.recognition)
 
     // Unit & Instrumentation Tests
     testImplementation(libs.junit)

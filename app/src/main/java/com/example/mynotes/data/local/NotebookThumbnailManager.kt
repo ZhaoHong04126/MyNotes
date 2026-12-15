@@ -10,6 +10,7 @@ import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
+import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.PageThumbnailCache
 import kotlinx.coroutines.CoroutineScope
@@ -78,6 +79,7 @@ class NotebookThumbnailManager(
         firstPage: NotePage,
         strokes: List<Stroke>,
         mathBlocks: List<MathBlock>,
+        textBlocks: List<TextBlock> = emptyList(),
     ): Bitmap {
         val lock = lockFor(notebookId)
         return lock.withLock {
@@ -100,6 +102,7 @@ class NotebookThumbnailManager(
                         template = firstPage.templateType,
                         strokes = strokes,
                         mathBlocks = mathBlocks,
+                        textBlocks = textBlocks,
                         widthPx = PREVIEW_WIDTH_PX,
                         heightPx = PREVIEW_HEIGHT_PX,
                         pdfBackground = pdfBg,
@@ -159,6 +162,7 @@ class NotebookThumbnailManager(
             runCatching {
                 generateFromRepository(notebookId, repository)
             }
+            Unit
         }
     }
 
@@ -192,11 +196,13 @@ class NotebookThumbnailManager(
         val firstPage = repository.getFirstPage(notebookId) ?: return null
         val strokes = repository.loadPageStrokes(firstPage)
         val mathBlocks = repository.loadPageMathBlocks(firstPage)
+        val textBlocks = repository.loadPageTextBlocks(firstPage)
         return generateAndSave(
             notebookId = notebookId,
             firstPage = firstPage,
             strokes = strokes,
             mathBlocks = mathBlocks,
+            textBlocks = textBlocks,
         )
     }
 

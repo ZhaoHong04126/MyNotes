@@ -6,12 +6,14 @@ import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
+import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.StrokeWidthPreset
 import com.example.mynotes.engine.ink.WorldBounds
+import com.example.mynotes.engine.ocr.TextRecognitionLanguage
 import kotlin.math.roundToInt
 
 enum class SaveStatus {
@@ -27,11 +29,12 @@ enum class SaveStatus {
 data class PageContentSnapshot(
     val strokes: List<Stroke> = emptyList(),
     val mathBlocks: List<MathBlock> = emptyList(),
+    val textBlocks: List<TextBlock> = emptyList(),
 )
 
 /**
  * Immutable UI state for the continuous vertical multi-page note editor, collapsible 2-column
- * thumbnail sidebar, Lasso selection, and offline Math OCR.
+ * thumbnail sidebar, Lasso selection, offline Math OCR, and offline Handwritten Text Recognition.
  */
 data class EditorUiState(
     val notebookTitle: String = "",
@@ -39,6 +42,7 @@ data class EditorUiState(
     val currentPageIndex: Int = 0,
     val strokesByPageId: Map<String, List<Stroke>> = emptyMap(),
     val mathBlocksByPageId: Map<String, List<MathBlock>> = emptyMap(),
+    val textBlocksByPageId: Map<String, List<TextBlock>> = emptyMap(),
     val thumbnailRevisions: Map<String, Long> = emptyMap(),
     val isLoadingInitialPages: Boolean = true,
     val saveStatus: SaveStatus = SaveStatus.SAVED,
@@ -49,12 +53,15 @@ data class EditorUiState(
     val selectedPageIds: Set<String> = emptySet(),
     val isBookmarkFilterActive: Boolean = false,
 
-    // Lasso & Math OCR state (in page-local coordinates of selectionPageId)
+    // Lasso, Math OCR & Text OCR state (in page-local coordinates of selectionPageId)
     val selectionPageId: String? = null,
     val selectedStrokeIndices: Set<Int> = emptySet(),
     val selectionBoundsLocal: WorldBounds? = null,
     val isRecognizingMath: Boolean = false,
+    val isRecognizingText: Boolean = false,
+    val textRecognitionLanguage: TextRecognitionLanguage = TextRecognitionLanguage.ZH_HANT,
     val editingMathBlock: MathBlock? = null,
+    val editingTextBlock: TextBlock? = null,
     val statusMessage: String? = null,
 
     // Active tool & viewport
@@ -97,11 +104,16 @@ data class EditorUiState(
     val hasSelection: Boolean
         get() = selectionPageId != null && selectedStrokeIndices.isNotEmpty() && selectionBoundsLocal != null
 
+    val isRecognizingAny: Boolean
+        get() = isRecognizingMath || isRecognizingText
+
     val currentPageHasContent: Boolean
         get() {
             val id = currentPageId
             if (id.isEmpty()) return false
-            return !strokesByPageId[id].isNullOrEmpty() || !mathBlocksByPageId[id].isNullOrEmpty()
+            return !strokesByPageId[id].isNullOrEmpty() ||
+                !mathBlocksByPageId[id].isNullOrEmpty() ||
+                !textBlocksByPageId[id].isNullOrEmpty()
         }
 
     val activeBrush: Brush

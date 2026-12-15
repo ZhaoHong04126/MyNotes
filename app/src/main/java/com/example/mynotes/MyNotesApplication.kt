@@ -8,7 +8,11 @@ import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
 import com.example.mynotes.data.local.StrokeFileStore
+import com.example.mynotes.data.local.TextBlockFileStorage
+import com.example.mynotes.data.local.TextBlockFileStore
 import com.example.mynotes.data.repository.NotebookRepositoryImpl
+import com.example.mynotes.engine.ocr.DigitalInkTextRecognizer
+import com.example.mynotes.engine.ocr.HandwrittenTextRecognizer
 import com.example.mynotes.engine.ocr.OnnxMathRecognizer
 import com.example.mynotes.engine.ocr.Pix2TextOnnxMathRecognizer
 import kotlinx.coroutines.CoroutineScope
@@ -39,16 +43,25 @@ class MyNotesApplication : Application() {
         MathBlockFileStorage(this)
     }
 
+    val textBlockFileStore: TextBlockFileStore by lazy {
+        TextBlockFileStorage(this)
+    }
+
     val notebookRepository: NotebookRepository by lazy {
         NotebookRepositoryImpl(
             database = database,
             strokeFileStore = strokeFileStore,
             mathBlockFileStore = mathBlockFileStore,
+            textBlockFileStore = textBlockFileStore,
         )
     }
 
     val mathRecognizer: OnnxMathRecognizer by lazy {
         Pix2TextOnnxMathRecognizer(context = this)
+    }
+
+    val textRecognizer: HandwrittenTextRecognizer by lazy {
+        DigitalInkTextRecognizer()
     }
 
     val thumbnailManager: NotebookThumbnailManager by lazy {
