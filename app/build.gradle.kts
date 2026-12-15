@@ -18,7 +18,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.15.0"
+        versionName = "0.15.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -42,6 +42,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -82,6 +85,7 @@ dependencies {
 
     // Jetpack Ink API (Stylus Authoring, Brushes, Geometry, Rendering & Storage)
     implementation(libs.bundles.androidx.ink)
+    implementation(libs.androidx.graphics.path)
 
     // Room Local Persistence
     implementation(libs.androidx.room.runtime)
