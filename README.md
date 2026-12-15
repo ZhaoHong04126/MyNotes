@@ -34,8 +34,8 @@
 
 | 類別 | 技術 / 套件 |
 | --- | --- |
-| 語言與 UI | Kotlin、Jetpack Compose（Material 3）、`minSdk = 26`、`targetSdk = 35` |
-| 建置系統 | AGP `9.5.3`（內建 Kotlin）、Gradle `9.6.0`、KSP `2.3.15` |
+| 語言與 UI | Kotlin `2.5.0`、Jetpack Compose（BOM `2026.12.00`、Material 3）、Material `1.14.0`、Coroutines `1.11.0`、`minSdk = 26`、`targetSdk = 35` |
+| 建置系統 | AGP `9.5.3`（內建 Kotlin）、Gradle `9.9.4`、KSP `2.3.15` |
 | 手寫與墨水引擎 | `androidx.ink:*:1.0.0`（`ink-authoring`、`ink-brush`、`ink-strokes`、`ink-geometry`、`ink-rendering`、`ink-storage` 等） |
 | 本機資料庫 | Room `2.8.5`（KSP + Room Gradle Plugin，Schema 匯出至 `app/schemas/`） |
 | 離線數學 OCR | `com.microsoft.onnxruntime:onnxruntime-android:1.32.0` + Pix2Text MFR 1.5 |
@@ -80,7 +80,7 @@ app/src/main/java/com/example/mynotes/
 
 ## 開發進度
 
-完整分階段任務請參閱 [AGENTS.md](AGENTS.md)。
+完整分階段任務請參閱 [AGENTS.md](AGENTS.md)，詳細版本演進紀錄請參閱 [Versions.md](Versions.md)。
 
 - [x] **Phase 1：專案初始化與依賴設定**（Gradle / AGP 9 + KSP、Compose Material 3、Jetpack Ink、Room、ONNX Runtime、JLatexMath、Clean Architecture 骨架）
 - [x] **Phase 2：核心手寫畫布與 S Pen 處理（MVP）**（`InkCanvasContainer` 三層低延遲架構、`FinishedStrokesView`、`InProgressStrokesView`、嚴格防手掌誤觸、側鍵橡皮擦、`StrokeEraser`、`UndoRedoManager` 與工具列）
