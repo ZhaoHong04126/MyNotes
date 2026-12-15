@@ -21,14 +21,16 @@ class AppDatabaseConverters {
 
 @Database(
     entities = [
+        FolderEntity::class,
         NotebookEntity::class,
         PageEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(AppDatabaseConverters::class)
 abstract class AppDatabase : RoomDatabase() {
+    abstract fun folderDao(): FolderDao
     abstract fun notebookDao(): NotebookDao
     abstract fun pageDao(): PageDao
 

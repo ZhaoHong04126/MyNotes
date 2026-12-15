@@ -21,6 +21,17 @@ enum class PageTemplate(val displayName: String) {
 }
 
 /**
+ * Domain model representing a user-created folder for organizing notebooks by subject.
+ */
+data class Folder(
+    val id: String,
+    val name: String,
+    val color: Int,
+    val createdAt: Long,
+    val notebookCount: Int = 0,
+)
+
+/**
  * Domain model representing a notebook containing ordered note pages.
  */
 data class Notebook(
@@ -31,6 +42,22 @@ data class Notebook(
     val createdAt: Long,
     val updatedAt: Long,
     val pageCount: Int = 0,
+    val isFavorite: Boolean = false,
+    val folderId: String? = null,
+    val isTrashed: Boolean = false,
+)
+
+/**
+ * Summary of a bookmarked page across active notebooks for quick jump from the home sidebar.
+ */
+data class BookmarkedPageSummary(
+    val pageId: String,
+    val notebookId: String,
+    val notebookTitle: String,
+    val notebookCoverColor: Int,
+    val pageIndex: Int,
+    val templateType: PageTemplate,
+    val updatedAt: Long,
 )
 
 /**

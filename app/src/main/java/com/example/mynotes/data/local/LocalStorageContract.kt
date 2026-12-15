@@ -1,6 +1,8 @@
 package com.example.mynotes.data.local
 
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.BookmarkedPageSummary
+import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.Notebook
@@ -32,16 +34,28 @@ interface MathBlockFileStore {
  */
 interface NotebookRepository {
     fun observeNotebooks(): Flow<List<Notebook>>
+    fun observeFolders(): Flow<List<Folder>>
+    fun observeBookmarkedPages(): Flow<List<BookmarkedPageSummary>>
     fun observePages(notebookId: String): Flow<List<NotePage>>
     suspend fun getNotebook(notebookId: String): Notebook?
     suspend fun createNotebook(
         title: String,
         coverColor: Int,
         defaultTemplate: PageTemplate,
+        folderId: String? = null,
     ): Notebook
 
     suspend fun renameNotebook(notebookId: String, newTitle: String)
+    suspend fun toggleNotebookFavorite(notebookId: String, isFavorite: Boolean)
+    suspend fun moveNotebookToFolder(notebookId: String, folderId: String?)
+    suspend fun moveNotebookToTrash(notebookId: String)
+    suspend fun restoreNotebookFromTrash(notebookId: String)
+    suspend fun emptyTrash()
     suspend fun deleteNotebook(notebookId: String)
+
+    suspend fun createFolder(name: String, color: Int): Folder
+    suspend fun renameFolder(folderId: String, newName: String, newColor: Int)
+    suspend fun deleteFolder(folderId: String)
 
     suspend fun addPage(notebookId: String, template: PageTemplate? = null): NotePage
     suspend fun insertPageAfter(

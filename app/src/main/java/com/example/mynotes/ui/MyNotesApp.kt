@@ -44,8 +44,8 @@ fun MyNotesApp() {
             )
             HomeScreen(
                 viewModel = homeViewModel,
-                onOpenNotebook = { notebookId ->
-                    navController.navigate(AppRoutes.editor(notebookId, 0))
+                onOpenNotebook = { notebookId, initialPageIndex ->
+                    navController.navigate(AppRoutes.editor(notebookId, initialPageIndex))
                 },
             )
         }

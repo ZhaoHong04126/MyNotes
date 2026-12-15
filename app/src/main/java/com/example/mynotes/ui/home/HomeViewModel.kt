@@ -4,12 +4,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.mynotes.data.local.NotebookRepository
+import com.example.mynotes.domain.model.BookmarkedPageSummary
+import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.Notebook
 import com.example.mynotes.domain.model.PageTemplate
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Curated notebook cover colors for the notebookshelf grid.
@@ -25,21 +30,172 @@ object NotebookCoverColors {
     )
 }
 
+/**
+ * Curated folder accent colors for sidebar subject categories.
+ */
+object FolderAccentColors {
+    val palette: List<Int> = listOf(
+        0xFF3B82F6.toInt(), // Royal Blue
+        0xFF10B981.toInt(), // Emerald
+        0xFFF59E0B.toInt(), // Amber
+        0xFFEF4444.toInt(), // Coral Red
+        0xFF8B5CF6.toInt(), // Violet
+        0xFF06B6D4.toInt(), // Cyan
+    )
+}
+
+sealed interface HomeNavDestination {
+    data object AllNotebooks : HomeNavDestination
+    data object Favorites : HomeNavDestination
+    data object BookmarkedPages : HomeNavDestination
+    data class FolderView(val folderId: String) : HomeNavDestination
+    data object Trash : HomeNavDestination
+}
+
+enum class NotebookSortOrder(val displayName: String) {
+    LAST_MODIFIED("最近修改"),
+    NAME("名稱"),
+}
+
+data class HomeUiState(
+    val selectedDestination: HomeNavDestination = HomeNavDestination.AllNotebooks,
+    val isSidebarOpen: Boolean = true,
+    val searchQuery: String = "",
+    val sortOrder: NotebookSortOrder = NotebookSortOrder.LAST_MODIFIED,
+    val folders: List<Folder> = emptyList(),
+    val displayedNotebooks: List<Notebook> = emptyList(),
+    val bookmarkedPages: List<BookmarkedPageSummary> = emptyList(),
+    val allActiveCount: Int = 0,
+    val favoriteCount: Int = 0,
+    val bookmarkedPageCount: Int = 0,
+    val trashedCount: Int = 0,
+) {
+    val activeFolder: Folder?
+        get() = (selectedDestination as? HomeNavDestination.FolderView)?.let { target ->
+            folders.firstOrNull { it.id == target.folderId }
+        }
+
+    val activeFolderId: String?
+        get() = activeFolder?.id
+
+    val foldersById: Map<String, Folder>
+        get() = folders.associateBy { it.id }
+}
+
+private data class HomeFilterControls(
+    val destination: HomeNavDestination = HomeNavDestination.AllNotebooks,
+    val isSidebarOpen: Boolean = true,
+    val searchQuery: String = "",
+    val sortOrder: NotebookSortOrder = NotebookSortOrder.LAST_MODIFIED,
+)
+
 class HomeViewModel(
     private val repository: NotebookRepository,
 ) : ViewModel() {
 
-    val notebooks: StateFlow<List<Notebook>> = repository.observeNotebooks()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000L),
-            initialValue = emptyList(),
+    private val controls = MutableStateFlow(HomeFilterControls())
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        repository.observeNotebooks(),
+        repository.observeFolders(),
+        repository.observeBookmarkedPages(),
+        controls,
+    ) { allNotebooks, folders, allBookmarkedPages, filter ->
+        val validDestination = when (val dest = filter.destination) {
+            is HomeNavDestination.FolderView -> {
+                if (folders.any { it.id == dest.folderId }) dest else HomeNavDestination.AllNotebooks
+            }
+            else -> dest
+        }
+
+        val activeNotebooks = allNotebooks.filter { !it.isTrashed }
+        val trashedNotebooks = allNotebooks.filter { it.isTrashed }
+        val favoriteNotebooks = activeNotebooks.filter { it.isFavorite }
+
+        val destinationNotebooks = when (validDestination) {
+            HomeNavDestination.AllNotebooks -> activeNotebooks
+            HomeNavDestination.Favorites -> favoriteNotebooks
+            is HomeNavDestination.FolderView -> activeNotebooks.filter { it.folderId == validDestination.folderId }
+            HomeNavDestination.Trash -> trashedNotebooks
+            HomeNavDestination.BookmarkedPages -> emptyList()
+        }
+
+        val query = filter.searchQuery.trim()
+        val searchedNotebooks = if (query.isEmpty()) {
+            destinationNotebooks
+        } else {
+            destinationNotebooks.filter { it.title.contains(query, ignoreCase = true) }
+        }
+
+        val sortedNotebooks = when (filter.sortOrder) {
+            NotebookSortOrder.LAST_MODIFIED -> searchedNotebooks.sortedByDescending { it.updatedAt }
+            NotebookSortOrder.NAME -> searchedNotebooks.sortedBy { it.title.lowercase(Locale.getDefault()) }
+        }
+
+        val filteredBookmarkedPages = if (query.isEmpty()) {
+            allBookmarkedPages
+        } else {
+            allBookmarkedPages.filter { page ->
+                page.notebookTitle.contains(query, ignoreCase = true) ||
+                    "第 ${page.pageIndex + 1} 頁".contains(query, ignoreCase = true)
+            }
+        }
+        val sortedBookmarkedPages = when (filter.sortOrder) {
+            NotebookSortOrder.LAST_MODIFIED -> filteredBookmarkedPages.sortedByDescending { it.updatedAt }
+            NotebookSortOrder.NAME -> filteredBookmarkedPages.sortedWith(
+                compareBy<BookmarkedPageSummary> { it.notebookTitle.lowercase(Locale.getDefault()) }
+                    .thenBy { it.pageIndex },
+            )
+        }
+
+        HomeUiState(
+            selectedDestination = validDestination,
+            isSidebarOpen = filter.isSidebarOpen,
+            searchQuery = filter.searchQuery,
+            sortOrder = filter.sortOrder,
+            folders = folders,
+            displayedNotebooks = sortedNotebooks,
+            bookmarkedPages = sortedBookmarkedPages,
+            allActiveCount = activeNotebooks.size,
+            favoriteCount = favoriteNotebooks.size,
+            bookmarkedPageCount = allBookmarkedPages.size,
+            trashedCount = trashedNotebooks.size,
         )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = HomeUiState(),
+    )
+
+    fun selectDestination(destination: HomeNavDestination) {
+        controls.value = controls.value.copy(destination = destination)
+    }
+
+    fun toggleSidebar() {
+        controls.value = controls.value.copy(isSidebarOpen = !controls.value.isSidebarOpen)
+    }
+
+    fun updateSearchQuery(query: String) {
+        controls.value = controls.value.copy(searchQuery = query)
+    }
+
+    fun toggleSortOrder() {
+        val next = when (controls.value.sortOrder) {
+            NotebookSortOrder.LAST_MODIFIED -> NotebookSortOrder.NAME
+            NotebookSortOrder.NAME -> NotebookSortOrder.LAST_MODIFIED
+        }
+        controls.value = controls.value.copy(sortOrder = next)
+    }
+
+    fun setSortOrder(order: NotebookSortOrder) {
+        controls.value = controls.value.copy(sortOrder = order)
+    }
 
     fun createNotebook(
         title: String,
         coverColor: Int,
         defaultTemplate: PageTemplate,
+        folderId: String? = uiState.value.activeFolderId,
         onCreated: (String) -> Unit,
     ) {
         viewModelScope.launch {
@@ -47,6 +203,7 @@ class HomeViewModel(
                 title = title,
                 coverColor = coverColor,
                 defaultTemplate = defaultTemplate,
+                folderId = folderId,
             )
             onCreated(created.id)
         }
@@ -58,9 +215,70 @@ class HomeViewModel(
         }
     }
 
-    fun deleteNotebook(notebookId: String) {
+    fun toggleFavorite(notebook: Notebook) {
+        viewModelScope.launch {
+            repository.toggleNotebookFavorite(notebook.id, !notebook.isFavorite)
+        }
+    }
+
+    fun moveNotebookToFolder(notebookId: String, folderId: String?) {
+        viewModelScope.launch {
+            repository.moveNotebookToFolder(notebookId, folderId)
+        }
+    }
+
+    fun moveNotebookToTrash(notebookId: String) {
+        viewModelScope.launch {
+            repository.moveNotebookToTrash(notebookId)
+        }
+    }
+
+    fun restoreNotebookFromTrash(notebookId: String) {
+        viewModelScope.launch {
+            repository.restoreNotebookFromTrash(notebookId)
+        }
+    }
+
+    fun deleteNotebookPermanently(notebookId: String) {
         viewModelScope.launch {
             repository.deleteNotebook(notebookId)
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            repository.emptyTrash()
+        }
+    }
+
+    fun removePageBookmark(pageId: String) {
+        viewModelScope.launch {
+            repository.togglePageBookmark(pageId, isBookmarked = false)
+        }
+    }
+
+    fun createFolder(name: String, color: Int) {
+        viewModelScope.launch {
+            val folder = repository.createFolder(name, color)
+            controls.value = controls.value.copy(
+                destination = HomeNavDestination.FolderView(folder.id),
+            )
+        }
+    }
+
+    fun renameFolder(folderId: String, newName: String, newColor: Int) {
+        viewModelScope.launch {
+            repository.renameFolder(folderId, newName, newColor)
+        }
+    }
+
+    fun deleteFolder(folderId: String) {
+        viewModelScope.launch {
+            val current = controls.value.destination
+            if (current is HomeNavDestination.FolderView && current.folderId == folderId) {
+                controls.value = controls.value.copy(destination = HomeNavDestination.AllNotebooks)
+            }
+            repository.deleteFolder(folderId)
         }
     }
 

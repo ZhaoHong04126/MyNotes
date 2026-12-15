@@ -7,7 +7,30 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.mynotes.domain.model.PageTemplate
 
-@Entity(tableName = "notebooks")
+@Entity(tableName = "folders")
+data class FolderEntity(
+    @PrimaryKey
+    val id: String,
+    val name: String,
+    val color: Int,
+    @ColumnInfo(name = "created_at")
+    val createdAt: Long,
+)
+
+@Entity(
+    tableName = "notebooks",
+    foreignKeys = [
+        ForeignKey(
+            entity = FolderEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["folder_id"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+    ],
+    indices = [
+        Index(value = ["folder_id"]),
+    ],
+)
 data class NotebookEntity(
     @PrimaryKey
     val id: String,
@@ -20,6 +43,12 @@ data class NotebookEntity(
     val createdAt: Long,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long,
+    @ColumnInfo(name = "is_favorite", defaultValue = "0")
+    val isFavorite: Boolean = false,
+    @ColumnInfo(name = "folder_id")
+    val folderId: String? = null,
+    @ColumnInfo(name = "is_trashed", defaultValue = "0")
+    val isTrashed: Boolean = false,
 )
 
 @Entity(
@@ -70,4 +99,43 @@ data class NotebookWithPageCount(
     val updatedAt: Long,
     @ColumnInfo(name = "page_count")
     val pageCount: Int,
+    @ColumnInfo(name = "is_favorite")
+    val isFavorite: Boolean,
+    @ColumnInfo(name = "folder_id")
+    val folderId: String?,
+    @ColumnInfo(name = "is_trashed")
+    val isTrashed: Boolean,
+)
+
+/**
+ * Room projection combining folder metadata with its count of active (non-trashed) notebooks.
+ */
+data class FolderWithNotebookCount(
+    val id: String,
+    val name: String,
+    val color: Int,
+    @ColumnInfo(name = "created_at")
+    val createdAt: Long,
+    @ColumnInfo(name = "notebook_count")
+    val notebookCount: Int,
+)
+
+/**
+ * Room projection for bookmarked pages across active notebooks.
+ */
+data class BookmarkedPageRow(
+    @ColumnInfo(name = "page_id")
+    val pageId: String,
+    @ColumnInfo(name = "notebook_id")
+    val notebookId: String,
+    @ColumnInfo(name = "notebook_title")
+    val notebookTitle: String,
+    @ColumnInfo(name = "notebook_cover_color")
+    val notebookCoverColor: Int,
+    @ColumnInfo(name = "page_index")
+    val pageIndex: Int,
+    @ColumnInfo(name = "template_type")
+    val templateType: PageTemplate,
+    @ColumnInfo(name = "updated_at")
+    val updatedAt: Long,
 )

@@ -1,11 +1,17 @@
 package com.example.mynotes.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,38 +23,63 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Book
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkRemove
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,114 +90,190 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.mynotes.domain.model.BookmarkedPageSummary
+import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.Notebook
 import com.example.mynotes.domain.model.PageTemplate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val FavoriteGoldColor = Color(0xFFFFD54F)
+
 /**
- * Notebookshelf home screen displaying offline notebooks in an adaptive tablet grid.
+ * GoodNotes / Samsung Notes-style tablet Notebookshelf home screen featuring a collapsible
+ * 220.dp Material 3 left navigation sidebar, top search & sort bar, folder categorization,
+ * bookmarked pages view, and soft-delete trash management.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
-    onOpenNotebook: (notebookId: String) -> Unit,
+    onOpenNotebook: (notebookId: String, initialPageIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val notebooks by viewModel.notebooks.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var showCreateDialog by remember { mutableStateOf(false) }
+    var showCreateNotebookDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Notebook?>(null) }
-    var deleteTarget by remember { mutableStateOf<Notebook?>(null) }
+    var moveFolderTarget by remember { mutableStateOf<Notebook?>(null) }
+    var permanentDeleteTarget by remember { mutableStateOf<Notebook?>(null) }
+    var trashedActionTarget by remember { mutableStateOf<Notebook?>(null) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = "MyNotes",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (notebooks.isEmpty()) {
-                                "Offline Stylus Notebooks"
-                            } else {
-                                "${notebooks.size} ${if (notebooks.size == 1) "notebook" else "notebooks"} • 100% offline"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { showCreateDialog = true },
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("New Notebook") },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            )
-        },
-    ) { innerPadding ->
-        if (notebooks.isEmpty()) {
-            EmptyNotebookshelfState(
-                onCreateClick = { showCreateDialog = true },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            )
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 200.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(
-                    start = 20.dp,
-                    end = 20.dp,
-                    top = 12.dp,
-                    bottom = 96.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                items(items = notebooks, key = { it.id }) { notebook ->
-                    NotebookGridCard(
-                        notebook = notebook,
-                        onOpen = { onOpenNotebook(notebook.id) },
-                        onRenameRequest = { renameTarget = notebook },
-                        onDeleteRequest = { deleteTarget = notebook },
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var editFolderTarget by remember { mutableStateOf<Folder?>(null) }
+    var deleteFolderTarget by remember { mutableStateOf<Folder?>(null) }
+
+    Row(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        // Collapsible Left Navigation Sidebar (220.dp fixed width on tablet screens)
+        AnimatedVisibility(
+            visible = uiState.isSidebarOpen,
+            enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+            exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(),
+        ) {
+            Row(modifier = Modifier.fillMaxHeight()) {
+                HomeNavigationSidebar(
+                    uiState = uiState,
+                    onSelectDestination = viewModel::selectDestination,
+                    onCreateFolderClick = { showCreateFolderDialog = true },
+                    onEditFolder = { editFolderTarget = it },
+                    onDeleteFolder = { deleteFolderTarget = it },
+                )
+                VerticalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                )
+            }
+        }
+
+        // Right-Hand Main Content Area
+        val showNewNotebookFab = uiState.selectedDestination !is HomeNavDestination.Trash &&
+            uiState.selectedDestination !is HomeNavDestination.BookmarkedPages
+
+        Scaffold(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                HomeTopSearchSortBar(
+                    uiState = uiState,
+                    onToggleSidebar = viewModel::toggleSidebar,
+                    onSearchQueryChange = viewModel::updateSearchQuery,
+                    onSelectSortOrder = viewModel::setSortOrder,
+                    onRequestEmptyTrash = { showEmptyTrashConfirm = true },
+                )
+            },
+            floatingActionButton = {
+                if (showNewNotebookFab) {
+                    ExtendedFloatingActionButton(
+                        onClick = { showCreateNotebookDialog = true },
+                        icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                        text = { Text("New Notebook") },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                     )
+                }
+            },
+        ) { innerPadding ->
+            when (uiState.selectedDestination) {
+                HomeNavDestination.BookmarkedPages -> {
+                    BookmarkedPagesContent(
+                        bookmarkedPages = uiState.bookmarkedPages,
+                        searchQuery = uiState.searchQuery,
+                        onClearSearch = { viewModel.updateSearchQuery("") },
+                        onOpenPage = { page ->
+                            onOpenNotebook(page.notebookId, page.pageIndex)
+                        },
+                        onRemoveBookmark = { page ->
+                            viewModel.removePageBookmark(page.pageId)
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    )
+                }
+
+                else -> {
+                    val isTrashView = uiState.selectedDestination is HomeNavDestination.Trash
+                    if (uiState.displayedNotebooks.isEmpty()) {
+                        HomeShelfEmptyState(
+                            destination = uiState.selectedDestination,
+                            activeFolderName = uiState.activeFolder?.name,
+                            searchQuery = uiState.searchQuery,
+                            onClearSearch = { viewModel.updateSearchQuery("") },
+                            onCreateClick = { showCreateNotebookDialog = true },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                        )
+                    } else {
+                        val foldersById = uiState.foldersById
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 200.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                            contentPadding = PaddingValues(
+                                start = 20.dp,
+                                end = 20.dp,
+                                top = 12.dp,
+                                bottom = 96.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            items(items = uiState.displayedNotebooks, key = { it.id }) { notebook ->
+                                val folder = notebook.folderId?.let { foldersById[it] }
+                                NotebookGridCard(
+                                    notebook = notebook,
+                                    folder = folder,
+                                    isTrashView = isTrashView,
+                                    onOpen = {
+                                        if (isTrashView) {
+                                            trashedActionTarget = notebook
+                                        } else {
+                                            onOpenNotebook(notebook.id, 0)
+                                        }
+                                    },
+                                    onToggleFavorite = { viewModel.toggleFavorite(notebook) },
+                                    onMoveToFolderRequest = { moveFolderTarget = notebook },
+                                    onRenameRequest = { renameTarget = notebook },
+                                    onMoveToTrashRequest = { viewModel.moveNotebookToTrash(notebook.id) },
+                                    onRestoreRequest = { viewModel.restoreNotebookFromTrash(notebook.id) },
+                                    onPermanentDeleteRequest = { permanentDeleteTarget = notebook },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    if (showCreateDialog) {
+    if (showCreateNotebookDialog) {
         CreateNotebookDialog(
-            onDismiss = { showCreateDialog = false },
-            onConfirm = { title, coverColor, template ->
-                showCreateDialog = false
+            folders = uiState.folders,
+            initialFolderId = uiState.activeFolderId,
+            onDismiss = { showCreateNotebookDialog = false },
+            onConfirm = { title, coverColor, template, folderId ->
+                showCreateNotebookDialog = false
                 viewModel.createNotebook(
                     title = title,
                     coverColor = coverColor,
                     defaultTemplate = template,
-                    onCreated = onOpenNotebook,
+                    folderId = folderId,
+                    onCreated = { notebookId -> onOpenNotebook(notebookId, 0) },
                 )
             },
         )
@@ -183,32 +290,758 @@ fun HomeScreen(
         )
     }
 
-    deleteTarget?.let { target ->
+    moveFolderTarget?.let { target ->
+        MoveToFolderDialog(
+            notebook = target,
+            folders = uiState.folders,
+            onDismiss = { moveFolderTarget = null },
+            onSelectFolder = { folderId ->
+                viewModel.moveNotebookToFolder(target.id, folderId)
+                moveFolderTarget = null
+            },
+            onCreateNewFolder = {
+                moveFolderTarget = null
+                showCreateFolderDialog = true
+            },
+        )
+    }
+
+    trashedActionTarget?.let { target ->
         AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text("Delete Notebook?") },
+            onDismissRequest = { trashedActionTarget = null },
+            title = { Text("已刪除的筆記本") },
+            text = {
+                Text("「${target.title}」目前位於最近刪除。請先還原後再開啟編輯，或選擇永久刪除。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.restoreNotebookFromTrash(target.id)
+                        trashedActionTarget = null
+                    },
+                ) {
+                    Text("還原筆記本")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            trashedActionTarget = null
+                            permanentDeleteTarget = target
+                        },
+                    ) {
+                        Text("永久刪除", color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = { trashedActionTarget = null }) {
+                        Text("取消")
+                    }
+                }
+            },
+        )
+    }
+
+    permanentDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { permanentDeleteTarget = null },
+            title = { Text("永久刪除筆記本？") },
             text = {
                 Text(
-                    "\"${target.title}\" and all ${target.pageCount} " +
-                        "${if (target.pageCount == 1) "page" else "pages"} will be permanently deleted from this device.",
+                    "「${target.title}」及其全部 ${target.pageCount} 頁內容將從裝置永久移除，且無法復原。",
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteNotebook(target.id)
-                        deleteTarget = null
+                        viewModel.deleteNotebookPermanently(target.id)
+                        permanentDeleteTarget = null
                     },
                 ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text("永久刪除", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) {
-                    Text("Cancel")
+                TextButton(onClick = { permanentDeleteTarget = null }) {
+                    Text("取消")
                 }
             },
         )
+    }
+
+    if (showEmptyTrashConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashConfirm = false },
+            title = { Text("清空垃圾桶？") },
+            text = {
+                Text("最近刪除中的 ${uiState.trashedCount} 本筆記本將被永久刪除，且無法復原。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.emptyTrash()
+                        showEmptyTrashConfirm = false
+                    },
+                ) {
+                    Text("全部永久刪除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyTrashConfirm = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
+    if (showCreateFolderDialog) {
+        FolderEditorDialog(
+            dialogTitle = "新增資料夾",
+            confirmLabel = "建立",
+            initialName = "",
+            initialColor = FolderAccentColors.palette.first(),
+            onDismiss = { showCreateFolderDialog = false },
+            onConfirm = { name, color ->
+                viewModel.createFolder(name, color)
+                showCreateFolderDialog = false
+            },
+        )
+    }
+
+    editFolderTarget?.let { folder ->
+        FolderEditorDialog(
+            dialogTitle = "編輯資料夾",
+            confirmLabel = "儲存",
+            initialName = folder.name,
+            initialColor = folder.color,
+            onDismiss = { editFolderTarget = null },
+            onConfirm = { name, color ->
+                viewModel.renameFolder(folder.id, name, color)
+                editFolderTarget = null
+            },
+        )
+    }
+
+    deleteFolderTarget?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { deleteFolderTarget = null },
+            title = { Text("刪除資料夾？") },
+            text = {
+                Text("刪除「${folder.name}」資料夾不會刪除裡面的筆記本，筆記本仍會保留在「所有筆記」中。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteFolder(folder.id)
+                        deleteFolderTarget = null
+                    },
+                ) {
+                    Text("刪除資料夾", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteFolderTarget = null }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HomeNavigationSidebar(
+    uiState: HomeUiState,
+    onSelectDestination: (HomeNavDestination) -> Unit,
+    onCreateFolderClick: () -> Unit,
+    onEditFolder: (Folder) -> Unit,
+    onDeleteFolder: (Folder) -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .width(220.dp)
+            .fillMaxHeight(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+        ) {
+            // App Brand Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Book,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                Column {
+                    Text(
+                        text = "MyNotes",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "離線手寫筆記",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Scrollable Primary Filters + Folders Section
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                // 1. Primary Filters
+                item(key = "nav_all") {
+                    SidebarNavItem(
+                        label = "所有筆記",
+                        icon = Icons.Rounded.Book,
+                        badgeCount = uiState.allActiveCount,
+                        selected = uiState.selectedDestination is HomeNavDestination.AllNotebooks,
+                        onClick = { onSelectDestination(HomeNavDestination.AllNotebooks) },
+                    )
+                }
+                item(key = "nav_favorites") {
+                    SidebarNavItem(
+                        label = "已加星號",
+                        icon = Icons.Rounded.Star,
+                        iconTint = if (uiState.selectedDestination is HomeNavDestination.Favorites) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            Color(0xFFD99A00)
+                        },
+                        badgeCount = uiState.favoriteCount,
+                        selected = uiState.selectedDestination is HomeNavDestination.Favorites,
+                        onClick = { onSelectDestination(HomeNavDestination.Favorites) },
+                    )
+                }
+                item(key = "nav_bookmarks") {
+                    SidebarNavItem(
+                        label = "書籤頁面",
+                        icon = Icons.Rounded.Bookmark,
+                        badgeCount = uiState.bookmarkedPageCount,
+                        selected = uiState.selectedDestination is HomeNavDestination.BookmarkedPages,
+                        onClick = { onSelectDestination(HomeNavDestination.BookmarkedPages) },
+                    )
+                }
+
+                item(key = "divider_folders") {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    )
+                }
+
+                // 2. Folders / Categories Header
+                item(key = "folders_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "資料夾分類",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        IconButton(
+                            onClick = onCreateFolderClick,
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "新增資料夾",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                items(items = uiState.folders, key = { "folder_${it.id}" }) { folder ->
+                    val isSelected = (uiState.selectedDestination as? HomeNavDestination.FolderView)
+                        ?.folderId == folder.id
+                    SidebarFolderItem(
+                        folder = folder,
+                        selected = isSelected,
+                        onClick = { onSelectDestination(HomeNavDestination.FolderView(folder.id)) },
+                        onEdit = { onEditFolder(folder) },
+                        onDelete = { onDeleteFolder(folder) },
+                    )
+                }
+
+                item(key = "add_folder_btn") {
+                    Surface(
+                        onClick = onCreateFolderClick,
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CreateNewFolder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "+ 新增資料夾",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Bottom Utilities (Trash)
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            )
+            SidebarNavItem(
+                label = "最近刪除",
+                icon = Icons.Rounded.DeleteOutline,
+                iconTint = if (uiState.selectedDestination is HomeNavDestination.Trash) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                badgeCount = uiState.trashedCount,
+                selected = uiState.selectedDestination is HomeNavDestination.Trash,
+                onClick = { onSelectDestination(HomeNavDestination.Trash) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SidebarNavItem(
+    label: String,
+    icon: ImageVector,
+    badgeCount: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    iconTint: Color = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    },
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        Color.Transparent
+    }
+    val textColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(19.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (badgeCount > 0) {
+                Text(
+                    text = badgeCount.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SidebarFolderItem(
+    folder: Folder,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        Color.Transparent
+    }
+    val textColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(containerColor)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = { menuExpanded = true },
+                )
+                .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = Color(folder.color),
+                modifier = Modifier.size(19.dp),
+            )
+            Text(
+                text = folder.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (folder.notebookCount > 0) {
+                Text(
+                    text = folder.notebookCount.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(26.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "資料夾選項",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("編輯資料夾") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onEdit()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("刪除資料夾", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeTopSearchSortBar(
+    uiState: HomeUiState,
+    onToggleSidebar: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectSortOrder: (NotebookSortOrder) -> Unit,
+    onRequestEmptyTrash: () -> Unit,
+) {
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+
+    val sectionTitle = when (uiState.selectedDestination) {
+        HomeNavDestination.AllNotebooks -> "所有筆記"
+        HomeNavDestination.Favorites -> "已加星號"
+        HomeNavDestination.BookmarkedPages -> "已標記書籤頁面"
+        is HomeNavDestination.FolderView -> uiState.activeFolder?.name ?: "資料夾"
+        HomeNavDestination.Trash -> "最近刪除"
+    }
+
+    val subtitleText = when (uiState.selectedDestination) {
+        HomeNavDestination.BookmarkedPages -> "${uiState.bookmarkedPages.size} 個書籤頁面"
+        HomeNavDestination.Trash -> "${uiState.displayedNotebooks.size} 本已刪除筆記本"
+        else -> {
+            if (uiState.displayedNotebooks.isEmpty() && uiState.searchQuery.isBlank()) {
+                "100% 離線手寫筆記"
+            } else {
+                "${uiState.displayedNotebooks.size} 本筆記本 • 100% 離線"
+            }
+        }
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.statusBarsPadding()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Top-left Sidebar Collapse/Expand Menu Button
+                IconButton(onClick = onToggleSidebar) {
+                    Icon(
+                        imageVector = Icons.Rounded.Menu,
+                        contentDescription = if (uiState.isSidebarOpen) "收合側邊欄" else "展開側邊欄",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                // Current Section Title & Subtitle
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = sectionTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Compact Search Bar ("搜尋筆記本...")
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    ),
+                    modifier = Modifier
+                        .widthIn(min = 180.dp, max = 280.dp)
+                        .height(40.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (uiState.searchQuery.isEmpty()) {
+                                Text(
+                                    text = if (uiState.selectedDestination is HomeNavDestination.BookmarkedPages) {
+                                        "搜尋書籤頁面..."
+                                    } else {
+                                        "搜尋筆記本..."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = uiState.searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchQueryChange("") },
+                                modifier = Modifier.size(24.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "清除搜尋",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Sort Order Toggle (Last Modified / Name)
+                Box {
+                    Surface(
+                        onClick = { sortMenuExpanded = true },
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        ),
+                        modifier = Modifier.height(40.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = "排序方式",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = uiState.sortOrder.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                    ) {
+                        NotebookSortOrder.entries.forEach { order ->
+                            val isCurrent = uiState.sortOrder == order
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = order.displayName,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                },
+                                trailingIcon = if (isCurrent) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    onSelectSortOrder(order)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // Empty Trash Action (only visible in Trash view when non-empty)
+                if (uiState.selectedDestination is HomeNavDestination.Trash && uiState.trashedCount > 0) {
+                    OutlinedButton(
+                        onClick = onRequestEmptyTrash,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteForever,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("清空垃圾桶", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            )
+        }
     }
 }
 
@@ -216,9 +1049,15 @@ fun HomeScreen(
 @Composable
 private fun NotebookGridCard(
     notebook: Notebook,
+    folder: Folder?,
+    isTrashView: Boolean,
     onOpen: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onMoveToFolderRequest: () -> Unit,
     onRenameRequest: () -> Unit,
-    onDeleteRequest: () -> Unit,
+    onMoveToTrashRequest: () -> Unit,
+    onRestoreRequest: () -> Unit,
+    onPermanentDeleteRequest: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val coverColor = Color(notebook.coverColor)
@@ -240,7 +1079,7 @@ private fun NotebookGridCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(0.62f)
-                    .background(coverColor),
+                    .background(if (isTrashView) coverColor.copy(alpha = 0.68f) else coverColor),
             ) {
                 // Darker binding spine strip along the left edge
                 Box(
@@ -250,7 +1089,7 @@ private fun NotebookGridCard(
                         .background(Color.Black.copy(alpha = 0.22f)),
                 )
 
-                // Template badge
+                // Top-Start: Template Badge
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -266,47 +1105,150 @@ private fun NotebookGridCard(
                     )
                 }
 
-                // Overflow actions menu
-                Box(
+                // Bottom-Start: Folder Pill (when assigned to a folder)
+                if (folder != null) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 24.dp, bottom = 10.dp, end = 12.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Black.copy(alpha = 0.28f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(folder.color)),
+                            )
+                            Text(
+                                text = folder.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.95f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                // Top-End: Favorite Star Toggle + Three-Dot Overflow Menu
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Notebook Options",
-                            tint = Color.White,
-                        )
+                    if (!isTrashView) {
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (notebook.isFavorite) {
+                                    Icons.Rounded.Star
+                                } else {
+                                    Icons.Rounded.StarOutline
+                                },
+                                contentDescription = if (notebook.isFavorite) "取消星號" else "加入星號",
+                                tint = if (notebook.isFavorite) {
+                                    FavoriteGoldColor
+                                } else {
+                                    Color.White.copy(alpha = 0.78f)
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Rename") },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null)
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onRenameRequest()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
+
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "筆記本選項",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            if (isTrashView) {
+                                DropdownMenuItem(
+                                    text = { Text("還原筆記本") },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onRestoreRequest()
+                                    },
                                 )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onDeleteRequest()
-                            },
-                        )
+                                DropdownMenuItem(
+                                    text = { Text("永久刪除", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.DeleteForever,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onPermanentDeleteRequest()
+                                    },
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = { Text("移動至資料夾") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.DriveFileMove,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onMoveToFolderRequest()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("重新命名") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.DriveFileRenameOutline,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onRenameRequest()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("移至垃圾桶", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onMoveToTrashRequest()
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -334,7 +1276,7 @@ private fun NotebookGridCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${notebook.pageCount} ${if (notebook.pageCount == 1) "page" else "pages"}",
+                        text = "${notebook.pageCount} 頁",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -350,10 +1292,197 @@ private fun NotebookGridCard(
 }
 
 @Composable
-private fun EmptyNotebookshelfState(
+private fun BookmarkedPagesContent(
+    bookmarkedPages: List<BookmarkedPageSummary>,
+    searchQuery: String,
+    onClearSearch: () -> Unit,
+    onOpenPage: (BookmarkedPageSummary) -> Unit,
+    onRemoveBookmark: (BookmarkedPageSummary) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (bookmarkedPages.isEmpty()) {
+        Column(
+            modifier = modifier.padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.size(68.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bookmark,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+                text = if (searchQuery.isNotBlank()) "找不到符合的書籤頁面" else "尚無已標記書籤頁面",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = if (searchQuery.isNotBlank()) {
+                    "請嘗試其他關鍵字或清除搜尋條件。"
+                } else {
+                    "在編輯器左側頁面縮圖列點擊書籤圖示，即可於此快速跳轉重點頁面。"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (searchQuery.isNotBlank()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                OutlinedButton(onClick = onClearSearch) {
+                    Text("清除搜尋")
+                }
+            }
+        }
+    } else {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 260.dp),
+            modifier = modifier,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(items = bookmarkedPages, key = { it.pageId }) { item ->
+                ElevatedCard(
+                    onClick = { onOpenPage(item) },
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // Notebook color accent badge with page number
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(item.notebookCoverColor),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "P${item.pageIndex + 1}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = item.notebookTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "第 ${item.pageIndex + 1} 頁 • ${item.templateType.displayName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = formatTimestamp(item.updatedAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        IconButton(onClick = { onRemoveBookmark(item) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.BookmarkRemove,
+                                contentDescription = "移除書籤",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeShelfEmptyState(
+    destination: HomeNavDestination,
+    activeFolderName: String?,
+    searchQuery: String,
+    onClearSearch: () -> Unit,
     onCreateClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (searchQuery.isNotBlank()) {
+        Column(
+            modifier = modifier.padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(44.dp),
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "找不到「$searchQuery」相關筆記本",
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(onClick = onClearSearch) {
+                Text("清除搜尋")
+            }
+        }
+        return
+    }
+
+    val (icon, title, subtitle, showCreateCta) = when (destination) {
+        HomeNavDestination.AllNotebooks -> Quadruple(
+            Icons.Rounded.Book,
+            "No Notebooks Yet",
+            "建立您的第一本離線筆記本，開始使用 S Pen 書寫。",
+            true,
+        )
+        HomeNavDestination.Favorites -> Quadruple(
+            Icons.Rounded.StarOutline,
+            "尚無已加星號的筆記本",
+            "點擊筆記本封面右上角的星號圖示，即可將常用筆記加入最愛。",
+            false,
+        )
+        is HomeNavDestination.FolderView -> Quadruple(
+            Icons.Rounded.Folder,
+            "「${activeFolderName ?: "資料夾"}」尚無筆記本",
+            "點擊下方按鈕直接在此資料夾建立新筆記本，或從既有筆記本移動進來。",
+            true,
+        )
+        HomeNavDestination.Trash -> Quadruple(
+            Icons.Rounded.DeleteOutline,
+            "最近刪除是空的",
+            "移至垃圾桶的筆記本會暫存於此，可隨時還原或永久刪除。",
+            false,
+        )
+        HomeNavDestination.BookmarkedPages -> Quadruple(
+            Icons.Rounded.Bookmark,
+            "尚無已標記書籤頁面",
+            "",
+            false,
+        )
+    }
+
     Column(
         modifier = modifier.padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -366,7 +1495,7 @@ private fun EmptyNotebookshelfState(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.Book,
+                    imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(36.dp),
@@ -375,33 +1504,51 @@ private fun EmptyNotebookshelfState(
         }
         Spacer(modifier = Modifier.height(20.dp))
         Text(
-            text = "No Notebooks Yet",
+            text = title,
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Create your first offline notebook to start writing with S Pen.",
+            text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(modifier = Modifier.height(24.dp))
-        Button(onClick = onCreateClick) {
-            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Create First Notebook")
+        if (showCreateCta) {
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(onClick = onCreateClick) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    if (destination is HomeNavDestination.FolderView) {
+                        "在此資料夾建立筆記本"
+                    } else {
+                        "Create First Notebook"
+                    },
+                )
+            }
         }
     }
 }
 
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)
+
 @Composable
 private fun CreateNotebookDialog(
+    folders: List<Folder>,
+    initialFolderId: String?,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, coverColor: Int, template: PageTemplate) -> Unit,
+    onConfirm: (title: String, coverColor: Int, template: PageTemplate, folderId: String?) -> Unit,
 ) {
     var title by remember { mutableStateOf("") }
     var selectedColor by remember { mutableIntStateOf(NotebookCoverColors.palette.first()) }
     var selectedTemplate by remember { mutableStateOf(PageTemplate.RULED) }
+    var selectedFolderId by remember(initialFolderId) { mutableStateOf(initialFolderId) }
 
     val templateOptions = remember {
         listOf(PageTemplate.BLANK, PageTemplate.RULED, PageTemplate.GRID)
@@ -409,21 +1556,21 @@ private fun CreateNotebookDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New Notebook") },
+        title = { Text("建立新筆記本") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Notebook Title") },
-                    placeholder = { Text("e.g., Calculus Notes") },
+                    label = { Text("筆記本名稱") },
+                    placeholder = { Text("例如：微積分筆記") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Page Template",
+                        text = "頁面樣式",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -438,9 +1585,44 @@ private fun CreateNotebookDialog(
                     }
                 }
 
+                if (folders.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "歸屬資料夾",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                        ) {
+                            FilterChip(
+                                selected = selectedFolderId == null,
+                                onClick = { selectedFolderId = null },
+                                label = { Text("未分類") },
+                            )
+                            folders.forEach { folder ->
+                                FilterChip(
+                                    selected = selectedFolderId == folder.id,
+                                    onClick = { selectedFolderId = folder.id },
+                                    label = {
+                                        Text(
+                                            text = folder.name,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Cover Color",
+                        text = "封面顏色",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -480,18 +1662,19 @@ private fun CreateNotebookDialog(
             TextButton(
                 onClick = {
                     onConfirm(
-                        title.trim().ifEmpty { "Untitled Notebook" },
+                        title.trim().ifEmpty { "未命名筆記本" },
                         selectedColor,
                         selectedTemplate,
+                        selectedFolderId,
                     )
                 },
             ) {
-                Text("Create")
+                Text("建立")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text("取消")
             }
         },
     )
@@ -507,12 +1690,12 @@ private fun RenameNotebookDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rename Notebook") },
+        title = { Text("重新命名筆記本") },
         text = {
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Title") },
+                label = { Text("筆記本名稱") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -522,12 +1705,188 @@ private fun RenameNotebookDialog(
                 enabled = title.isNotBlank(),
                 onClick = { onConfirm(title.trim()) },
             ) {
-                Text("Save")
+                Text("儲存")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text("取消")
+            }
+        },
+    )
+}
+
+@Composable
+private fun MoveToFolderDialog(
+    notebook: Notebook,
+    folders: List<Folder>,
+    onDismiss: () -> Unit,
+    onSelectFolder: (String?) -> Unit,
+    onCreateNewFolder: () -> Unit,
+) {
+    var selectedFolderId by remember(notebook.id) { mutableStateOf(notebook.folderId) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("移動「${notebook.title}」至資料夾") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { selectedFolderId = null }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RadioButton(
+                        selected = selectedFolderId == null,
+                        onClick = { selectedFolderId = null },
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text("未分類（不歸屬任何資料夾）")
+                }
+
+                folders.forEach { folder ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { selectedFolderId = folder.id }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RadioButton(
+                            selected = selectedFolderId == folder.id,
+                            onClick = { selectedFolderId = folder.id },
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = Color(folder.color),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = folder.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (folders.isEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(onClick = onCreateNewFolder) {
+                        Icon(
+                            imageVector = Icons.Rounded.CreateNewFolder,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("尚無資料夾，立即建立")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSelectFolder(selectedFolderId) }) {
+                Text("套用")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+    )
+}
+
+@Composable
+private fun FolderEditorDialog(
+    dialogTitle: String,
+    confirmLabel: String,
+    initialName: String,
+    initialColor: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, color: Int) -> Unit,
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var selectedColor by remember(initialColor) { mutableIntStateOf(initialColor) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(dialogTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("資料夾名稱") },
+                    placeholder = { Text("例如：微積分、機率論、線性代數") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "資料夾顏色",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FolderAccentColors.palette.forEach { colorArgb ->
+                            val isSelected = selectedColor == colorArgb
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(
+                                                BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary),
+                                                CircleShape,
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .clickable { selectedColor = colorArgb }
+                                    .padding(4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .background(Color(colorArgb)),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = { onConfirm(name.trim(), selectedColor) },
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
             }
         },
     )

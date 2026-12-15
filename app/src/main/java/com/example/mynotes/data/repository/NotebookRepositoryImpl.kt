@@ -3,12 +3,17 @@ package com.example.mynotes.data.repository
 import androidx.ink.strokes.Stroke
 import androidx.room.withTransaction
 import com.example.mynotes.data.local.AppDatabase
+import com.example.mynotes.data.local.BookmarkedPageRow
+import com.example.mynotes.data.local.FolderEntity
+import com.example.mynotes.data.local.FolderWithNotebookCount
 import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookEntity
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookWithPageCount
 import com.example.mynotes.data.local.PageEntity
 import com.example.mynotes.data.local.StrokeFileStore
+import com.example.mynotes.domain.model.BookmarkedPageSummary
+import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.Notebook
@@ -27,12 +32,23 @@ class NotebookRepositoryImpl(
     private val mathBlockFileStore: MathBlockFileStore,
 ) : NotebookRepository {
 
+    private val folderDao = database.folderDao()
     private val notebookDao = database.notebookDao()
     private val pageDao = database.pageDao()
 
     override fun observeNotebooks(): Flow<List<Notebook>> =
         notebookDao.observeNotebooksWithPageCount().map { rows ->
             rows.map(NotebookWithPageCount::toDomain)
+        }
+
+    override fun observeFolders(): Flow<List<Folder>> =
+        folderDao.observeFoldersWithNotebookCount().map { rows ->
+            rows.map(FolderWithNotebookCount::toDomain)
+        }
+
+    override fun observeBookmarkedPages(): Flow<List<BookmarkedPageSummary>> =
+        pageDao.observeBookmarkedPages().map { rows ->
+            rows.map(BookmarkedPageRow::toDomain)
         }
 
     override fun observePages(notebookId: String): Flow<List<NotePage>> =
@@ -50,11 +66,12 @@ class NotebookRepositoryImpl(
         title: String,
         coverColor: Int,
         defaultTemplate: PageTemplate,
+        folderId: String?,
     ): Notebook {
         val now = System.currentTimeMillis()
         val notebookId = UUID.randomUUID().toString()
         val firstPageId = UUID.randomUUID().toString()
-        val cleanTitle = title.trim().ifEmpty { "Untitled Notebook" }
+        val cleanTitle = title.trim().ifEmpty { "未命名筆記本" }
 
         val notebookEntity = NotebookEntity(
             id = notebookId,
@@ -63,6 +80,9 @@ class NotebookRepositoryImpl(
             defaultTemplate = defaultTemplate,
             createdAt = now,
             updatedAt = now,
+            isFavorite = false,
+            folderId = folderId,
+            isTrashed = false,
         )
         val firstPageEntity = PageEntity(
             id = firstPageId,
@@ -91,6 +111,45 @@ class NotebookRepositoryImpl(
         )
     }
 
+    override suspend fun toggleNotebookFavorite(notebookId: String, isFavorite: Boolean) {
+        notebookDao.updateFavorite(
+            notebookId = notebookId,
+            isFavorite = isFavorite,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun moveNotebookToFolder(notebookId: String, folderId: String?) {
+        notebookDao.updateFolder(
+            notebookId = notebookId,
+            folderId = folderId,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun moveNotebookToTrash(notebookId: String) {
+        notebookDao.updateTrashed(
+            notebookId = notebookId,
+            isTrashed = true,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun restoreNotebookFromTrash(notebookId: String) {
+        notebookDao.updateTrashed(
+            notebookId = notebookId,
+            isTrashed = false,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun emptyTrash() {
+        val trashed = notebookDao.getTrashedNotebooks()
+        trashed.forEach { notebook ->
+            deleteNotebook(notebook.id)
+        }
+    }
+
     override suspend fun deleteNotebook(notebookId: String) {
         val pages = pageDao.getPagesForNotebook(notebookId)
         notebookDao.deleteById(notebookId)
@@ -98,6 +157,28 @@ class NotebookRepositoryImpl(
             strokeFileStore.deleteStrokes(page.strokeFilePath)
             mathBlockFileStore.deleteMathBlocks(page.id)
         }
+    }
+
+    override suspend fun createFolder(name: String, color: Int): Folder {
+        val cleanName = name.trim().ifEmpty { "未命名資料夾" }
+        val entity = FolderEntity(
+            id = UUID.randomUUID().toString(),
+            name = cleanName,
+            color = color,
+            createdAt = System.currentTimeMillis(),
+        )
+        folderDao.insert(entity)
+        return entity.toDomain(notebookCount = 0)
+    }
+
+    override suspend fun renameFolder(folderId: String, newName: String, newColor: Int) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return
+        folderDao.updateFolder(folderId = folderId, name = cleanName, color = newColor)
+    }
+
+    override suspend fun deleteFolder(folderId: String) {
+        folderDao.deleteById(folderId)
     }
 
     override suspend fun addPage(notebookId: String, template: PageTemplate?): NotePage {
@@ -276,6 +357,9 @@ private fun NotebookWithPageCount.toDomain(): Notebook = Notebook(
     createdAt = createdAt,
     updatedAt = updatedAt,
     pageCount = pageCount,
+    isFavorite = isFavorite,
+    folderId = folderId,
+    isTrashed = isTrashed,
 )
 
 private fun NotebookEntity.toDomain(pageCount: Int): Notebook = Notebook(
@@ -286,6 +370,35 @@ private fun NotebookEntity.toDomain(pageCount: Int): Notebook = Notebook(
     createdAt = createdAt,
     updatedAt = updatedAt,
     pageCount = pageCount,
+    isFavorite = isFavorite,
+    folderId = folderId,
+    isTrashed = isTrashed,
+)
+
+private fun FolderWithNotebookCount.toDomain(): Folder = Folder(
+    id = id,
+    name = name,
+    color = color,
+    createdAt = createdAt,
+    notebookCount = notebookCount,
+)
+
+private fun FolderEntity.toDomain(notebookCount: Int): Folder = Folder(
+    id = id,
+    name = name,
+    color = color,
+    createdAt = createdAt,
+    notebookCount = notebookCount,
+)
+
+private fun BookmarkedPageRow.toDomain(): BookmarkedPageSummary = BookmarkedPageSummary(
+    pageId = pageId,
+    notebookId = notebookId,
+    notebookTitle = notebookTitle,
+    notebookCoverColor = notebookCoverColor,
+    pageIndex = pageIndex,
+    templateType = templateType,
+    updatedAt = updatedAt,
 )
 
 private fun PageEntity.toDomain(): NotePage = NotePage(
