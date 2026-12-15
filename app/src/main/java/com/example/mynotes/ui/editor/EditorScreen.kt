@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -147,7 +146,6 @@ fun EditorScreen(
             displayZoomPercent = uiState.displayZoomPercent,
             onBack = onNavigateBack,
             onSelectTemplate = viewModel::updateCurrentPageTemplate,
-            onAddPageAfterCurrent = viewModel::addPageAfterCurrent,
             onResetZoom = viewModel::resetZoom,
         )
 
@@ -383,7 +381,6 @@ private fun EditorTopTitleBar(
     displayZoomPercent: Int,
     onBack: () -> Unit,
     onSelectTemplate: (PageTemplate) -> Unit,
-    onAddPageAfterCurrent: () -> Unit,
     onResetZoom: () -> Unit,
 ) {
     var templateMenuExpanded by remember { mutableStateOf(false) }
@@ -497,17 +494,6 @@ private fun EditorTopTitleBar(
                             },
                         )
                     }
-                }
-            }
-
-            // Quick "+ Add Page" button (inserts right after current page)
-            ToolbarHoverTooltip(label = "新增頁面") {
-                IconButton(onClick = onAddPageAfterCurrent, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "新增頁面",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
                 }
             }
         }

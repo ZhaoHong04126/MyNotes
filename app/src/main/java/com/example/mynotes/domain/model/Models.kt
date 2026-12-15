@@ -14,9 +14,9 @@ enum class ToolType {
  * Background page template options for a note page.
  */
 enum class PageTemplate(val displayName: String) {
-    BLANK("Blank"),
-    RULED("Ruled"),
-    GRID("Grid"),
+    BLANK("空白"),
+    RULED("橫線"),
+    GRID("方格"),
     PDF("PDF"),
 }
 
