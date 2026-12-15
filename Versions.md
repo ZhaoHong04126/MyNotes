@@ -4,6 +4,47 @@
 
 ---
 
+## v0.18.0 — 2026-12-16 (`88d2c18`)
+**巢狀子資料夾支援（Room v4 無損遷移、樹狀側邊欄與麵包屑路徑）**
+
+### 新增
+- **資料庫升級（Room v3 → v4）**：
+  - 於 `FolderEntity`／`Folder` 新增 `parent_id`（`parentId: String?`）與索引 `index_folders_parent_id`，自動匯出 Schema `app/schemas/.../4.json`。
+  - 新增 `MIGRATION_3_4`，在不遺失任何既有筆記本、頁面與資料夾的前提下無損升級；刪除父資料夾時於交易內自動將其子資料夾移至上一層（`reparentChildren`）。
+- **階層資料夾樹狀管理（`HomeViewModel` & `HomeScreen`）**：
+  - 左側 `HomeNavigationSidebar` 升級為可展開／收合的樹狀結構（`FolderTreeNode`，支援階層縮排、展開箭頭與遞迴筆記本計數），資料夾三點選單新增 **`新增子資料夾`**。
+  - 右側資料夾檢視新增可點擊的**麵包屑路徑**（如 `微積分 > 多變量`）、頂部與空狀態 **`子資料夾`** 快速建立按鈕，以及 `SubfolderGridCard` 子資料夾卡片區。
+  - 「建立新筆記本」與「移動至資料夾」對話框改採階層縮排清單呈現所有父／子資料夾。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.18.0`**。
+
+---
+
+## v0.17.0 — 2026-12-16 (`f26dd8d`)
+**12 款 Samsung Notes 風格紙張範本與 3 欄視覺化範本選單**
+
+### 新增
+- **擴充至 12 款向量紙張範本**：於 `PageTemplate` 新增並提供 `空白頁面`、`橫線`、`橫線 (窄)`、`橫線 (寬)`、`網格`、`方格 (窄)`、`方格 (寬)`、`點陣`、`點陣 (窄)`、`點陣 (寬)`、`紅邊橫線`、`康乃爾`（4 × 3 網格）。
+- **統一向量範本渲染引擎（`PageTemplateRenderer`）**：供即時畫布（`InkCanvasContainer`）、視覺化縮圖選單、頁面縮圖（`PageThumbnailRenderer`）與 `HomeScreen` 第一頁預覽共用，確保外觀一致。
+- **Samsung Notes 風格視覺化範本選單（`PageTemplatePicker.kt`）**：
+  - 於編輯器左側 `PageThumbnailSidebar` 底部新增懸浮分段切換 **`頁面` | `範本`**，切換至 `範本` 即可於 3 欄即時預覽並套用至當前頁面。
+  - 編輯器右上角範本鈕改為開啟 3 欄 `PageTemplatePickerDialog`；書架「建立新筆記本」對話框改為視覺化橫向預覽條 `PageTemplatePreviewStrip`（附「檢視全部」按鈕）。
+
+### 變更
+- 移除 `HomeScreen` 筆記本卡片預覽區左上角重複的範本名稱文字標籤，保持第一頁內容預覽乾淨無遮擋。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.17.0`**。
+
+---
+
+## v0.16.0 — 2026-12-16 (`1b4d139`)
+**書架頁新增筆記本按鈕移至頂部工具列**
+
+### 變更
+- 移除 `HomeScreen` 右下角 `ExtendedFloatingActionButton`（並縮減網格底部留白），讓書架右下角完全無遮擋。
+- 於 `HomeTopSearchSortBar` 最右側新增與搜尋框、排序鈕高度（`40.dp`）及圓角（`20.dp`）一致的主色 **`+ 新增筆記本`** 按鈕，並微調搜尋框寬度上限與間距，同時保留空狀態中央的 `+ Create First Notebook` 引導按鈕。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.16.0`**。
+
+---
+
 ## v0.15.1 — 2026-12-16 (`92d38c5`)
 **Android 16 KB 頁面大小 ELF 對齊修復**
 
