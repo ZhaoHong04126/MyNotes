@@ -68,7 +68,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -163,7 +162,7 @@ fun HomeScreen(
         }
 
         // Right-Hand Main Content Area
-        val showNewNotebookFab = uiState.selectedDestination !is HomeNavDestination.Trash &&
+        val showNewNotebookAction = uiState.selectedDestination !is HomeNavDestination.Trash &&
             uiState.selectedDestination !is HomeNavDestination.BookmarkedPages
 
         Scaffold(
@@ -174,22 +173,13 @@ fun HomeScreen(
             topBar = {
                 HomeTopSearchSortBar(
                     uiState = uiState,
+                    showNewNotebookAction = showNewNotebookAction,
                     onToggleSidebar = viewModel::toggleSidebar,
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onSelectSortOrder = viewModel::setSortOrder,
+                    onCreateNotebookClick = { showCreateNotebookDialog = true },
                     onRequestEmptyTrash = { showEmptyTrashConfirm = true },
                 )
-            },
-            floatingActionButton = {
-                if (showNewNotebookFab) {
-                    ExtendedFloatingActionButton(
-                        onClick = { showCreateNotebookDialog = true },
-                        icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                        text = { Text("New Notebook") },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    )
-                }
             },
         ) { innerPadding ->
             when (uiState.selectedDestination) {
@@ -234,7 +224,7 @@ fun HomeScreen(
                                 start = 20.dp,
                                 end = 20.dp,
                                 top = 12.dp,
-                                bottom = 96.dp,
+                                bottom = 24.dp,
                             ),
                             horizontalArrangement = Arrangement.spacedBy(18.dp),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -831,9 +821,11 @@ private fun SidebarFolderItem(
 @Composable
 private fun HomeTopSearchSortBar(
     uiState: HomeUiState,
+    showNewNotebookAction: Boolean,
     onToggleSidebar: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectSortOrder: (NotebookSortOrder) -> Unit,
+    onCreateNotebookClick: () -> Unit,
     onRequestEmptyTrash: () -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -868,7 +860,7 @@ private fun HomeTopSearchSortBar(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // Top-left Sidebar Collapse/Expand Menu Button
                 IconButton(onClick = onToggleSidebar) {
@@ -899,14 +891,14 @@ private fun HomeTopSearchSortBar(
 
                 // Compact Search Bar ("搜尋筆記本...")
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(
                         1.dp,
                         MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                     ),
                     modifier = Modifier
-                        .widthIn(min = 180.dp, max = 280.dp)
+                        .widthIn(min = 160.dp, max = 230.dp)
                         .height(40.dp),
                 ) {
                     Row(
@@ -1030,11 +1022,36 @@ private fun HomeTopSearchSortBar(
                     }
                 }
 
+                // Primary "+ 新增筆記本" Button aligned at top-right with search & sort controls
+                if (showNewNotebookAction) {
+                    Button(
+                        onClick = onCreateNotebookClick,
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "新增筆記本",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
                 // Empty Trash Action (only visible in Trash view when non-empty)
                 if (uiState.selectedDestination is HomeNavDestination.Trash && uiState.trashedCount > 0) {
                     OutlinedButton(
                         onClick = onRequestEmptyTrash,
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                        modifier = Modifier.height(40.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteForever,
