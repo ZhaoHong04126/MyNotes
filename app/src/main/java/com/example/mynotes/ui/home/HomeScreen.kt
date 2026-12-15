@@ -105,6 +105,8 @@ import com.example.mynotes.domain.model.BookmarkedPageSummary
 import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.Notebook
 import com.example.mynotes.domain.model.PageTemplate
+import com.example.mynotes.ui.components.PageTemplatePickerDialog
+import com.example.mynotes.ui.components.PageTemplatePreviewStrip
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1186,22 +1188,6 @@ private fun NotebookGridCard(
                     )
                 }
 
-                // Top-Start: High-Contrast Template Badge over white paper
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 14.dp, top = 10.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0x8C1C1F26),
-                ) {
-                    Text(
-                        text = notebook.defaultTemplate.displayName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-
                 // Bottom-Start: Folder Pill (when assigned to a folder)
                 if (folder != null) {
                     Surface(
@@ -1658,10 +1644,7 @@ private fun CreateNotebookDialog(
     var selectedColor by remember { mutableIntStateOf(NotebookCoverColors.palette.first()) }
     var selectedTemplate by remember { mutableStateOf(PageTemplate.RULED) }
     var selectedFolderId by remember(initialFolderId) { mutableStateOf(initialFolderId) }
-
-    val templateOptions = remember {
-        listOf(PageTemplate.BLANK, PageTemplate.RULED, PageTemplate.GRID)
-    }
+    var showFullTemplateGallery by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1678,20 +1661,31 @@ private fun CreateNotebookDialog(
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "頁面樣式",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        templateOptions.forEach { template ->
-                            FilterChip(
-                                selected = selectedTemplate == template,
-                                onClick = { selectedTemplate = template },
-                                label = { Text(template.displayName) },
-                            )
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "頁面範本 (${selectedTemplate.displayName})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "檢視全部",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { showFullTemplateGallery = true }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
                     }
+                    PageTemplatePreviewStrip(
+                        selectedTemplate = selectedTemplate,
+                        onSelectTemplate = { selectedTemplate = it },
+                    )
                 }
 
                 if (folders.isNotEmpty()) {
@@ -1787,6 +1781,14 @@ private fun CreateNotebookDialog(
             }
         },
     )
+
+    if (showFullTemplateGallery) {
+        PageTemplatePickerDialog(
+            selectedTemplate = selectedTemplate,
+            onSelectTemplate = { selectedTemplate = it },
+            onDismiss = { showFullTemplateGallery = false },
+        )
+    }
 }
 
 @Composable

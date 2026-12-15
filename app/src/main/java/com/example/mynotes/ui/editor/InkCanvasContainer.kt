@@ -41,6 +41,7 @@ import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.PageStrokeClipper
 import com.example.mynotes.engine.ink.StrokeWidthPreset
+import com.example.mynotes.engine.ink.PageTemplateRenderer.drawPageTemplate
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 import kotlin.math.hypot
@@ -235,72 +236,12 @@ private fun ContinuousPagesBackground(
                 right = topLeft.x + pageWidthPx,
                 bottom = topLeft.y + pageHeightPx,
             ) {
-                when (page.templateType) {
-                    PageTemplate.BLANK, PageTemplate.PDF -> Unit
-
-                    PageTemplate.RULED -> {
-                        val lineSpacingPx = 56f * scale
-                        if (lineSpacingPx >= 6f) {
-                            val lineStroke = (1.15f * scale).coerceIn(0.8f, 2.8f)
-                            val ruledColor = Color(0xFFD5E0EE)
-                            var y = topLeft.y + lineSpacingPx
-                            val maxY = topLeft.y + pageHeightPx
-                            while (y < maxY) {
-                                drawLine(
-                                    color = ruledColor,
-                                    start = Offset(topLeft.x, y),
-                                    end = Offset(topLeft.x + pageWidthPx, y),
-                                    strokeWidth = lineStroke,
-                                )
-                                y += lineSpacingPx
-                            }
-
-                            val marginX = topLeft.x + 112f * scale
-                            drawLine(
-                                color = Color(0xFFEABABA),
-                                start = Offset(marginX, topLeft.y),
-                                end = Offset(marginX, maxY),
-                                strokeWidth = (1.4f * scale).coerceIn(1f, 3f),
-                            )
-                        }
-                    }
-
-                    PageTemplate.GRID -> {
-                        val cellPx = 40f * scale
-                        if (cellPx >= 6f) {
-                            val minorStroke = (0.9f * scale).coerceIn(0.6f, 2f)
-                            val majorStroke = (1.35f * scale).coerceIn(1f, 2.8f)
-                            val minorColor = Color(0xFFE7E5DE)
-                            val majorColor = Color(0xFFD2CFC5)
-
-                            var col = 1
-                            while (col * cellPx < pageWidthPx) {
-                                val x = topLeft.x + col * cellPx
-                                val isMajor = col % 5 == 0
-                                drawLine(
-                                    color = if (isMajor) majorColor else minorColor,
-                                    start = Offset(x, topLeft.y),
-                                    end = Offset(x, topLeft.y + pageHeightPx),
-                                    strokeWidth = if (isMajor) majorStroke else minorStroke,
-                                )
-                                col++
-                            }
-
-                            var row = 1
-                            while (row * cellPx < pageHeightPx) {
-                                val y = topLeft.y + row * cellPx
-                                val isMajor = row % 5 == 0
-                                drawLine(
-                                    color = if (isMajor) majorColor else minorColor,
-                                    start = Offset(topLeft.x, y),
-                                    end = Offset(topLeft.x + pageWidthPx, y),
-                                    strokeWidth = if (isMajor) majorStroke else minorStroke,
-                                )
-                                row++
-                            }
-                        }
-                    }
-                }
+                drawPageTemplate(
+                    template = page.templateType,
+                    topLeft = topLeft,
+                    pageWidthPx = pageWidthPx,
+                    pageHeightPx = pageHeightPx,
+                )
             }
 
             // Hairline page edge border

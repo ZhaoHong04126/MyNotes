@@ -30,12 +30,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -67,7 +70,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mynotes.domain.model.NotePage
+import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.engine.ink.DocumentLayout
+import com.example.mynotes.ui.components.PageTemplatePreviewCard
+
+private enum class SidebarTab {
+    PAGES,
+    TEMPLATES,
+}
 
 /**
  * Samsung Notes / GoodNotes-style collapsible 2-column page thumbnail sidebar.
@@ -76,12 +86,14 @@ import com.example.mynotes.engine.ink.DocumentLayout
 fun PageThumbnailSidebar(
     pages: List<NotePage>,
     currentPageIndex: Int,
+    currentTemplate: PageTemplate,
     thumbnailRevisions: Map<String, Long>,
     isSelectMode: Boolean,
     selectedPageIds: Set<String>,
     isBookmarkFilterActive: Boolean,
     onLoadThumbnail: suspend (NotePage) -> Bitmap?,
     onSelectPage: (pageIndex: Int) -> Unit,
+    onSelectTemplate: (PageTemplate) -> Unit,
     onToggleSelectMode: () -> Unit,
     onTogglePageSelection: (pageId: String) -> Unit,
     onToggleBookmarkFilter: () -> Unit,
@@ -93,6 +105,7 @@ fun PageThumbnailSidebar(
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
+    var activeTab by remember { mutableStateOf(SidebarTab.PAGES) }
     var showJumpDialog by remember { mutableStateOf(false) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -114,13 +127,65 @@ fun PageThumbnailSidebar(
 
     Row(
         modifier = modifier
-            .width(236.dp)
+            .width(256.dp)
             .fillMaxHeight()
             .background(Color(0xFFF3F4F7)),
     ) {
-        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            // Sidebar Header: "32/63" on left; "選擇", Bookmark filter, Search/Jump on right
-            Row(
+        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (activeTab == SidebarTab.TEMPLATES) {
+                    // Template Gallery Header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "範本",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = currentTemplate.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
+                    HorizontalDivider(color = Color(0x18000000))
+
+                    // 3-Column Visual A4 Template Gallery (Samsung Notes style)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(
+                            start = 10.dp,
+                            end = 10.dp,
+                            top = 12.dp,
+                            bottom = 76.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(
+                            items = PageTemplate.selectableTemplates,
+                            key = { "tpl_${it.name}" },
+                        ) { template ->
+                            PageTemplatePreviewCard(
+                                template = template,
+                                selected = template == currentTemplate,
+                                onClick = { onSelectTemplate(template) },
+                            )
+                        }
+                    }
+                } else {
+                    // Sidebar Header: "32/63" on left; "選擇", Bookmark filter, Search/Jump on right
+                    Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
@@ -335,7 +400,7 @@ fun PageThumbnailSidebar(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 12.dp),
+                                .padding(top = 4.dp, bottom = 72.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
@@ -346,6 +411,38 @@ fun PageThumbnailSidebar(
                             Text("新增頁面", style = MaterialTheme.typography.labelLarge)
                         }
                     }
+                }
+            }
+                }
+            }
+
+            // Floating Bottom Segmented Pill Switcher ("頁面" | "範本") mirroring Samsung Notes
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = Color.White.copy(alpha = 0.96f),
+                shadowElevation = 6.dp,
+                border = BorderStroke(0.75.dp, Color(0x22000000)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SidebarBottomTabChip(
+                        label = "頁面",
+                        icon = Icons.Outlined.Description,
+                        selected = activeTab == SidebarTab.PAGES,
+                        onClick = { activeTab = SidebarTab.PAGES },
+                    )
+                    SidebarBottomTabChip(
+                        label = "範本",
+                        icon = Icons.Rounded.GridView,
+                        selected = activeTab == SidebarTab.TEMPLATES,
+                        onClick = { activeTab = SidebarTab.TEMPLATES },
+                    )
                 }
             }
         }
@@ -548,4 +645,45 @@ private fun JumpToPageDialog(
             }
         },
     )
+}
+
+@Composable
+private fun SidebarBottomTabChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) Color(0xFFE6E8EE) else Color.Transparent,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+    }
 }

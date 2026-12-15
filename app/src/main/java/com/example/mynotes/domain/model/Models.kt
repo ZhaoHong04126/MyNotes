@@ -11,13 +11,42 @@ enum class ToolType {
 }
 
 /**
- * Background page template options for a note page.
+ * Background page template options for a note page (stored in Room by enum [name]).
  */
 enum class PageTemplate(val displayName: String) {
-    BLANK("空白"),
+    BLANK("空白頁面"),
     RULED("橫線"),
-    GRID("方格"),
-    PDF("PDF"),
+    RULED_NARROW("橫線 (窄)"),
+    RULED_WIDE("橫線 (寬)"),
+    GRID("網格"),
+    GRID_NARROW("方格 (窄)"),
+    GRID_WIDE("方格 (寬)"),
+    DOT("點陣"),
+    DOT_NARROW("點陣 (窄)"),
+    DOT_WIDE("點陣 (寬)"),
+    RULED_MARGIN("紅邊橫線"),
+    CORNELL("康乃爾"),
+    PDF("PDF");
+
+    companion object {
+        /**
+         * Ordered 12-item template gallery (4 rows x 3 columns) for visual template pickers.
+         */
+        val selectableTemplates: List<PageTemplate> = listOf(
+            BLANK,
+            RULED,
+            RULED_NARROW,
+            RULED_WIDE,
+            GRID,
+            GRID_NARROW,
+            GRID_WIDE,
+            DOT,
+            DOT_NARROW,
+            DOT_WIDE,
+            RULED_MARGIN,
+            CORNELL,
+        )
+    }
 }
 
 /**

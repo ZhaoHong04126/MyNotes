@@ -114,7 +114,13 @@ class PageThumbnailCache(
                 val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                 canvas.drawBitmap(pdfBackground, null, destRect, bitmapPaint)
             } else {
-                drawTemplate(canvas, template, scale, safeWidth, safeHeight)
+                PageTemplateRenderer.drawPageTemplateOnAndroidCanvas(
+                    canvas = canvas,
+                    template = template,
+                    widthPx = safeWidth,
+                    heightPx = safeHeight,
+                    scale = scale,
+                )
             }
 
             // 2. Vector ink strokes
@@ -187,71 +193,6 @@ class PageThumbnailCache(
             }
 
             return bitmap
-        }
-
-        private fun drawTemplate(
-            canvas: Canvas,
-            template: PageTemplate,
-            scale: Float,
-            widthPx: Int,
-            heightPx: Int,
-        ) {
-            when (template) {
-                PageTemplate.BLANK, PageTemplate.PDF -> Unit
-                PageTemplate.RULED -> {
-                    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = 0xFFD0DCEB.toInt()
-                        strokeWidth = (1.6f * scale).coerceAtLeast(0.8f)
-                    }
-                    val spacing = 56f * scale
-                    var y = spacing
-                    while (y < heightPx) {
-                        canvas.drawLine(0f, y, widthPx.toFloat(), y, linePaint)
-                        y += spacing
-                    }
-                    val marginPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = 0xFFE7B9B9.toInt()
-                        strokeWidth = (2.0f * scale).coerceAtLeast(0.9f)
-                    }
-                    val marginX = 128f * scale
-                    canvas.drawLine(marginX, 0f, marginX, heightPx.toFloat(), marginPaint)
-                }
-                PageTemplate.GRID -> {
-                    val minorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = 0xFFE6E4DC.toInt()
-                        strokeWidth = (1.2f * scale).coerceAtLeast(0.6f)
-                    }
-                    val majorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = 0xFFD0CDC2.toInt()
-                        strokeWidth = (1.8f * scale).coerceAtLeast(0.9f)
-                    }
-                    val cell = 40f * scale
-                    var col = 0
-                    while (col * cell < widthPx) {
-                        val x = col * cell
-                        canvas.drawLine(
-                            x,
-                            0f,
-                            x,
-                            heightPx.toFloat(),
-                            if (col % 5 == 0) majorPaint else minorPaint,
-                        )
-                        col++
-                    }
-                    var row = 0
-                    while (row * cell < heightPx) {
-                        val y = row * cell
-                        canvas.drawLine(
-                            0f,
-                            y,
-                            widthPx.toFloat(),
-                            y,
-                            if (row % 5 == 0) majorPaint else minorPaint,
-                        )
-                        row++
-                    }
-                }
-            }
         }
     }
 }

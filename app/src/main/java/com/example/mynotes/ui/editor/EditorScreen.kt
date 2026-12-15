@@ -47,8 +47,6 @@ import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -96,6 +94,7 @@ import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.StrokeWidthPreset
+import com.example.mynotes.ui.components.PageTemplatePickerDialog
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -182,12 +181,14 @@ fun EditorScreen(
                 PageThumbnailSidebar(
                     pages = uiState.pages,
                     currentPageIndex = uiState.currentPageIndex,
+                    currentTemplate = uiState.currentTemplate,
                     thumbnailRevisions = uiState.thumbnailRevisions,
                     isSelectMode = uiState.isSelectMode,
                     selectedPageIds = uiState.selectedPageIds,
                     isBookmarkFilterActive = uiState.isBookmarkFilterActive,
                     onLoadThumbnail = viewModel::loadThumbnail,
                     onSelectPage = viewModel::scrollToPage,
+                    onSelectTemplate = viewModel::updateCurrentPageTemplate,
                     onToggleSelectMode = viewModel::toggleSelectMode,
                     onTogglePageSelection = viewModel::togglePageSelection,
                     onToggleBookmarkFilter = viewModel::toggleBookmarkFilter,
@@ -487,40 +488,23 @@ private fun EditorTopTitleBar(
                 }
             }
 
-            // Current Page Template Picker
-            Box {
-                ToolbarHoverTooltip(label = "頁面樣式 (${currentTemplate.displayName})") {
-                    IconButton(onClick = { templateMenuExpanded = true }, modifier = Modifier.size(38.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.GridOn,
-                            contentDescription = "頁面樣式 (${currentTemplate.displayName})",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+            // Current Page Template Gallery Picker
+            ToolbarHoverTooltip(label = "頁面範本 (${currentTemplate.displayName})") {
+                IconButton(onClick = { templateMenuExpanded = true }, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.GridOn,
+                        contentDescription = "頁面範本 (${currentTemplate.displayName})",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
-                DropdownMenu(
-                    expanded = templateMenuExpanded,
-                    onDismissRequest = { templateMenuExpanded = false },
-                ) {
-                    listOf(PageTemplate.BLANK, PageTemplate.RULED, PageTemplate.GRID).forEach { template ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = if (template == currentTemplate) {
-                                        "${template.displayName} ✓"
-                                    } else {
-                                        template.displayName
-                                    },
-                                )
-                            },
-                            onClick = {
-                                templateMenuExpanded = false
-                                onSelectTemplate(template)
-                            },
-                        )
-                    }
-                }
+            }
+            if (templateMenuExpanded) {
+                PageTemplatePickerDialog(
+                    selectedTemplate = currentTemplate,
+                    onSelectTemplate = onSelectTemplate,
+                    onDismiss = { templateMenuExpanded = false },
+                )
             }
         }
     }
