@@ -115,19 +115,21 @@ fun MathBlockOverlayLayer(
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             if (isDragging) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
                             } else {
                                 Color.Transparent
                             },
                         )
-                        .border(
-                            width = if (isDragging) 1.5.dp else 0.75.dp,
-                            color = if (isDragging) {
-                                MaterialTheme.colorScheme.primary
+                        .then(
+                            if (isDragging) {
+                                Modifier.border(
+                                    width = 1.5.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(8.dp),
+                                )
                             } else {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                Modifier
                             },
-                            shape = RoundedCornerShape(8.dp),
                         )
                         .pointerInput(block.id) {
                             detectTapGestures(
