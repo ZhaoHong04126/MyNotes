@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,21 +49,28 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +78,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +96,7 @@ import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.StrokeWidthPreset
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -389,11 +402,13 @@ private fun EditorTopTitleBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.weight(1f),
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to Notebooks",
-                )
+            ToolbarHoverTooltip(label = "返回書架") {
+                IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回書架",
+                    )
+                }
             }
 
             Text(
@@ -423,39 +438,43 @@ private fun EditorTopTitleBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             // Zoom percentage + one-tap fit-to-width reset
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                onClick = onResetZoom,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ToolbarHoverTooltip(label = "重設縮放 (100%)") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    onClick = onResetZoom,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CenterFocusStrong,
-                        contentDescription = "Fit Width / Reset Zoom",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = "$displayZoomPercent%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CenterFocusStrong,
+                            contentDescription = "重設縮放 (100%)",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "$displayZoomPercent%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
 
             // Current Page Template Picker
             Box {
-                IconButton(onClick = { templateMenuExpanded = true }, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.GridOn,
-                        contentDescription = "Page Template (${currentTemplate.displayName})",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
+                ToolbarHoverTooltip(label = "頁面樣式 (${currentTemplate.displayName})") {
+                    IconButton(onClick = { templateMenuExpanded = true }, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.GridOn,
+                            contentDescription = "頁面樣式 (${currentTemplate.displayName})",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
                 DropdownMenu(
                     expanded = templateMenuExpanded,
@@ -482,12 +501,14 @@ private fun EditorTopTitleBar(
             }
 
             // Quick "+ Add Page" button (inserts right after current page)
-            IconButton(onClick = onAddPageAfterCurrent, modifier = Modifier.size(38.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Add Page After Current",
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+            ToolbarHoverTooltip(label = "新增頁面") {
+                IconButton(onClick = onAddPageAfterCurrent, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "新增頁面",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }
@@ -514,7 +535,7 @@ private fun EditorWritingToolbarRow(
         // Far-left Sidebar Toggle Button (mirrors Samsung Notes / GoodNotes)
         ToolToggleButton(
             icon = Icons.AutoMirrored.Outlined.ViewSidebar,
-            contentDescription = if (uiState.isSidebarOpen) "Hide Page Sidebar" else "Show Page Sidebar",
+            tooltipLabel = if (uiState.isSidebarOpen) "收合頁面縮圖列" else "展開頁面縮圖列",
             selected = uiState.isSidebarOpen,
             onClick = onToggleSidebar,
         )
@@ -530,26 +551,26 @@ private fun EditorWritingToolbarRow(
         ) {
             ToolToggleButton(
                 icon = Icons.Rounded.Edit,
-                contentDescription = "Pressure Pen",
+                tooltipLabel = "鋼筆",
                 selected = uiState.effectiveTool == ToolType.PEN,
                 onClick = { onSelectTool(ToolType.PEN) },
             )
             ToolToggleButton(
                 icon = Icons.Rounded.BorderColor,
-                contentDescription = "Highlighter",
+                tooltipLabel = "螢光筆",
                 selected = uiState.effectiveTool == ToolType.HIGHLIGHTER,
                 onClick = { onSelectTool(ToolType.HIGHLIGHTER) },
             )
             ToolToggleButton(
                 icon = Icons.Rounded.AutoFixOff,
-                contentDescription = "Stroke Eraser",
+                tooltipLabel = "筆畫橡皮擦",
                 selected = uiState.effectiveTool == ToolType.ERASER,
                 highlightAsTemp = uiState.isTempEraserActive,
                 onClick = { onSelectTool(ToolType.ERASER) },
             )
             ToolToggleButton(
                 icon = Icons.Rounded.Gesture,
-                contentDescription = "Lasso Select & Math OCR",
+                tooltipLabel = "套索選取 / 轉 LaTeX",
                 selected = uiState.effectiveTool == ToolType.LASSO,
                 onClick = { onSelectTool(ToolType.LASSO) },
             )
@@ -559,7 +580,7 @@ private fun EditorWritingToolbarRow(
             InkColorPreset.entries.forEach { preset ->
                 ColorSwatchButton(
                     color = Color(preset.colorArgb),
-                    contentDescription = preset.displayName,
+                    tooltipLabel = preset.chineseDisplayName(),
                     selected = uiState.selectedColor == preset &&
                         uiState.effectiveTool != ToolType.ERASER &&
                         uiState.effectiveTool != ToolType.LASSO,
@@ -572,6 +593,7 @@ private fun EditorWritingToolbarRow(
             StrokeWidthPreset.entries.forEach { widthPreset ->
                 StrokeWidthButton(
                     widthPreset = widthPreset,
+                    tooltipLabel = widthPreset.chineseDisplayName(),
                     selected = uiState.selectedWidth == widthPreset,
                     tintColor = Color(uiState.selectedColor.colorArgb),
                     onClick = { onSelectWidth(widthPreset) },
@@ -580,30 +602,36 @@ private fun EditorWritingToolbarRow(
 
             ToolbarDivider()
 
-            IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.size(38.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Undo,
-                    contentDescription = "Undo",
-                    modifier = Modifier.size(21.dp),
-                )
+            ToolbarHoverTooltip(label = "復原 (Undo)") {
+                IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = "復原 (Undo)",
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
             }
-            IconButton(onClick = onRedo, enabled = uiState.canRedo, modifier = Modifier.size(38.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Redo,
-                    contentDescription = "Redo",
-                    modifier = Modifier.size(21.dp),
-                )
+            ToolbarHoverTooltip(label = "重做 (Redo)") {
+                IconButton(onClick = onRedo, enabled = uiState.canRedo, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = "重做 (Redo)",
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
             }
-            IconButton(
-                onClick = onRequestClearPage,
-                enabled = uiState.currentPageHasContent,
-                modifier = Modifier.size(38.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Clear Current Page",
-                    modifier = Modifier.size(21.dp),
-                )
+            ToolbarHoverTooltip(label = "清除本頁") {
+                IconButton(
+                    onClick = onRequestClearPage,
+                    enabled = uiState.currentPageHasContent,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "清除本頁",
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
             }
         }
     }
@@ -672,10 +700,80 @@ private fun LassoActionBar(
     }
 }
 
+/**
+ * Shows a Material 3 [PlainTooltip] directly below the toolbar control when the user hovers
+ * with S Pen (`PointerType.Stylus` / `PointerType.Eraser`), mouse, or long-presses with a finger.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToolbarHoverTooltip(
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    val tooltipState = rememberTooltipState(isPersistent = false)
+    val scope = rememberCoroutineScope()
+
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            positioning = TooltipAnchorPosition.Below,
+        ),
+        tooltip = {
+            PlainTooltip {
+                Text(text = label, style = MaterialTheme.typography.labelMedium)
+            }
+        },
+        state = tooltipState,
+    ) {
+        Box(
+            modifier = Modifier.pointerInput(tooltipState) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val isStylusOrMouse = event.changes.any {
+                            it.type == PointerType.Stylus ||
+                                it.type == PointerType.Eraser ||
+                                it.type == PointerType.Mouse
+                        }
+                        if (!isStylusOrMouse) continue
+                        when (event.type) {
+                            PointerEventType.Enter -> {
+                                scope.launch {
+                                    tooltipState.show(MutatePriority.UserInput)
+                                }
+                            }
+                            PointerEventType.Exit,
+                            PointerEventType.Press,
+                            -> {
+                                tooltipState.dismiss()
+                            }
+                        }
+                    }
+                }
+            },
+        ) {
+            content()
+        }
+    }
+}
+
+private fun InkColorPreset.chineseDisplayName(): String = when (this) {
+    InkColorPreset.BLACK -> "黑色"
+    InkColorPreset.BLUE -> "藍色"
+    InkColorPreset.RED -> "紅色"
+    InkColorPreset.GREEN -> "綠色"
+    InkColorPreset.YELLOW -> "黃色"
+}
+
+private fun StrokeWidthPreset.chineseDisplayName(): String = when (this) {
+    StrokeWidthPreset.FINE -> "細筆 (Fine)"
+    StrokeWidthPreset.MEDIUM -> "中筆 (Medium)"
+    StrokeWidthPreset.THICK -> "粗筆 (Thick)"
+}
+
 @Composable
 private fun ToolToggleButton(
     icon: ImageVector,
-    contentDescription: String,
+    tooltipLabel: String,
     selected: Boolean,
     highlightAsTemp: Boolean = false,
     onClick: () -> Unit,
@@ -691,58 +789,63 @@ private fun ToolToggleButton(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(containerColor)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = contentColor,
-            modifier = Modifier.size(21.dp),
-        )
+    ToolbarHoverTooltip(label = tooltipLabel) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(containerColor)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = tooltipLabel,
+                tint = contentColor,
+                modifier = Modifier.size(21.dp),
+            )
+        }
     }
 }
 
 @Composable
 private fun ColorSwatchButton(
     color: Color,
-    contentDescription: String,
+    tooltipLabel: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .clip(CircleShape)
-            .then(
-                if (selected) {
-                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                } else {
-                    Modifier
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
+    ToolbarHoverTooltip(label = tooltipLabel) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .size(32.dp)
                 .clip(CircleShape)
-                .background(color)
-                .border(0.75.dp, Color.Black.copy(alpha = 0.15f), CircleShape),
-        )
+                .then(
+                    if (selected) {
+                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable(onClick = onClick)
+                .padding(4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(color)
+                    .border(0.75.dp, Color.Black.copy(alpha = 0.15f), CircleShape),
+            )
+        }
     }
 }
 
 @Composable
 private fun StrokeWidthButton(
     widthPreset: StrokeWidthPreset,
+    tooltipLabel: String,
     selected: Boolean,
     tintColor: Color,
     onClick: () -> Unit,
@@ -752,22 +855,24 @@ private fun StrokeWidthButton(
         StrokeWidthPreset.MEDIUM -> 10.dp
         StrokeWidthPreset.THICK -> 14.dp
     }
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(
-                if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
+    ToolbarHoverTooltip(label = tooltipLabel) {
         Box(
             modifier = Modifier
-                .size(dotDiameter)
+                .size(34.dp)
                 .clip(CircleShape)
-                .background(tintColor),
-        )
+                .background(
+                    if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                )
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(dotDiameter)
+                    .clip(CircleShape)
+                    .background(tintColor),
+            )
+        }
     }
 }
 
