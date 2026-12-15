@@ -4,6 +4,21 @@
 
 ---
 
+## 建置工具鏈與依賴升級（v0.11.0 後續）— 2026-12-15 (`9233e8a` ～ `8f8fed7`)
+**Gradle Wrapper 與 Kotlin / Compose / Material 依賴版本升級**
+
+### 變更
+- **Gradle Wrapper 升級（`8f8fed7`）**：
+  - 更新 `gradle/wrapper/gradle-wrapper.properties`，將 Gradle 由 `9.6.0` 升級至 **`9.9.4`**，並同步修正 `distributionSha256Sum` 校驗碼以確保下載完整性。
+- **依賴套件升級（`9233e8a`）**：
+  - 更新 `gradle/libs.versions.toml`：
+    - `kotlin`：`2.2.10` → **`2.5.0`**
+    - `material`：`1.10.0` → **`1.14.0`**
+    - `composeBom`：`2026.11.01` → **`2026.12.00`**
+    - `coroutines`：`1.10.2` → **`1.11.0`**
+
+---
+
 ## v0.11.0 — 2026-12-15 (`1cd042a`)
 **S Pen 工具列懸浮功能名稱提示**
 
