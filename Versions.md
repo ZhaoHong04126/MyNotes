@@ -4,6 +4,46 @@
 
 ---
 
+## v0.15.1 — 2026-12-16 (`92d38c5`)
+**Android 16 KB 頁面大小 ELF 對齊修復**
+
+### 修正與變更
+- **升級 ML Kit Digital Ink 至 `19.0.0`**：將 `com.google.mlkit:digital-ink-recognition` 由 `18.1.0` 升級至 **`19.0.0`**，修正 `libdigitalink.so` 原 4 KB `PT_LOAD` 未對齊導致 Android API 37 觸發 16 KB 相容性警告的問題，並同步遷移 `DigitalInkTextRecognizer` 匯入路徑至 `com.google.mlkit.vision.digitalink.recognition.*`。
+- **明確設定 16 KB ZIP 對齊與依賴版本**：
+  - 於 `app/build.gradle.kts` 加入 `packaging { jniLibs { useLegacyPackaging = false } }`，確保所有 `.so` 採未壓縮且 16 KB ZIP 對齊方式封裝。
+  - 新增並鎖定 `androidx.graphics:graphics-path:1.1.0`；實測驗證 APK 內全數 6 個 `arm64-v8a` `.so`（`libink.so`、`libdigitalink.so`、`libonnxruntime.so`、`libonnxruntime4j_jni.so`、`libandroidx.graphics.path.so`、`libgraphics-core.so`）皆通過 `STORED`、`mod16k = 0` 與 `PT_LOAD = 16384` 檢查。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.15.1`**。
+
+---
+
+## v0.15.0 — 2026-12-16 (`bbe8138`)
+**套索選取離線手寫轉文字（ML Kit Digital Ink）與可編輯文字區塊**
+
+### 新增
+- **離線手寫向量文字辨識（`DigitalInkTextRecognizer`）**：整合 Google ML Kit Digital Ink Recognition，直接讀取 Jetpack Ink 選取筆跡 `(x, y, t)` 座標轉為正規化且時間戳遞增之 `Ink` 與 `WritingArea`，支援繁體中文＋英文混合（`ZH_HANI_TW`）與英文（`EN_US`）；透過 `RemoteModelManager` 首次自動下載語系模型後即可 100% 離線辨識。
+- **套索浮動操作列雙轉換選項**：更新 `EditorScreen` 的 `LassoActionBar`，並列提供 **`Σ 公式 (Math)`** 與 **`T 文字 (Text)`**（含下載／辨識進度指示器）、刪除與取消選取。
+- **文字區塊模型、原子持久化與畫布互動圖層**：
+  - 新增 `domain/model/TextBlock.kt` 與 `data/local/TextBlockFileStorage.kt`，以原子寫入持久化至 `context.filesDir/strokes/{pageId}.text.json`（並於刪除頁面／筆記本時同步清理）。
+  - 新增 `TextBlockOverlayLayer` 與 `TextBlockEditDialog`，在統一頁面世界座標層 1:1 隨頁面縮放平移、支援拖曳移位、點擊編輯文字／滑桿與小中大預設調整字級／複製至剪貼簿／刪除，並納入 `PageContentSnapshot` Undo/Redo 堆疊（按 Undo 可還原回手寫筆跡）。
+  - 擴充 `PageThumbnailRenderer`（`StaticLayout`）與 `NotebookThumbnailManager`，使轉換後的文字區塊同步顯示於左側頁面縮圖與 `HomeScreen` 第一頁預覽。
+  - 於 `Phase4LassoAndMathTest` 新增中英文、引號與換行字元的 `TextBlockJsonCodec` 單元測試。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.15.0`**。
+
+---
+
+## v0.14.0 — 2026-12-16 (`e03f785`)
+**書架筆記本卡片第一頁即時內容預覽與磁碟快取**
+
+### 新增
+- **第一頁縮圖產生器與磁碟快取（`NotebookThumbnailManager`）**：
+  - 於 `Dispatchers.Default` 以 A4 比例（`400 × 566 px`）依序合成白紙範本／PDF 底圖、`CanvasStrokeRenderer` 向量筆跡與 `JLatexMathDrawable` 公式區塊，並於 `Dispatchers.IO` 採原子寫入快取至 `context.filesDir/thumbnails/notebook_{notebookId}.png`。
+  - 內建 20 MB `LruCache` 記憶體快取、單筆記本 `Mutex` 鎖與 `thumbnailRevisions: StateFlow`，並支援舊筆記本首次載入時從第 1 頁 `.ink`／`.math.json` 延遲補產（Lazy Fallback）。
+- **書架卡片即時預覽升級**：`HomeScreen` 的 `NotebookGridCard` 以第一頁白紙內容預覽（搭配左側 `6.dp` 封面色條、紙張內陰影與高對比半透明膠囊標籤／操作鈕）取代純色封面；從編輯器修改第 1 頁、切換範本或重排／刪除頁面後返回書架即可即時更新。
+- 擴充 `PageDao`／`NotebookRepository` 新增 `getFirstPage(notebookId)`，並升級 `PageThumbnailRenderer` 支援自訂解析度與 PDF 背景合成。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.14.0`**。
+
+---
+
 ## v0.13.0 — 2026-12-16 (`9474518`)
 **書架頁左側導覽側邊欄、資料夾分類、搜尋排序與垃圾桶軟刪除**
 
