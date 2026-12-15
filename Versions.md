@@ -4,8 +4,22 @@
 
 ---
 
-## 建置工具鏈與依賴升級（v0.11.0 後續）— 2026-12-15 (`9233e8a` ～ `8f8fed7`)
-**Gradle Wrapper 與 Kotlin / Compose / Material 依賴版本升級**
+## v0.12.0 — 2026-12-16 (`7482175`)
+**編輯器頂部工具列精簡與頁面樣式中文化**
+
+### 變更
+- **移除編輯器右上角新增頁面按鈕**：於 `EditorScreen` 的 `EditorTopTitleBar` 移除重複的 `+`（新增頁面）按鈕與 `onAddPageAfterCurrent` 參數，統一保留左側頁面縮圖側邊欄（`PageThumbnailSidebar`）內的「`+ 新增頁面`」操作。
+- **頁面樣式顯示名稱中文化**：更新 `domain/model/Models.kt` 的 `PageTemplate.displayName`：
+  - `BLANK`：`Blank` → **`空白`**
+  - `RULED`：`Ruled` → **`橫線`**
+  - `GRID`：`Grid` → **`方格`**
+  - 編輯器頁面樣式下拉選單、工具列懸浮提示與書架頁樣式標籤皆同步改為中文顯示。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.12.0`**。
+
+---
+
+## 建置工具鏈與依賴升級（v0.11.0 後續）— 2026-12-15 ～ 2026-12-16 (`9233e8a` ～ `3d0497e`)
+**Gradle Wrapper、Kotlin / Compose / Material 依賴版本升級與文件同步**
 
 ### 變更
 - **Gradle Wrapper 升級（`8f8fed7`）**：
@@ -16,6 +30,8 @@
     - `material`：`1.10.0` → **`1.14.0`**
     - `composeBom`：`2026.11.01` → **`2026.12.00`**
     - `coroutines`：`1.10.2` → **`1.11.0`**
+- **文件同步（`3d0497e`）**：
+  - 更新 `README.md` 技術棧版本資訊與 [Versions.md](Versions.md) 連結。
 
 ---
 
