@@ -1,0 +1,127 @@
+# 版本歷史（Version History）
+
+本文件記錄 **MyNotes** 自專案初始化以來的完整版本演進（對應 `app/build.gradle.kts` 之 `versionName` 與 Git 提交紀錄）。
+
+---
+
+## v0.11.0 — 2026-12-15 (`1cd042a`)
+**S Pen 工具列懸浮功能名稱提示**
+
+### 新增
+- 於 `EditorScreen` 建立 `ToolbarHoverTooltip`（Material 3 `TooltipBox` + `PlainTooltip`），並明確偵測 `PointerType.Stylus`、`PointerType.Eraser` 與 `PointerType.Mouse` 的懸浮進出事件（同時支援手指長按）。
+- 為頂部標題列（返回書架、重設縮放 100%、頁面樣式、新增頁面）與整排書寫工具列（展開／收合頁面縮圖列、鋼筆、螢光筆、筆畫橡皮擦、套索選取／轉 LaTeX、5 色色票、細／中／粗筆寬、復原、重做、清除本頁）全面加上中文功能名稱提示。
+
+---
+
+## v0.10.0 — 2026-12-15 (`49fbd87`)
+**向量筆跡紙界實際裁切刪除與筆寬世界單位校準**
+
+### 新增
+- 新增 `PageStrokeClipper`（Liang-Barsky 線段矩形裁切演算法），在落筆完成與套索拖曳移動時，將超出白紙範圍（`[0..1000, 0..1414]`）的向量筆跡實際計算邊界交點並永久裁切刪除；若筆畫進出邊界會自動拆分為獨立子筆畫。
+- 新增 `pageStrokeClipperTrimsAndSplitsOutOfBoundsSegments` 單元測試。
+
+### 變更與修正
+- 重新以 **Page World Units** 校準 `StrokeWidthPreset`：Fine `2.5f`、Medium `5.0f`、Thick `9.0f`、Highlighter `16.0f / 24.0f / 34.0f`，並將筆刷幾何精度 `epsilon` 提升至 `0.05f`，改善高 DPI 平板細筆過粗問題。
+- 統一 `InProgressStrokesView`（`motionEventToViewTransform = IDENTITY`、`motionEventToWorldTransform` 精確反矩陣）與 `FinishedStrokesView`（`pageToViewMatrix` 正矩陣 + `clipRect`），並忽略落在白紙外的觸控筆落筆事件，確保即時與完成筆跡零跳動且不溢出紙張。
+
+---
+
+## v0.9.0 — 2026-12-15 (`89f652a`)
+**無框 LaTeX 公式呈現**
+
+### 變更
+- 調整 `MathBlockOverlay` 樣式：移除轉換完成的 LaTeX 公式靜止狀態外框，使其直接無縫融入筆記紙面；僅在長按拖曳移動時顯示半透明高亮與對位外框。
+
+---
+
+## v0.8.0 — 2026-12-15 (`7bf17b4`)
+**響應式捲動工具列、畫布邊界裁切與紙張陰影優化**
+
+### 修正與變更
+- 為右半畫布 `BoxWithConstraints`、`InkCanvasContainer`、`ContinuousPagesBackground`、`MathBlockOverlayLayer` 全面加上 `.clipToBounds()`（並啟用原生 `clipChildren` / `clipToPadding`），徹底修正頁面向上捲動時紙張與格線蓋住上方書寫工具列的問題。
+- 改由右側工作區 `BoxWithConstraints` 的實際 `constraints.maxWidth`／`constraints.maxHeight` 搭配 `LaunchedEffect` 即時同步視窗尺寸，開關左側縮圖側邊欄時頁面立即於右側工作區重新置中。
+- 將 Fit-to-Width 基準比例調整為 `0.88f`、加大頁間距（`36f`），並將工作區背景調整為 `#E8EAED` 搭配雙層紙張立體陰影。
+
+---
+
+## v0.7.0 — 2026-12-15 (`1a3331a`)
+**焦點雙指縮放、水平自動置中與 Fit-to-Width 100% 基準**
+
+### 修正與變更
+- 定義 Fit-to-Width 為 `100%` 縮放基準（`displayZoomPercent`），支援相對縮放 `50%`～`400%` 並以雙指中心點為焦點錨定縮放。
+- 修正 `DocumentLayout.clampViewport`：當縮放後頁面寬度不超過視窗寬度時強制水平置中，避免縮小時頁面飄向右下角；嚴格限制第 1 頁頂端留白為 `24.dp`。
+- 補充 Android 專案 XML 設定檔，並新增 `documentLayoutAutoCentersHorizontallyWhenFittingAndClampsTopOffset` 單元測試。
+
+---
+
+## v0.6.0 — 2026-12-15 (`7609e16`)
+**左側可收合雙欄縮圖側邊欄與垂直連續捲動多頁畫布**
+
+### 新增
+- 新增 `PageThumbnailSidebar`：Samsung Notes / GoodNotes 風格左側可收合 2 欄 A4 縮圖側邊欄，具備頁數計數（如 `32/63`）、當前頁藍框高亮、每頁書籤切換與書籤篩選、指定頁碼跳轉對話框、「選擇」批次刪除／上下重排，以及 `+ 新增頁面`。
+- 新增 `PageThumbnailCache`：於 `Dispatchers.Default` 非同步渲染範本／筆跡／LaTeX 縮圖並以 16 MB `LruCache` 快取，僅在單頁修改時局部失效。
+- 新增 `DocumentLayout`，將編輯器畫布升級為垂直連續多頁捲動排版（每頁獨立維持 page-local 座標），並以右下角半透明頁碼膠囊取代舊版底部上／下一頁列。
+- **資料庫升級（Room v1 → v2）**：`PageEntity` 新增 `is_bookmarked` 欄位，提供 `MIGRATION_1_2` 保留既有筆記資料；新增 `insertPageAfter` 與批次 `deletePages`。
+
+---
+
+## v0.5.0 — 2026-12-15 (`cc5de0b`)
+**全圖層 Page World 座標系統同步修復**
+
+### 新增與修正
+- 新增 `CanvasViewportTransform` 作為單一世界／螢幕座標轉換來源，同步背景格線、完成筆跡、即時筆跡、套索選取框與 `MathBlock` 覆蓋層。
+- 修正 `FinishedStrokesView` 與 `StrokeBitmapRenderer` 呼叫 `CanvasStrokeRenderer.draw(...)` 前缺少 `canvas.withMatrix(...)` 的問題，使平移／縮放時筆跡與格線完全鎖定同步移動，並確保任意位置的筆跡都能正確點陣化給 Math OCR。
+- 新增 `viewportTransformRoundTripsWorldAndScreenAndAnchorsPinchZoom` 單元測試。
+
+---
+
+## v0.4.0 — 2026-12-15 (`202fb72`)
+**自動存檔協程自我取消 Bug 修復**
+
+### 修正
+- 修復 `EditorViewModel.persistActivePageSuspend()` 誤呼叫 `debouncedSaveJob?.cancel()` 導致防抖自動存檔協程自我取消、標題列永遠卡在 `Saving…` 的問題。
+- 以 `NonCancellable` 與 `try/catch` 保護存檔流程，確保寫入完成後正確更新為 `Saved`，失敗時能回復未存檔狀態並提示訊息。
+
+---
+
+## v0.3.0 — 2026-12-15 (`75ab388`)
+**Phase 4：套索選取與離線 ONNX 數學轉 LaTeX 管線**
+
+### 新增
+- 新增 `LassoSelectionManager`：S Pen 青藍色虛線套索圈選、AABB + Ray-Casting 點在多邊形內判定、外框高亮、拖曳平移選取筆跡，以及外框上方浮動操作列（`Convert to Math (fx)`／刪除／取消選取）。
+- 新增 `StrokeBitmapRenderer`：將選取筆跡強制轉為高對比純黑字、加上 `24px` 白邊並正規化高度（`128px`～`256px`）輸出至離屏 Bitmap。
+- 整合 `Pix2TextOnnxMathRecognizer`、`MathBlockOverlay`（原生 `JLatexMathDrawable` 渲染、拖曳移位、點擊編輯／複製 LaTeX）與 `MathBlockFileStorage`（原子寫入 `{pageId}.math.json`），並將筆跡與數學區塊納入統一 `PageContentSnapshot` Undo/Redo 堆疊（按 Undo 可還原回手寫筆跡）。
+- 新增 `Phase4LassoAndMathTest` 單元測試。
+
+---
+
+## v0.2.0 — 2026-12-15 (`dfd8b39`)
+**Phase 3：本機持久化（Room + `ink-storage`）與書架多頁筆記管理**
+
+### 新增
+- 建立 Room v1 資料庫（`AppDatabase`、`NotebookEntity`、`PageEntity`、`NotebookDao`、`PageDao`）並開啟 Schema 匯出。
+- 實作 `InkFileStorage`：以 `androidx.ink:ink-storage` 編解碼 `StrokeInputBatch` 搭配版本化二進位封裝（`"MYNK"`），採 `.tmp` + `fd.sync()` + 原子重新命名寫入 `context.filesDir/strokes/{pageId}.ink`。
+- 實作 `NotebookRepositoryImpl`、`HomeScreen`（Material 3 平板書架、建立／重新命名／刪除筆記本）與 Compose `NavHost` 導覽。
+- 升級 `EditorScreen` 支援 Blank／Ruled／Grid 向量背景範本、多頁切換、500ms 防抖自動存檔及 `ON_PAUSE` 立即存檔。
+- 新增 `InkFileStorageTest` 單元測試。
+
+---
+
+## v0.1.0 — 2026-12-15 (`0ffc831`)
+**Phase 2：核心手寫畫布與 S Pen 處理（MVP）**
+
+### 新增
+- 實作三層低延遲手寫架構：`InkCanvasContainer`、`FinishedStrokesView`（`CanvasStrokeRenderer`）與 `InProgressStrokesView`（`eagerInit`、`requestUnbufferedDispatch`）。
+- 實作嚴格防手掌誤觸（僅 `TOOL_TYPE_STYLUS` / `TOOL_TYPE_ERASER` 觸發繪製，手指專責 2D 縮放與平移）與 S Pen 側鍵（`BUTTON_STYLUS_PRIMARY`）按住即時切換橡皮擦。
+- 實作 `InkToolManager`（壓感鋼筆、半透明螢光筆、5 色色票、3 段筆寬）、`StrokeEraser`（`androidx.ink.geometry` 相交查詢）、`UndoRedoManager` 與懸浮工具列。
+- 新增 `InkEngineUnitTest` 單元測試。
+
+---
+
+## 專案初始化與前期準備 — 2026-12-15 (`a9be631` ～ `6062310`)
+**Phase 1：專案架構、依賴配置、離線 Math OCR 引擎核心與文件**
+
+### 新增
+- 完成 AGP `9.5.3`（內建 Kotlin）、Gradle `9.6.0`、KSP `2.3.15`、Jetpack Compose Material 3、`androidx.ink:*:1.0.0`、Room `2.8.5`、`onnxruntime-android:1.32.0` 與 `jlatexmath-android:0.2.0` 配置（`minSdk = 26`、`targetSdk = 35`）。
+- 建立 MVVM + Clean Architecture 套件結構與 [AGENTS.md](AGENTS.md)、[README.md](README.md)。
+- 下載並整合 **Pix2Text MFR 1.5** 離線 ONNX 模型與詞表至 `app/src/main/assets/math_ocr/`，實作 `Pix2TextOnnxMathRecognizer`、`MathImagePreprocessor`、`ByteLevelBpeTokenizer`、`MathLatexPostProcessor`、`LatexDrawableRenderer`、`MockMathRecognizer` 與 `MathOcrPipelineTest` 單元測試。

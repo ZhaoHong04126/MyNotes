@@ -1,26 +1,32 @@
 # MyNotes
 
-一款 **100% 離線優先** 的 Android 平板手寫筆記與數學公式辨識（Handwritten Math-to-LaTeX）應用程式，靈感來自 GoodNotes 與 MyScript Notes，使用 **Kotlin** 與 **Jetpack Compose（Material 3）** 打造。
+一款 **100% 離線優先** 的 Android 平板手寫筆記與數學公式辨識（Handwritten Math-to-LaTeX）應用程式，靈感來自 GoodNotes、Samsung Notes 與 MyScript Notes，使用 **Kotlin** 與 **Jetpack Compose（Material 3）** 打造。
 
-核心目標聚焦於：超低延遲 S Pen 書寫體驗、嚴格防手掌誤觸、向量筆跡管理、本機快速存取，以及完全離線的手寫數學轉 LaTeX 渲染。
+核心目標聚焦於：超低延遲 S Pen 書寫體驗、嚴格防手掌誤觸、連續捲動多頁排版、向量筆跡管理、本機快速存取，以及完全離線的手寫數學轉 LaTeX 渲染。
 
 ---
 
-## 核心特色與規劃功能
+## 核心特色
 
-- **超低延遲手寫與嚴格防手掌誤觸（Jetpack Ink API）**
+- **超低延遲 S Pen 手寫與嚴格防手掌誤觸（Jetpack Ink API）**
   - 採用 Google 官方 `androidx.ink` 引擎（`InProgressStrokesView` 即時筆跡 + `CanvasStrokeRenderer` 完成筆跡），不自建 OpenGL 引擎。
-  - 嚴格過濾 `MotionEvent`：僅允許 `TOOL_TYPE_STYLUS`（與 `TOOL_TYPE_ERASER`）繪製／擦除，`TOOL_TYPE_FINGER` 專責 2D 縮放與平移。
-  - 按住 S Pen 側鍵（`BUTTON_STYLUS_PRIMARY`）可即時暫時切換為橡皮擦。
-- **筆刷與編輯工具**
-  - 壓感／傾斜鋼筆、半透明螢光筆、基於 `androidx.ink.geometry` 相交查詢的筆畫橡皮擦，以及每頁獨立的 Undo / Redo 堆疊。
-- **套索選取與離線數學辨識（Math-to-LaTeX）**
-  - 內建離線 **Pix2Text MFR 1.5**（DeiT Encoder + TrOCR Decoder）ONNX 模型，透過 `onnxruntime-android` 在本機執行自回歸推論與 ByteLevel BPE 解碼（若未放入模型檔則自動降級至 `MockMathRecognizer`）。
-  - 使用 `ru.noties:jlatexmath-android`（`JLatexMathDrawable`）直接將 LaTeX 繪製至 Android `Canvas` / `Bitmap`，無 WebView 開銷。
-- **本機儲存與 PDF 支援**
-  - 使用 **Room（SQLite + KSP）** 管理資料夾、筆記本、頁面中繼資料與數學區塊。
-  - 使用 `androidx.ink:ink-storage` 將每頁筆跡序列化為二進位檔儲存於 `context.filesDir`。
-  - 使用 Android 原生 `PdfRenderer` 載入 PDF 作為頁面底圖，並以 `PdfDocument` 匯出平面化 PDF。
+  - 嚴格過濾 `MotionEvent`：僅允許 `TOOL_TYPE_STYLUS`（與 `TOOL_TYPE_ERASER`）繪製／擦除／套索，`TOOL_TYPE_FINGER` 專責 2D 平移與以雙指中心點為錨點的縮放。
+  - 按住 S Pen 側鍵（`BUTTON_STYLUS_PRIMARY`）即時切換為筆畫橡皮擦，放開自動復原原筆刷。
+  - **S Pen 懸浮功能提示**：S Pen 筆尖移至標題列或書寫工具列任一按鈕上方時，即時於下方顯示中文功能名稱（亦支援手指長按顯示）。
+- **連續多頁畫布與左側雙欄縮圖側邊欄**
+  - 採垂直連續捲動 A4 文件排版（`1000 × 1414` 頁面世界座標、柔和立體紙張陰影與頁間距），支援 Blank／Ruled／Grid 三種向量紙張範本。
+  - 以 Fit-to-Width 作為 `100%` 基準，縮小時自動水平置中不飄移、放大時自由平移並支援一鍵重設 `100%`。
+  - **左側可收合 2 欄縮圖側邊欄（`PageThumbnailSidebar`）**：非同步 `Dispatchers.Default` + 16 MB `LruCache` 縮圖快取、當前頁藍框高亮、書籤標記與篩選、指定頁碼跳轉、「選擇」多頁批次刪除與上下重排，以及在當前頁後快速插入新頁。
+  - **向量邊界實際裁切（`PageStrokeClipper`）**：使用 Liang-Barsky 演算法將超出白紙邊界的筆跡直接裁切刪除（進出邊界自動拆分為獨立子筆畫），不殘留隱藏線段。
+- **筆刷、套索選取與離線數學辨識（Math-to-LaTeX）**
+  - 壓感鋼筆（Fine `2.5`／Medium `5.0`／Thick `9.0` 世界單位校準）、半透明螢光筆、基於 `androidx.ink.geometry` 相交查詢的筆畫橡皮擦，以及每頁獨立的 Undo / Redo 堆疊。
+  - 套索圈選筆跡支援拖曳平移、刪除與一鍵 **`Convert to Math (fx)`**。
+  - 內建離線 **Pix2Text MFR 1.5**（DeiT Encoder + TrOCR Decoder）ONNX 模型，將選取筆跡轉為高對比黑字白底 Bitmap 後於本機執行自回歸解碼與 ByteLevel BPE 轉譯（無模型檔時自動降級至 `MockMathRecognizer`）。
+  - 使用 `ru.noties:jlatexmath-android`（`JLatexMathDrawable`）無框融合渲染至筆記紙面（無 WebView 開銷），支援拖曳移位、點擊檢視／編輯／複製 LaTeX，且可按 Undo 一鍵還原回手寫筆跡。
+- **本機原子持久化與 PDF 規劃**
+  - 使用 **Room（SQLite + KSP，v2 含 `MIGRATION_1_2`）** 管理筆記本、頁面範本、排序與書籤狀態。
+  - 每頁筆跡以 `androidx.ink:ink-storage` 編碼保存於 `context.filesDir/strokes/{pageId}.ink`，公式區塊保存於 `{pageId}.math.json`，皆採 `.tmp` + `fd.sync()` + 原子重新命名寫入，並支援 500ms 防抖、切頁、返回與 `ON_PAUSE` 自動存檔。
+  - Phase 5 將整合 Android 原生 `PdfRenderer`（匯入 PDF 作為頁面底圖）與 `PdfDocument`（平面化 PDF 匯出）。
 
 ---
 
@@ -31,7 +37,7 @@
 | 語言與 UI | Kotlin、Jetpack Compose（Material 3）、`minSdk = 26`、`targetSdk = 35` |
 | 建置系統 | AGP `9.5.3`（內建 Kotlin）、Gradle `9.6.0`、KSP `2.3.15` |
 | 手寫與墨水引擎 | `androidx.ink:*:1.0.0`（`ink-authoring`、`ink-brush`、`ink-strokes`、`ink-geometry`、`ink-rendering`、`ink-storage` 等） |
-| 本機資料庫 | Room `2.8.5`（KSP + Room Gradle Plugin） |
+| 本機資料庫 | Room `2.8.5`（KSP + Room Gradle Plugin，Schema 匯出至 `app/schemas/`） |
 | 離線數學 OCR | `com.microsoft.onnxruntime:onnxruntime-android:1.32.0` + Pix2Text MFR 1.5 |
 | LaTeX 渲染 | `ru.noties:jlatexmath-android:0.2.0` |
 | PDF 引擎 | Android 原生 `PdfRenderer` / `PdfDocument` |
@@ -43,20 +49,19 @@
 ```text
 app/src/main/java/com/example/mynotes/
 ├── data/
-│   └── local/          # Room 資料庫、Entities、DAOs、ink-storage 二進位筆跡存取、Repositories
+│   ├── local/          # AppDatabase (Room v2)、Entities、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)
+│   └── repository/     # NotebookRepositoryImpl（協調 Room 交易與檔案原子存取）
 ├── domain/
-│   ├── model/          # 領域模型（Notebook、NotePage、PageTemplate、MathBlock、ToolType）
-│   └── usecase/        # 協調資料層與引擎層的 Use Cases
+│   └── model/          # 領域模型（Notebook、NotePage、PageTemplate、MathBlock、ToolType）
 ├── engine/
-│   ├── ink/            # Jetpack Ink 畫筆工廠、筆畫橡皮擦、套索幾何判定、Undo/Redo
-│   ├── ocr/            # 影像前處理、Pix2TextOnnxMathRecognizer、ByteLevelBpeTokenizer、JLatexMath 渲染器
-│   └── pdf/            # PdfRenderer 背景渲染與 PdfDocument 匯出
+│   ├── ink/            # InkToolManager、StrokeEraser、LassoSelectionManager、PageStrokeClipper、UndoRedoManager、CanvasViewportTransform、DocumentLayout、PageThumbnailCache
+│   ├── ocr/            # StrokeBitmapRenderer、MathImagePreprocessor、Pix2TextOnnxMathRecognizer、ByteLevelBpeTokenizer、MathLatexPostProcessor、LatexDrawableRenderer、MockMathRecognizer
+│   └── pdf/            # PdfEngineContract（Phase 5 原生 PDF 匯入與匯出）
 └── ui/
     ├── theme/          # Material 3 色彩與字體主題
-    ├── components/     # 共用元件（InkCanvasView、工具列、MathBlockOverlay）
-    ├── home/           # 筆記本與資料夾列表畫面
-    ├── pages/          # 筆記本頁面縮圖網格畫面
-    └── editor/         # 低延遲手寫編輯器畫面與 ViewModel
+    ├── home/           # 書架主畫面（HomeScreen、HomeViewModel）
+    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、MathBlockOverlay）
+    └── MyNotesApp.kt   # Compose Navigation（Home <-> Editor）
 ```
 
 ---
@@ -78,10 +83,10 @@ app/src/main/java/com/example/mynotes/
 完整分階段任務請參閱 [AGENTS.md](AGENTS.md)。
 
 - [x] **Phase 1：專案初始化與依賴設定**（Gradle / AGP 9 + KSP、Compose Material 3、Jetpack Ink、Room、ONNX Runtime、JLatexMath、Clean Architecture 骨架）
-- [x] **離線 Math OCR 引擎核心**（Pix2Text MFR 1.5 ONNX 模型整合、`MathImagePreprocessor`、`ByteLevelBpeTokenizer`、`MathLatexPostProcessor`、`LatexDrawableRenderer` 與單元測試）
-- [x] **Phase 2：核心手寫畫布與 S Pen 處理（MVP）**（`InkCanvasContainer` 三層低延遲架構、`FinishedStrokesView`、`InProgressStrokesView`、嚴格防手掌誤觸、側鍵橡皮擦、`StrokeEraser`、`UndoRedoManager` 與懸浮工具列）
-- [x] **Phase 3：本機持久化（Room + `ink-storage`）與筆記本／頁面管理**（`AppDatabase`、`InkFileStorage` 原子二進位存取、`NotebookRepositoryImpl`、`HomeScreen` 書架、Compose Navigation、多頁切換、Blank／Ruled／Grid 背景範本與防抖／`ON_PAUSE` 自動存檔）
-- [x] **Phase 4：套索選取、筆跡轉 Bitmap 與畫布 MathBlock 互動整合**（`LassoSelectionManager` 虛線圈選／拖曳移動、`StrokeBitmapRenderer` 黑字白底正規化點陣化、`Pix2TextOnnxMathRecognizer` 離線辨識、`MathBlockOverlay` 原生 `JLatexMathDrawable` 顯示／編輯／複製與 `{pageId}.math.json` 原子持久化）
+- [x] **Phase 2：核心手寫畫布與 S Pen 處理（MVP）**（`InkCanvasContainer` 三層低延遲架構、`FinishedStrokesView`、`InProgressStrokesView`、嚴格防手掌誤觸、側鍵橡皮擦、`StrokeEraser`、`UndoRedoManager` 與工具列）
+- [x] **Phase 3：本機持久化（Room + `ink-storage`）與筆記本／頁面管理**（`AppDatabase`、`InkFileStorage` 原子二進位存取、`NotebookRepositoryImpl`、`HomeScreen` 書架、Compose Navigation、Blank／Ruled／Grid 背景範本與防抖／`ON_PAUSE` 自動存檔）
+- [x] **Phase 4：套索選取、離線 ONNX Math OCR 與 JLatexMath 整合**（`LassoSelectionManager`、`StrokeBitmapRenderer`、`Pix2TextOnnxMathRecognizer`、無框 `MathBlockOverlay` 編輯／複製／拖曳與 `{pageId}.math.json` 原子持久化）
+- [x] **平板 UX 進階升級**（左側可收合雙欄縮圖側邊欄＋書籤／批次選擇／跳頁、垂直連續多頁捲動、Fit-to-Width 置中與雙指焦點縮放、Liang-Barsky 向量紙界裁切刪除、世界單位筆寬校準、S Pen 工具列懸浮功能名稱提示）
 - [ ] **Phase 5：PDF 匯入底圖與平面化 PDF 匯出**
 
 ---
