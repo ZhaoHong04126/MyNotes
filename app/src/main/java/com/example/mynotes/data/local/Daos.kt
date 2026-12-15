@@ -100,6 +100,9 @@ interface PageDao {
     @Query("SELECT * FROM pages WHERE notebook_id = :notebookId ORDER BY page_index ASC")
     suspend fun getPagesForNotebook(notebookId: String): List<PageEntity>
 
+    @Query("SELECT * FROM pages WHERE notebook_id = :notebookId ORDER BY page_index ASC LIMIT 1")
+    suspend fun getFirstPage(notebookId: String): PageEntity?
+
     @Query("SELECT * FROM pages WHERE id = :pageId LIMIT 1")
     suspend fun getById(pageId: String): PageEntity?
 

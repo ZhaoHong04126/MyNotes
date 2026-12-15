@@ -37,6 +37,7 @@ interface NotebookRepository {
     fun observeFolders(): Flow<List<Folder>>
     fun observeBookmarkedPages(): Flow<List<BookmarkedPageSummary>>
     fun observePages(notebookId: String): Flow<List<NotePage>>
+    suspend fun getFirstPage(notebookId: String): NotePage?
     suspend fun getNotebook(notebookId: String): Notebook?
     suspend fun createNotebook(
         title: String,

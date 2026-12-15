@@ -40,7 +40,10 @@ fun MyNotesApp() {
     ) {
         composable(route = AppRoutes.HOME) {
             val homeViewModel: HomeViewModel = viewModel(
-                factory = HomeViewModel.provideFactory(app.notebookRepository),
+                factory = HomeViewModel.provideFactory(
+                    repository = app.notebookRepository,
+                    thumbnailManager = app.thumbnailManager,
+                ),
             )
             HomeScreen(
                 viewModel = homeViewModel,
@@ -69,6 +72,7 @@ fun MyNotesApp() {
                     repository = app.notebookRepository,
                     mathRecognizer = app.mathRecognizer,
                     persistenceScope = app.applicationScope,
+                    thumbnailManager = app.thumbnailManager,
                 ),
             )
             EditorScreen(

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.mynotes.data.local.NotebookRepository
+import com.example.mynotes.data.local.NotebookThumbnailManager
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
@@ -51,6 +52,7 @@ class EditorViewModel(
     private val repository: NotebookRepository,
     private val mathRecognizer: OnnxMathRecognizer,
     private val persistenceScope: CoroutineScope,
+    private val thumbnailManager: NotebookThumbnailManager? = null,
 ) : ViewModel() {
 
     private val historiesByPageId = HashMap<String, UndoRedoManager<PageContentSnapshot>>()
@@ -365,6 +367,7 @@ class EditorViewModel(
             debouncedSaveJob?.cancel()
             persistDirtyPagesSuspend()
             repository.deletePages(notebookId, selected)
+            thumbnailManager?.scheduleRefreshFromRepository(notebookId, repository)
             _uiState.update {
                 it.copy(
                     isSelectMode = false,
@@ -399,6 +402,9 @@ class EditorViewModel(
 
         viewModelScope.launch {
             repository.reorderPages(notebookId, mutableOrder)
+            if (currentIdx == 0 || newIdx == 0) {
+                thumbnailManager?.scheduleRefreshFromRepository(notebookId, repository)
+            }
         }
     }
 
@@ -409,6 +415,25 @@ class EditorViewModel(
         viewModelScope.launch {
             repository.updatePageTemplate(page.id, template)
             bumpThumbnailRevision(page.id)
+            if (page.pageIndex == 0) {
+                val updatedPage = page.copy(templateType = template)
+                val strokes = if (page.id in loadedPageIds) {
+                    _uiState.value.strokesByPageId[page.id].orEmpty()
+                } else {
+                    repository.loadPageStrokes(updatedPage)
+                }
+                val mathBlocks = if (page.id in loadedPageIds) {
+                    _uiState.value.mathBlocksByPageId[page.id].orEmpty()
+                } else {
+                    repository.loadPageMathBlocks(updatedPage)
+                }
+                thumbnailManager?.generateAndSave(
+                    notebookId = notebookId,
+                    firstPage = updatedPage,
+                    strokes = strokes,
+                    mathBlocks = mathBlocks,
+                )
+            }
         }
     }
 
@@ -910,6 +935,14 @@ class EditorViewModel(
             try {
                 for ((page, strokes, mathBlocks) in toSave) {
                     repository.savePageContent(page, strokes, mathBlocks)
+                    if (page.pageIndex == 0) {
+                        thumbnailManager?.generateAndSave(
+                            notebookId = notebookId,
+                            firstPage = page,
+                            strokes = strokes,
+                            mathBlocks = mathBlocks,
+                        )
+                    }
                 }
                 if (dirtyPageIds.isEmpty()) {
                     _uiState.update { it.copy(saveStatus = SaveStatus.SAVED) }
@@ -942,6 +975,14 @@ class EditorViewModel(
             withContext(NonCancellable) {
                 for ((page, strokes, mathBlocks) in toSave) {
                     repository.savePageContent(page, strokes, mathBlocks)
+                    if (page.pageIndex == 0) {
+                        thumbnailManager?.generateAndSave(
+                            notebookId = notebookId,
+                            firstPage = page,
+                            strokes = strokes,
+                            mathBlocks = mathBlocks,
+                        )
+                    }
                 }
             }
             if (dirtyPageIds.isEmpty()) {
@@ -981,6 +1022,7 @@ class EditorViewModel(
             repository: NotebookRepository,
             mathRecognizer: OnnxMathRecognizer,
             persistenceScope: CoroutineScope,
+            thumbnailManager: NotebookThumbnailManager? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -990,6 +1032,7 @@ class EditorViewModel(
                     repository = repository,
                     mathRecognizer = mathRecognizer,
                     persistenceScope = persistenceScope,
+                    thumbnailManager = thumbnailManager,
                 ) as T
         }
     }

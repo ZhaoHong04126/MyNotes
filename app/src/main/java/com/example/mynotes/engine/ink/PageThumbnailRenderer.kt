@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.util.LruCache
 import androidx.core.graphics.withMatrix
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
@@ -76,23 +77,40 @@ class PageThumbnailCache(
         const val THUMB_HEIGHT_PX = 254 // ~180 / 0.7072f (A4)
         private const val DEFAULT_CACHE_MEMORY_KB = 16 * 1024 // 16 MB
 
+        /**
+         * Renders an A4 note page preview compositing in exact page order:
+         * 1. White paper + template lines (`BLANK`, `RULED`, `GRID`) or optional [pdfBackground]
+         * 2. Committed Jetpack Ink vector [strokes] scaled via [CanvasStrokeRenderer]
+         * 3. Rendered [mathBlocks] via `JLatexMathDrawable` fitted to their relative page bounds
+         */
         fun renderThumbnailBitmap(
             template: PageTemplate,
             strokes: List<Stroke>,
             mathBlocks: List<MathBlock>,
+            widthPx: Int = THUMB_WIDTH_PX,
+            heightPx: Int = THUMB_HEIGHT_PX,
+            pdfBackground: Bitmap? = null,
         ): Bitmap {
-            val bitmap = Bitmap.createBitmap(THUMB_WIDTH_PX, THUMB_HEIGHT_PX, Bitmap.Config.ARGB_8888)
+            val safeWidth = widthPx.coerceAtLeast(1)
+            val safeHeight = heightPx.coerceAtLeast(1)
+            val bitmap = Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
 
-            val scaleX = THUMB_WIDTH_PX / DocumentLayout.PAGE_WIDTH_WORLD
-            val scaleY = THUMB_HEIGHT_PX / DocumentLayout.PAGE_HEIGHT_WORLD
+            val scaleX = safeWidth / DocumentLayout.PAGE_WIDTH_WORLD
+            val scaleY = safeHeight / DocumentLayout.PAGE_HEIGHT_WORLD
             val scale = minOf(scaleX, scaleY)
 
-            // 1. Miniature template background
-            drawTemplate(canvas, template, scale)
+            // 1. Page background: PDF bitmap (if present) or vector template lines
+            if (template == PageTemplate.PDF && pdfBackground != null && !pdfBackground.isRecycled) {
+                val destRect = Rect(0, 0, safeWidth, safeHeight)
+                val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(pdfBackground, null, destRect, bitmapPaint)
+            } else {
+                drawTemplate(canvas, template, scale, safeWidth, safeHeight)
+            }
 
-            // 2. Miniature vector strokes
+            // 2. Vector ink strokes
             if (strokes.isNotEmpty()) {
                 val matrix = Matrix().apply { setScale(scale, scale) }
                 val strokeRenderer = CanvasStrokeRenderer.create()
@@ -103,67 +121,98 @@ class PageThumbnailCache(
                 }
             }
 
-            // 3. Miniature MathBlock previews
+            // 3. Rendered LaTeX MathBlocks fitted proportionally to their relative page bounds
             for (block in mathBlocks) {
                 val drawable = LatexDrawableRenderer.createDrawable(
                     latex = block.latex,
-                    textSizePx = (block.fontSize * scale).coerceAtLeast(10f),
+                    textSizePx = block.fontSize.coerceAtLeast(64f),
                     colorArgb = block.textColorArgb,
-                    paddingPx = 1,
+                    paddingPx = 4,
                     backgroundColorArgb = Color.TRANSPARENT,
                 ) ?: continue
-                val left = (block.x * scale).toInt()
-                val top = (block.y * scale).toInt()
-                val right = ((block.x + block.width) * scale).toInt().coerceAtLeast(left + 4)
-                val bottom = ((block.y + block.height) * scale).toInt().coerceAtLeast(top + 4)
-                drawable.setBounds(left, top, right, bottom)
+                val targetLeft = block.x * scale
+                val targetTop = block.y * scale
+                val targetWidth = (block.width * scale).coerceAtLeast(4f)
+                val targetHeight = (block.height * scale).coerceAtLeast(4f)
+
+                val intrinsicW = drawable.intrinsicWidth.coerceAtLeast(1).toFloat()
+                val intrinsicH = drawable.intrinsicHeight.coerceAtLeast(1).toFloat()
+                val fitScale = minOf(targetWidth / intrinsicW, targetHeight / intrinsicH)
+                val drawnW = intrinsicW * fitScale
+                val drawnH = intrinsicH * fitScale
+                val offsetX = targetLeft + (targetWidth - drawnW) * 0.5f
+                val offsetY = targetTop + (targetHeight - drawnH) * 0.5f
+
+                canvas.save()
+                canvas.translate(offsetX, offsetY)
+                canvas.scale(fitScale, fitScale)
+                drawable.setBounds(0, 0, intrinsicW.toInt(), intrinsicH.toInt())
                 drawable.draw(canvas)
+                canvas.restore()
             }
 
             return bitmap
         }
 
-        private fun drawTemplate(canvas: Canvas, template: PageTemplate, scale: Float) {
+        private fun drawTemplate(
+            canvas: Canvas,
+            template: PageTemplate,
+            scale: Float,
+            widthPx: Int,
+            heightPx: Int,
+        ) {
             when (template) {
                 PageTemplate.BLANK, PageTemplate.PDF -> Unit
                 PageTemplate.RULED -> {
-                    val linePaint = Paint().apply {
+                    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = 0xFFD0DCEB.toInt()
-                        strokeWidth = 0.8f
+                        strokeWidth = (1.6f * scale).coerceAtLeast(0.8f)
                     }
                     val spacing = 56f * scale
                     var y = spacing
-                    while (y < THUMB_HEIGHT_PX) {
-                        canvas.drawLine(0f, y, THUMB_WIDTH_PX.toFloat(), y, linePaint)
+                    while (y < heightPx) {
+                        canvas.drawLine(0f, y, widthPx.toFloat(), y, linePaint)
                         y += spacing
                     }
-                    val marginPaint = Paint().apply {
+                    val marginPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = 0xFFE7B9B9.toInt()
-                        strokeWidth = 0.9f
+                        strokeWidth = (2.0f * scale).coerceAtLeast(0.9f)
                     }
                     val marginX = 128f * scale
-                    canvas.drawLine(marginX, 0f, marginX, THUMB_HEIGHT_PX.toFloat(), marginPaint)
+                    canvas.drawLine(marginX, 0f, marginX, heightPx.toFloat(), marginPaint)
                 }
                 PageTemplate.GRID -> {
-                    val minorPaint = Paint().apply {
+                    val minorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = 0xFFE6E4DC.toInt()
-                        strokeWidth = 0.6f
+                        strokeWidth = (1.2f * scale).coerceAtLeast(0.6f)
                     }
-                    val majorPaint = Paint().apply {
+                    val majorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = 0xFFD0CDC2.toInt()
-                        strokeWidth = 0.9f
+                        strokeWidth = (1.8f * scale).coerceAtLeast(0.9f)
                     }
                     val cell = 40f * scale
                     var col = 0
-                    while (col * cell < THUMB_WIDTH_PX) {
+                    while (col * cell < widthPx) {
                         val x = col * cell
-                        canvas.drawLine(x, 0f, x, THUMB_HEIGHT_PX.toFloat(), if (col % 5 == 0) majorPaint else minorPaint)
+                        canvas.drawLine(
+                            x,
+                            0f,
+                            x,
+                            heightPx.toFloat(),
+                            if (col % 5 == 0) majorPaint else minorPaint,
+                        )
                         col++
                     }
                     var row = 0
-                    while (row * cell < THUMB_HEIGHT_PX) {
+                    while (row * cell < heightPx) {
                         val y = row * cell
-                        canvas.drawLine(0f, y, THUMB_WIDTH_PX.toFloat(), y, if (row % 5 == 0) majorPaint else minorPaint)
+                        canvas.drawLine(
+                            0f,
+                            y,
+                            widthPx.toFloat(),
+                            y,
+                            if (row % 5 == 0) majorPaint else minorPaint,
+                        )
                         row++
                     }
                 }

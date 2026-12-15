@@ -1,5 +1,6 @@
 package com.example.mynotes.ui.home
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -7,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -84,14 +86,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -235,9 +241,13 @@ fun HomeScreen(
                         ) {
                             items(items = uiState.displayedNotebooks, key = { it.id }) { notebook ->
                                 val folder = notebook.folderId?.let { foldersById[it] }
+                                val thumbnailRevision = uiState.thumbnailRevisions[notebook.id] ?: 0L
                                 NotebookGridCard(
                                     notebook = notebook,
                                     folder = folder,
+                                    thumbnailRevision = thumbnailRevision,
+                                    getCachedThumbnail = viewModel::getCachedThumbnail,
+                                    loadThumbnail = viewModel::loadThumbnail,
                                     isTrashView = isTrashView,
                                     onOpen = {
                                         if (isTrashView) {
@@ -1050,6 +1060,9 @@ private fun HomeTopSearchSortBar(
 private fun NotebookGridCard(
     notebook: Notebook,
     folder: Folder?,
+    thumbnailRevision: Long,
+    getCachedThumbnail: (String) -> Bitmap?,
+    loadThumbnail: suspend (String) -> Bitmap?,
     isTrashView: Boolean,
     onOpen: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -1061,6 +1074,15 @@ private fun NotebookGridCard(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val coverColor = Color(notebook.coverColor)
+
+    val previewBitmap by produceState<Bitmap?>(
+        initialValue = getCachedThumbnail(notebook.id),
+        key1 = notebook.id,
+        key2 = thumbnailRevision,
+        key3 = notebook.updatedAt,
+    ) {
+        value = loadThumbnail(notebook.id)
+    }
 
     ElevatedCard(
         modifier = Modifier
@@ -1074,32 +1096,90 @@ private fun NotebookGridCard(
         shape = RoundedCornerShape(16.dp),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Styled Notebook Cover Header with Left Binding Spine
+            // First-Page Content Preview Area (Page 1 template + ink strokes + LaTeX MathBlocks)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.62f)
-                    .background(if (isTrashView) coverColor.copy(alpha = 0.68f) else coverColor),
+                    .weight(0.65f)
+                    .background(Color(0xFFF6F7F9)),
             ) {
-                // Darker binding spine strip along the left edge
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(14.dp)
-                        .background(Color.Black.copy(alpha = 0.22f)),
-                )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // Subtle colored binding accent strip preserving notebook color identity
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(6.dp)
+                            .background(if (isTrashView) coverColor.copy(alpha = 0.55f) else coverColor),
+                    )
 
-                // Top-Start: Template Badge
+                    // White paper surface rendering Page 1 cached Bitmap
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Color.White),
+                    ) {
+                        val bmp = previewBitmap
+                        if (bmp != null && !bmp.isRecycled) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "${notebook.title} 第一頁預覽",
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
+                        // Subtle inner depth shadow along the binding spine and top edge
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(10.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color.Black.copy(alpha = 0.08f),
+                                            Color.Transparent,
+                                        ),
+                                    ),
+                                ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Black.copy(alpha = 0.05f),
+                                            Color.Transparent,
+                                        ),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+
+                // Soft dim scrim for trashed notebooks
+                if (isTrashView) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.14f)),
+                    )
+                }
+
+                // Top-Start: High-Contrast Template Badge over white paper
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 24.dp, top = 12.dp),
+                        .padding(start = 14.dp, top = 10.dp),
                     shape = RoundedCornerShape(10.dp),
-                    color = Color.White.copy(alpha = 0.2f),
+                    color = Color(0x8C1C1F26),
                 ) {
                     Text(
                         text = notebook.defaultTemplate.displayName,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
@@ -1110,9 +1190,9 @@ private fun NotebookGridCard(
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(start = 24.dp, bottom = 10.dp, end = 12.dp),
+                            .padding(start = 14.dp, bottom = 10.dp, end = 12.dp),
                         shape = RoundedCornerShape(8.dp),
-                        color = Color.Black.copy(alpha = 0.28f),
+                        color = Color(0x991C1F26),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
@@ -1128,7 +1208,7 @@ private fun NotebookGridCard(
                             Text(
                                 text = folder.name,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.95f),
+                                color = Color.White.copy(alpha = 0.96f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1136,130 +1216,142 @@ private fun NotebookGridCard(
                     }
                 }
 
-                // Top-End: Favorite Star Toggle + Three-Dot Overflow Menu
-                Row(
+                // Top-End: Translucent Scrim Pill keeping Favorite Star & Menu high-contrast over white paper
+                Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(top = 8.dp, end = 8.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Black.copy(alpha = 0.34f),
                 ) {
-                    if (!isTrashView) {
-                        IconButton(
-                            onClick = onToggleFavorite,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (notebook.isFavorite) {
-                                    Icons.Rounded.Star
-                                } else {
-                                    Icons.Rounded.StarOutline
-                                },
-                                contentDescription = if (notebook.isFavorite) "取消星號" else "加入星號",
-                                tint = if (notebook.isFavorite) {
-                                    FavoriteGoldColor
-                                } else {
-                                    Color.White.copy(alpha = 0.78f)
-                                },
-                                modifier = Modifier.size(20.dp),
-                            )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!isTrashView) {
+                            IconButton(
+                                onClick = onToggleFavorite,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (notebook.isFavorite) {
+                                        Icons.Rounded.Star
+                                    } else {
+                                        Icons.Rounded.StarOutline
+                                    },
+                                    contentDescription = if (notebook.isFavorite) "取消星號" else "加入星號",
+                                    tint = if (notebook.isFavorite) {
+                                        FavoriteGoldColor
+                                    } else {
+                                        Color.White.copy(alpha = 0.92f)
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
-                    }
 
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = "筆記本選項",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false },
-                        ) {
-                            if (isTrashView) {
-                                DropdownMenuItem(
-                                    text = { Text("還原筆記本") },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onRestoreRequest()
-                                    },
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "筆記本選項",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("永久刪除", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Rounded.DeleteForever,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onPermanentDeleteRequest()
-                                    },
-                                )
-                            } else {
-                                DropdownMenuItem(
-                                    text = { Text("移動至資料夾") },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.DriveFileMove,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onMoveToFolderRequest()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("重新命名") },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Rounded.DriveFileRenameOutline,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onRenameRequest()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("移至垃圾桶", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Rounded.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onMoveToTrashRequest()
-                                    },
-                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                            ) {
+                                if (isTrashView) {
+                                    DropdownMenuItem(
+                                        text = { Text("還原筆記本") },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onRestoreRequest()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("永久刪除", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.DeleteForever,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onPermanentDeleteRequest()
+                                        },
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text("移動至資料夾") },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.DriveFileMove,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onMoveToFolderRequest()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("重新命名") },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.DriveFileRenameOutline,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onRenameRequest()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("移至垃圾桶", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onMoveToTrashRequest()
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
+            // Hairline separator between white Page 1 preview and card metadata footer
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+            )
+
             // Metadata footer
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.38f)
+                    .weight(0.35f)
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(

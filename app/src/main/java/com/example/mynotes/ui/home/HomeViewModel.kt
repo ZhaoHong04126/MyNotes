@@ -1,9 +1,11 @@
 package com.example.mynotes.ui.home
 
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.mynotes.data.local.NotebookRepository
+import com.example.mynotes.data.local.NotebookThumbnailManager
 import com.example.mynotes.domain.model.BookmarkedPageSummary
 import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.Notebook
@@ -65,6 +67,7 @@ data class HomeUiState(
     val folders: List<Folder> = emptyList(),
     val displayedNotebooks: List<Notebook> = emptyList(),
     val bookmarkedPages: List<BookmarkedPageSummary> = emptyList(),
+    val thumbnailRevisions: Map<String, Long> = emptyMap(),
     val allActiveCount: Int = 0,
     val favoriteCount: Int = 0,
     val bookmarkedPageCount: Int = 0,
@@ -91,16 +94,20 @@ private data class HomeFilterControls(
 
 class HomeViewModel(
     private val repository: NotebookRepository,
+    private val thumbnailManager: NotebookThumbnailManager,
 ) : ViewModel() {
 
     private val controls = MutableStateFlow(HomeFilterControls())
+    @Volatile
+    private var latestTrashedIds: List<String> = emptyList()
 
     val uiState: StateFlow<HomeUiState> = combine(
         repository.observeNotebooks(),
         repository.observeFolders(),
         repository.observeBookmarkedPages(),
         controls,
-    ) { allNotebooks, folders, allBookmarkedPages, filter ->
+        thumbnailManager.thumbnailRevisions,
+    ) { allNotebooks, folders, allBookmarkedPages, filter, thumbRevisions ->
         val validDestination = when (val dest = filter.destination) {
             is HomeNavDestination.FolderView -> {
                 if (folders.any { it.id == dest.folderId }) dest else HomeNavDestination.AllNotebooks
@@ -110,6 +117,7 @@ class HomeViewModel(
 
         val activeNotebooks = allNotebooks.filter { !it.isTrashed }
         val trashedNotebooks = allNotebooks.filter { it.isTrashed }
+        latestTrashedIds = trashedNotebooks.map { it.id }
         val favoriteNotebooks = activeNotebooks.filter { it.isFavorite }
 
         val destinationNotebooks = when (validDestination) {
@@ -156,6 +164,7 @@ class HomeViewModel(
             folders = folders,
             displayedNotebooks = sortedNotebooks,
             bookmarkedPages = sortedBookmarkedPages,
+            thumbnailRevisions = thumbRevisions,
             allActiveCount = activeNotebooks.size,
             favoriteCount = favoriteNotebooks.size,
             bookmarkedPageCount = allBookmarkedPages.size,
@@ -191,6 +200,19 @@ class HomeViewModel(
         controls.value = controls.value.copy(sortOrder = order)
     }
 
+    /**
+     * Synchronous in-memory cache lookup so returning to the shelf shows the updated Page 1 preview
+     * on frame 0 without flicker.
+     */
+    fun getCachedThumbnail(notebookId: String): Bitmap? =
+        thumbnailManager.getCachedInMemory(notebookId)
+
+    /**
+     * Loads the cached PNG from disk or lazily generates Page 1's preview strictly off the main thread.
+     */
+    suspend fun loadThumbnail(notebookId: String): Bitmap? =
+        thumbnailManager.loadOrGenerateThumbnail(notebookId, repository)
+
     fun createNotebook(
         title: String,
         coverColor: Int,
@@ -205,6 +227,7 @@ class HomeViewModel(
                 defaultTemplate = defaultTemplate,
                 folderId = folderId,
             )
+            thumbnailManager.scheduleRefreshFromRepository(created.id, repository)
             onCreated(created.id)
         }
     }
@@ -242,12 +265,15 @@ class HomeViewModel(
     fun deleteNotebookPermanently(notebookId: String) {
         viewModelScope.launch {
             repository.deleteNotebook(notebookId)
+            thumbnailManager.deleteThumbnail(notebookId)
         }
     }
 
     fun emptyTrash() {
+        val trashedIds = latestTrashedIds
         viewModelScope.launch {
             repository.emptyTrash()
+            trashedIds.forEach { thumbnailManager.deleteThumbnail(it) }
         }
     }
 
@@ -283,11 +309,17 @@ class HomeViewModel(
     }
 
     companion object {
-        fun provideFactory(repository: NotebookRepository): ViewModelProvider.Factory =
+        fun provideFactory(
+            repository: NotebookRepository,
+            thumbnailManager: NotebookThumbnailManager,
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    HomeViewModel(repository) as T
+                    HomeViewModel(
+                        repository = repository,
+                        thumbnailManager = thumbnailManager,
+                    ) as T
             }
     }
 }

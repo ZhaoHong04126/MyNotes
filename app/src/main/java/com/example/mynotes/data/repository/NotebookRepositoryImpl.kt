@@ -56,6 +56,9 @@ class NotebookRepositoryImpl(
             rows.map(PageEntity::toDomain)
         }
 
+    override suspend fun getFirstPage(notebookId: String): NotePage? =
+        pageDao.getFirstPage(notebookId)?.toDomain()
+
     override suspend fun getNotebook(notebookId: String): Notebook? {
         val entity = notebookDao.getById(notebookId) ?: return null
         val pageCount = pageDao.getPagesForNotebook(notebookId).size

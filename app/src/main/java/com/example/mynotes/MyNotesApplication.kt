@@ -6,6 +6,7 @@ import com.example.mynotes.data.local.InkFileStorage
 import com.example.mynotes.data.local.MathBlockFileStorage
 import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookRepository
+import com.example.mynotes.data.local.NotebookThumbnailManager
 import com.example.mynotes.data.local.StrokeFileStore
 import com.example.mynotes.data.repository.NotebookRepositoryImpl
 import com.example.mynotes.engine.ocr.OnnxMathRecognizer
@@ -48,5 +49,12 @@ class MyNotesApplication : Application() {
 
     val mathRecognizer: OnnxMathRecognizer by lazy {
         Pix2TextOnnxMathRecognizer(context = this)
+    }
+
+    val thumbnailManager: NotebookThumbnailManager by lazy {
+        NotebookThumbnailManager(
+            context = this,
+            backgroundScope = applicationScope,
+        )
     }
 }
