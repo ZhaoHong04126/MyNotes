@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -25,9 +26,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke as ComposeStroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
@@ -65,7 +63,6 @@ fun InkCanvasContainer(
     activeTool: ToolType,
     activeBrush: Brush,
     viewport: CanvasViewportTransform,
-    onViewportSizeChanged: (widthPx: Float, heightPx: Float, topPaddingPx: Float) -> Unit,
     onTransformGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
     onActivePageTouched: (pageIndex: Int) -> Unit,
     onStrokesFinished: (pageId: String, List<Stroke>) -> Unit,
@@ -78,7 +75,6 @@ fun InkCanvasContainer(
     onMoveSelectedStrokes: (dxLocal: Float, dyLocal: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val latestOnSizeChanged by rememberUpdatedState(onViewportSizeChanged)
     val latestOnTransform by rememberUpdatedState(onTransformGesture)
     val latestOnActivePageTouched by rememberUpdatedState(onActivePageTouched)
     val latestOnStrokesFinished by rememberUpdatedState(onStrokesFinished)
@@ -90,18 +86,11 @@ fun InkCanvasContainer(
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
     val latestOnMoveSelected by rememberUpdatedState(onMoveSelectedStrokes)
 
-    val density = LocalDensity.current
-    val topPaddingPx = with(density) { 24.dp.toPx() }
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFE5E7EB))
-            .onSizeChanged { size ->
-                if (size.width > 0 && size.height > 0) {
-                    latestOnSizeChanged(size.width.toFloat(), size.height.toFloat(), topPaddingPx)
-                }
-            }
+            .clipToBounds()
+            .background(Color(0xFFE8EAED))
             // Layer 1 Gesture Handler: strictly processes PointerType.Touch (finger) for 2D pan/zoom.
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -198,7 +187,7 @@ private fun ContinuousPagesBackground(
     viewport: CanvasViewportTransform,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier = modifier) {
+    Canvas(modifier = modifier.clipToBounds()) {
         if (pages.isEmpty()) return@Canvas
         val scale = viewport.scale
         val visibleRange = DocumentLayout.visiblePageRange(
@@ -210,17 +199,23 @@ private fun ContinuousPagesBackground(
 
         val pageWidthPx = DocumentLayout.PAGE_WIDTH_WORLD * scale
         val pageHeightPx = DocumentLayout.PAGE_HEIGHT_WORLD * scale
-        val cornerPx = (4f * scale).coerceIn(2f, 8f)
+        val cornerPx = (6f * scale).coerceIn(3f, 10f)
 
         for (pageIndex in visibleRange) {
             val page = pages.getOrNull(pageIndex) ?: continue
             val topLeft = viewport.worldToScreen(0f, DocumentLayout.pageTopWorld(pageIndex))
 
-            // Subtle page drop shadow
+            // Layered soft elevation shadow (~4dp) so each white page sheet pops off #E8EAED
             drawRoundRect(
-                color = Color(0x18000000),
-                topLeft = Offset(topLeft.x + 2f, topLeft.y + 4f),
-                size = Size(pageWidthPx, pageHeightPx),
+                color = Color(0x0D000000),
+                topLeft = Offset(topLeft.x - 2f, topLeft.y + 4f),
+                size = Size(pageWidthPx + 4f, pageHeightPx + 4f),
+                cornerRadius = CornerRadius(cornerPx + 2f, cornerPx + 2f),
+            )
+            drawRoundRect(
+                color = Color(0x16000000),
+                topLeft = Offset(topLeft.x, topLeft.y + 3f),
+                size = Size(pageWidthPx, pageHeightPx + 1f),
                 cornerRadius = CornerRadius(cornerPx, cornerPx),
             )
 
@@ -396,6 +391,8 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     init {
+        clipChildren = true
+        clipToPadding = true
         addView(
             finishedStrokesView,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),

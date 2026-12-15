@@ -154,9 +154,9 @@ class InkEngineUnitTest {
         val viewportHeight = 800f
         val topPadding = 48f
 
-        // 100% Fit-to-Width = 92% of viewport width / PAGE_WIDTH_WORLD
+        // 100% Fit-to-Width = 88% of viewport width / PAGE_WIDTH_WORLD
         val fitScale = DocumentLayout.fitWidthScale(viewportWidth)
-        assertEquals(1.104f, fitScale, 1e-3f)
+        assertEquals(1.056f, fitScale, 1e-3f)
 
         // When zoomed out to 80% of fitScale (scaled width < viewportWidth), horizontal offset MUST stay centered
         // and vertical offset MUST NOT exceed topPadding (no huge gray void at top or left).

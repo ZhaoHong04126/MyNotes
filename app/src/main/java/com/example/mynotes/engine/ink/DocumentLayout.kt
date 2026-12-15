@@ -16,13 +16,13 @@ object DocumentLayout {
     const val PAGE_WIDTH_WORLD = 1000f
     const val PAGE_HEIGHT_WORLD = 1414f
     const val PAGE_ASPECT_RATIO = PAGE_WIDTH_WORLD / PAGE_HEIGHT_WORLD // ~0.7072f (A4)
-    const val PAGE_GAP_WORLD = 28f
+    const val PAGE_GAP_WORLD = 36f
     const val PAGE_STRIDE_WORLD = PAGE_HEIGHT_WORLD + PAGE_GAP_WORLD
 
-    const val FIT_WIDTH_FILL_FRACTION = 0.92f
+    const val FIT_WIDTH_FILL_FRACTION = 0.88f
     const val DEFAULT_TOP_PADDING_PX = 24f
     const val HORIZONTAL_PAN_PADDING_PX = 32f
-    const val BOTTOM_OVERSCROLL_PADDING_PX = 64f
+    const val BOTTOM_OVERSCROLL_PADDING_PX = 48f
 
     fun pageTopWorld(pageIndex: Int): Float = pageIndex.coerceAtLeast(0) * PAGE_STRIDE_WORLD
 
@@ -91,7 +91,7 @@ object DocumentLayout {
     }
 
     /**
-     * Defines `100%` Fit-to-Width scale (`viewportWidth * 0.92f / PAGE_WIDTH_WORLD`).
+     * Defines `100%` Fit-to-Width scale (`viewportWidth * 0.88f / PAGE_WIDTH_WORLD`).
      */
     fun fitWidthScale(viewportWidthPx: Float): Float {
         if (viewportWidthPx <= 0f) return 1f

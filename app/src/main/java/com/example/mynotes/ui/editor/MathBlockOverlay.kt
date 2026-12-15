@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -84,7 +85,7 @@ fun MathBlockOverlayLayer(
         prefetchMarginPages = 0,
     )
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().clipToBounds()) {
         for (pageIndex in visibleRange) {
             val page = pages.getOrNull(pageIndex) ?: continue
             val pageBlocks = mathBlocksByPageId[page.id].orEmpty()

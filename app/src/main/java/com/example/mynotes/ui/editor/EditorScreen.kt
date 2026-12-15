@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -186,15 +187,24 @@ fun EditorScreen(
                 )
             }
 
-            // Right Pane: Continuous Vertical Multi-Page Canvas
+            // Right Pane: Continuous Vertical Multi-Page Canvas (strictly clipped to pane bounds)
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .clipToBounds(),
             ) {
                 val density = LocalDensity.current
-                val viewportWidthPx = with(density) { maxWidth.toPx() }
-                val viewportHeightPx = with(density) { maxHeight.toPx() }
+                val viewportWidthPx = constraints.maxWidth.toFloat()
+                val viewportHeightPx = constraints.maxHeight.toFloat()
+                val topPaddingPx = with(density) { 24.dp.toPx() }
+
+                // React immediately whenever the right-pane width changes (e.g., sidebar opens/closes)
+                LaunchedEffect(viewportWidthPx, viewportHeightPx, topPaddingPx) {
+                    if (viewportWidthPx > 0f && viewportHeightPx > 0f) {
+                        viewModel.onViewportSizeChanged(viewportWidthPx, viewportHeightPx, topPaddingPx)
+                    }
+                }
 
                 InkCanvasContainer(
                     pages = uiState.pages,
@@ -205,7 +215,6 @@ fun EditorScreen(
                     activeTool = uiState.selectedTool,
                     activeBrush = uiState.activeBrush,
                     viewport = uiState.viewport,
-                    onViewportSizeChanged = viewModel::onViewportSizeChanged,
                     onTransformGesture = viewModel::onTransformGesture,
                     onActivePageTouched = viewModel::onActivePageTouched,
                     onStrokesFinished = viewModel::onStrokesFinished,
@@ -517,7 +526,7 @@ private fun EditorWritingToolbarRow(
                 .weight(1f)
                 .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             ToolToggleButton(
                 icon = Icons.Rounded.Edit,
