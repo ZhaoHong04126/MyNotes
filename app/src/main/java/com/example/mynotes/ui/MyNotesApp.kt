@@ -75,6 +75,9 @@ fun MyNotesApp() {
                     persistenceScope = app.applicationScope,
                     thumbnailManager = app.thumbnailManager,
                     thicknessStore = app.strokeThicknessStore,
+                    colorPaletteStore = app.colorPaletteStore,
+                    eraserSettingsStore = app.eraserSettingsStore,
+                    highlighterSettingsStore = app.highlighterSettingsStore,
                 ),
             )
             EditorScreen(

@@ -9,7 +9,9 @@ import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
-import com.example.mynotes.engine.ink.InkColorPreset
+import com.example.mynotes.engine.ink.EraserSettings
+import com.example.mynotes.engine.ink.HighlighterSettings
+import com.example.mynotes.engine.ink.InkColorPalette
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.WorldBounds
@@ -64,14 +66,19 @@ data class EditorUiState(
     val editingTextBlock: TextBlock? = null,
     val statusMessage: String? = null,
 
-    // Active tool & viewport
+    // Active tool & viewport (Pen and Highlighter maintain completely independent palettes & settings)
     val selectedTool: ToolType = ToolType.PEN,
     val isTempEraserActive: Boolean = false,
-    val selectedColor: InkColorPreset = InkColorPreset.BLACK,
+    val penColors: List<Int> = InkColorPalette.DEFAULT_COLORS,
+    val selectedPenColorIndex: Int = 0,
+    val highlighterColors: List<Int> = InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS,
+    val selectedHighlighterColorIndex: Int = 0,
     val penThicknessSlots: StrokeThicknessSlots = StrokeThicknessSlots.DEFAULT_PEN,
     val highlighterThicknessSlots: StrokeThicknessSlots = StrokeThicknessSlots.DEFAULT_HIGHLIGHTER,
     val selectedPenSlotIndex: Int = 0,
-    val selectedHighlighterSlotIndex: Int = 0,
+    val selectedHighlighterSlotIndex: Int = 1,
+    val highlighterSettings: HighlighterSettings = HighlighterSettings(),
+    val eraserSettings: EraserSettings = EraserSettings(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val fitWidthScale: Float = 1f,
@@ -120,10 +127,37 @@ data class EditorUiState(
         }
 
     /**
-     * Tool whose 3 thickness slots are currently displayed and edited in the writing toolbar.
+     * Tool whose color palette and 3 thickness slots are currently shown in the writing toolbar.
      */
     val activeThicknessTool: ToolType
         get() = if (selectedTool == ToolType.HIGHLIGHTER) ToolType.HIGHLIGHTER else ToolType.PEN
+
+    val activePaletteTool: ToolType
+        get() = activeThicknessTool
+
+    val colorPalette: List<Int>
+        get() = if (activePaletteTool == ToolType.HIGHLIGHTER) highlighterColors else penColors
+
+    val selectedColorIndex: Int
+        get() = if (activePaletteTool == ToolType.HIGHLIGHTER) {
+            selectedHighlighterColorIndex
+        } else {
+            selectedPenColorIndex
+        }
+
+    val selectedColorArgb: Int
+        get() = colorPalette.getOrElse(selectedColorIndex) {
+            if (activePaletteTool == ToolType.HIGHLIGHTER) {
+                InkColorPalette.HIGHLIGHTER_YELLOW_ARGB
+            } else {
+                InkColorPalette.BLACK_ARGB
+            }
+        }
+
+    val selectedHighlighterColorArgb: Int
+        get() = highlighterColors.getOrElse(selectedHighlighterColorIndex) {
+            InkColorPalette.HIGHLIGHTER_YELLOW_ARGB
+        }
 
     val activeThicknessSlots: StrokeThicknessSlots
         get() = if (activeThicknessTool == ToolType.HIGHLIGHTER) {
@@ -140,14 +174,27 @@ data class EditorUiState(
         }
 
     val activeStrokeThickness: Float
-        get() = activeThicknessSlots[activeThicknessSlotIndex]
+        get() = if (activeThicknessTool == ToolType.HIGHLIGHTER) {
+            highlighterSettings.widthWorld
+        } else {
+            penThicknessSlots[selectedPenSlotIndex]
+        }
 
     val activeBrush: Brush
-        get() = InkToolManager.createBrush(
-            toolType = selectedTool,
-            colorPreset = selectedColor,
-            sizePx = activeStrokeThickness,
-        )
+        get() = if (selectedTool == ToolType.HIGHLIGHTER) {
+            InkToolManager.createBrush(
+                toolType = ToolType.HIGHLIGHTER,
+                colorArgb = selectedHighlighterColorArgb,
+                sizePx = highlighterSettings.widthWorld,
+                highlighterAlpha = highlighterSettings.opacity,
+            )
+        } else {
+            InkToolManager.createBrush(
+                toolType = selectedTool,
+                colorArgb = penColors.getOrElse(selectedPenColorIndex) { InkColorPalette.BLACK_ARGB },
+                sizePx = penThicknessSlots[selectedPenSlotIndex],
+            )
+        }
 
     companion object {
         const val MIN_ZOOM = CanvasViewportTransform.MIN_SCALE

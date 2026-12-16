@@ -2,11 +2,17 @@ package com.example.mynotes
 
 import android.app.Application
 import com.example.mynotes.data.local.AppDatabase
+import com.example.mynotes.data.local.EraserSettingsStore
+import com.example.mynotes.data.local.HighlighterSettingsStore
+import com.example.mynotes.data.local.InkColorPaletteStore
 import com.example.mynotes.data.local.InkFileStorage
 import com.example.mynotes.data.local.MathBlockFileStorage
 import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
+import com.example.mynotes.data.local.SharedPreferencesEraserSettingsStore
+import com.example.mynotes.data.local.SharedPreferencesHighlighterSettingsStore
+import com.example.mynotes.data.local.SharedPreferencesInkColorPaletteStore
 import com.example.mynotes.data.local.SharedPreferencesStrokeThicknessStore
 import com.example.mynotes.data.local.StrokeFileStore
 import com.example.mynotes.data.local.StrokeThicknessStore
@@ -75,5 +81,17 @@ class MyNotesApplication : Application() {
 
     val strokeThicknessStore: StrokeThicknessStore by lazy {
         SharedPreferencesStrokeThicknessStore(this)
+    }
+
+    val colorPaletteStore: InkColorPaletteStore by lazy {
+        SharedPreferencesInkColorPaletteStore(this)
+    }
+
+    val eraserSettingsStore: EraserSettingsStore by lazy {
+        SharedPreferencesEraserSettingsStore(this)
+    }
+
+    val highlighterSettingsStore: HighlighterSettingsStore by lazy {
+        SharedPreferencesHighlighterSettingsStore(this)
     }
 }

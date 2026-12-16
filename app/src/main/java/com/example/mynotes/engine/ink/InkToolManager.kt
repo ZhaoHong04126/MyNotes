@@ -64,8 +64,8 @@ data class StrokeThicknessSlots(
 
         const val PEN_MIN_THICKNESS = 1.0f
         const val PEN_MAX_THICKNESS = 25.0f
-        const val HIGHLIGHTER_MIN_THICKNESS = 6.0f
-        const val HIGHLIGHTER_MAX_THICKNESS = 48.0f
+        const val HIGHLIGHTER_MIN_THICKNESS = 8.0f
+        const val HIGHLIGHTER_MAX_THICKNESS = 50.0f
 
         /** Calibration factor mapping Page World Units to millimeter display labels (2.5 -> 0.4 mm, 25.0 -> 4.0 mm). */
         const val WORLD_UNITS_TO_MM = 0.16f
@@ -180,11 +180,163 @@ object InkToolManager {
         colorPreset: InkColorPreset,
         sizePx: Float,
     ): Brush = createBrush(
+        toolType = toolType,
+        colorArgb = colorPreset.colorArgb,
+        sizePx = sizePx,
+    )
+
+    fun createBrush(
+        toolType: ToolType,
+        colorArgb: Int,
+        sizePx: Float,
+        highlighterAlpha: Float = DEFAULT_HIGHLIGHTER_ALPHA,
+    ): Brush = createBrush(
         BrushToolConfig(
             toolType = toolType,
-            colorArgb = colorPreset.colorArgb,
+            colorArgb = colorArgb or (0xFF shl 24),
             sizePx = StrokeThicknessSlots.clampThickness(toolType, sizePx),
-            highlighterAlpha = DEFAULT_HIGHLIGHTER_ALPHA,
+            highlighterAlpha = highlighterAlpha.coerceIn(0.05f, 1f),
         ),
     )
+}
+
+/**
+ * Curated default ink colors (strictly Black, Blue, Red), quick-pick study colors,
+ * and ARGB / Hex / HSV conversion utilities for the customizable toolbar color palette.
+ */
+object InkColorPalette {
+    val BLACK_ARGB: Int = 0xFF1A1C1E.toInt()
+    val BLUE_ARGB: Int = 0xFF1565C0.toInt()
+    val RED_ARGB: Int = 0xFFC62828.toInt()
+
+    /** The 3 core default Pen colors always pinned at the start of the Pen toolbar. */
+    val DEFAULT_COLORS: List<Int> = listOf(
+        BLACK_ARGB,
+        BLUE_ARGB,
+        RED_ARGB,
+    )
+
+    const val DEFAULT_COLOR_COUNT: Int = 3
+
+    val HIGHLIGHTER_YELLOW_ARGB: Int = 0xFFFFEB3B.toInt()
+    val HIGHLIGHTER_PINK_ARGB: Int = 0xFFF48FB1.toInt()
+    val HIGHLIGHTER_MINT_ARGB: Int = 0xFFA5D6A7.toInt()
+    val HIGHLIGHTER_SKY_ARGB: Int = 0xFF90CAF9.toInt()
+    val HIGHLIGHTER_LAVENDER_ARGB: Int = 0xFFCE93D8.toInt()
+
+    /** The 5 pastel default Highlighter colors independent of the Pen palette. */
+    val DEFAULT_HIGHLIGHTER_COLORS: List<Int> = listOf(
+        HIGHLIGHTER_YELLOW_ARGB,
+        HIGHLIGHTER_PINK_ARGB,
+        HIGHLIGHTER_MINT_ARGB,
+        HIGHLIGHTER_SKY_ARGB,
+        HIGHLIGHTER_LAVENDER_ARGB,
+    )
+
+    const val DEFAULT_HIGHLIGHTER_COLOR_COUNT: Int = 5
+
+    fun defaultColorsFor(toolType: ToolType): List<Int> =
+        if (toolType == ToolType.HIGHLIGHTER) DEFAULT_HIGHLIGHTER_COLORS else DEFAULT_COLORS
+
+    fun defaultColorCountFor(toolType: ToolType): Int =
+        if (toolType == ToolType.HIGHLIGHTER) DEFAULT_HIGHLIGHTER_COLOR_COUNT else DEFAULT_COLOR_COUNT
+
+    fun isDefaultColorIndex(toolType: ToolType, index: Int): Boolean =
+        index in 0 until defaultColorCountFor(toolType)
+
+    data class NamedStudyColor(
+        val nameZh: String,
+        val colorArgb: Int,
+    )
+
+    /** Curated study colors shown in the Custom Color Picker quick grid. */
+    val PRESET_STUDY_COLORS: List<NamedStudyColor> = listOf(
+        NamedStudyColor("翠綠", 0xFF2E7D32.toInt()),
+        NamedStudyColor("亮黃", 0xFFF9A825.toInt()),
+        NamedStudyColor("琥珀橘", 0xFFEF6C00.toInt()),
+        NamedStudyColor("紫羅蘭", 0xFF7B1FA2.toInt()),
+        NamedStudyColor("青綠", 0xFF00796B.toInt()),
+        NamedStudyColor("玫粉", 0xFFD81B60.toInt()),
+        NamedStudyColor("咖啡棕", 0xFF6D4C41.toInt()),
+        NamedStudyColor("灰藍", 0xFF607D8B.toInt()),
+    )
+
+    fun toOpaqueArgb(colorArgb: Int): Int = colorArgb or (0xFF shl 24)
+
+    fun isDefaultColorIndex(index: Int): Boolean = index in 0 until DEFAULT_COLOR_COUNT
+
+    fun formatHexRgb(colorArgb: Int): String =
+        String.format(Locale.US, "#%06X", colorArgb and 0x00FFFFFF)
+
+    /**
+     * Parses a `#RRGGBB` or `RRGGBB` hex string into an opaque ARGB integer, or returns `null`.
+     */
+    fun parseHexRgb(input: String): Int? {
+        val cleaned = input.trim().removePrefix("#")
+        if (cleaned.length != 6) return null
+        val rgb = cleaned.toIntOrNull(16) ?: return null
+        return (0xFF shl 24) or (rgb and 0x00FFFFFF)
+    }
+
+    fun chineseDisplayName(colorArgb: Int): String {
+        val opaque = toOpaqueArgb(colorArgb)
+        return when (opaque) {
+            BLACK_ARGB -> "黑色"
+            BLUE_ARGB -> "藍色"
+            RED_ARGB -> "紅色"
+            HIGHLIGHTER_YELLOW_ARGB -> "柔黃"
+            HIGHLIGHTER_PINK_ARGB -> "粉紅"
+            HIGHLIGHTER_MINT_ARGB -> "薄荷綠"
+            HIGHLIGHTER_SKY_ARGB -> "天空藍"
+            HIGHLIGHTER_LAVENDER_ARGB -> "薰衣草紫"
+            else -> PRESET_STUDY_COLORS.firstOrNull { it.colorArgb == opaque }?.nameZh
+                ?: formatHexRgb(opaque)
+        }
+    }
+
+    /**
+     * Pure-Kotlin HSV (`hue` in `0..360`, `saturation` in `0..1`, `value` in `0..1`) to opaque ARGB.
+     */
+    fun hsvToArgb(hue: Float, saturation: Float, value: Float): Int {
+        val h = ((hue % 360f) + 360f) % 360f
+        val s = saturation.coerceIn(0f, 1f)
+        val v = value.coerceIn(0f, 1f)
+        val c = v * s
+        val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+        val m = v - c
+        val (r1, g1, b1) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        val r = ((r1 + m) * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val g = ((g1 + m) * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val b = ((b1 + m) * 255f + 0.5f).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    /**
+     * Pure-Kotlin opaque ARGB to HSV (`Triple(hue 0..360, saturation 0..1, value 0..1)`).
+     */
+    fun argbToHsv(colorArgb: Int): Triple<Float, Float, Float> {
+        val r = ((colorArgb shr 16) and 0xFF) / 255f
+        val g = ((colorArgb shr 8) and 0xFF) / 255f
+        val b = (colorArgb and 0xFF) / 255f
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        val delta = max - min
+
+        val hue = when {
+            delta < 1e-6f -> 0f
+            max == r -> 60f * (((g - b) / delta) % 6f)
+            max == g -> 60f * (((b - r) / delta) + 2f)
+            else -> 60f * (((r - g) / delta) + 4f)
+        }.let { if (it < 0f) it + 360f else it }
+
+        val sat = if (max < 1e-6f) 0f else delta / max
+        return Triple(hue, sat, max)
+    }
 }

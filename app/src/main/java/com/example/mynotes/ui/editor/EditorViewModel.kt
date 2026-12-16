@@ -6,7 +6,13 @@ import androidx.ink.strokes.Stroke
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.mynotes.data.local.EraserSettingsStore
+import com.example.mynotes.data.local.HighlighterSettingsStore
+import com.example.mynotes.data.local.InMemoryEraserSettingsStore
+import com.example.mynotes.data.local.InMemoryHighlighterSettingsStore
+import com.example.mynotes.data.local.InMemoryInkColorPaletteStore
 import com.example.mynotes.data.local.InMemoryStrokeThicknessStore
+import com.example.mynotes.data.local.InkColorPaletteStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
 import com.example.mynotes.data.local.StrokeThicknessStore
@@ -17,11 +23,14 @@ import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.DocumentLayout
-import com.example.mynotes.engine.ink.InkColorPreset
+import com.example.mynotes.engine.ink.EraserMode
+import com.example.mynotes.engine.ink.EraserSizePreset
+import com.example.mynotes.engine.ink.HighlighterSettings
+import com.example.mynotes.engine.ink.InkColorPalette
+import com.example.mynotes.engine.ink.InkEraserEngine
 import com.example.mynotes.engine.ink.LassoSelectionManager
 import com.example.mynotes.engine.ink.PageStrokeClipper
 import com.example.mynotes.engine.ink.PageThumbnailCache
-import com.example.mynotes.engine.ink.StrokeEraser
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.UndoRedoManager
 import com.example.mynotes.engine.ink.WorldPoint
@@ -60,6 +69,9 @@ class EditorViewModel(
     private val textRecognizer: HandwrittenTextRecognizer? = null,
     private val thumbnailManager: NotebookThumbnailManager? = null,
     private val thicknessStore: StrokeThicknessStore = InMemoryStrokeThicknessStore(),
+    private val colorPaletteStore: InkColorPaletteStore = InMemoryInkColorPaletteStore(),
+    private val eraserSettingsStore: EraserSettingsStore = InMemoryEraserSettingsStore(),
+    private val highlighterSettingsStore: HighlighterSettingsStore = InMemoryHighlighterSettingsStore(),
 ) : ViewModel() {
 
     private val historiesByPageId = HashMap<String, UndoRedoManager<PageContentSnapshot>>()
@@ -79,12 +91,25 @@ class EditorViewModel(
     private var pendingScrollToPageIndex: Int? = initialPageIndex
 
     private val initialThicknessPrefs = thicknessStore.load()
+    private val initialColorPrefs = colorPaletteStore.load()
+    private val initialEraserSettings = eraserSettingsStore.load()
+    private val initialHighlighterSettings = highlighterSettingsStore.load()
+    private val initialSyncedHighlighterSlots = initialThicknessPrefs.highlighterSlots.withSlot(
+        initialThicknessPrefs.selectedHighlighterSlot,
+        initialHighlighterSettings.widthWorld,
+    )
     private val _uiState = MutableStateFlow(
         EditorUiState(
+            penColors = initialColorPrefs.penColors,
+            selectedPenColorIndex = initialColorPrefs.selectedPenColorIndex,
+            highlighterColors = initialColorPrefs.highlighterColors,
+            selectedHighlighterColorIndex = initialColorPrefs.selectedHighlighterColorIndex,
             penThicknessSlots = initialThicknessPrefs.penSlots,
-            highlighterThicknessSlots = initialThicknessPrefs.highlighterSlots,
+            highlighterThicknessSlots = initialSyncedHighlighterSlots,
             selectedPenSlotIndex = initialThicknessPrefs.selectedPenSlot,
             selectedHighlighterSlotIndex = initialThicknessPrefs.selectedHighlighterSlot,
+            highlighterSettings = initialHighlighterSettings,
+            eraserSettings = initialEraserSettings,
         ),
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -503,20 +528,172 @@ class EditorViewModel(
         }
     }
 
-    fun selectColor(color: InkColorPreset) {
+    fun selectColorSlot(slotIndex: Int) {
+        selectColorSlotForTool(_uiState.value.activePaletteTool, slotIndex)
+    }
+
+    fun selectColorSlotForTool(toolType: ToolType, slotIndex: Int) {
+        val targetTool = if (toolType == ToolType.HIGHLIGHTER) ToolType.HIGHLIGHTER else ToolType.PEN
         _uiState.update { state ->
-            val nextTool = if (state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO) {
-                ToolType.PEN
-            } else {
-                state.selectedTool
+            val palette = if (targetTool == ToolType.HIGHLIGHTER) state.highlighterColors else state.penColors
+            if (slotIndex !in palette.indices) return@update state
+            colorPaletteStore.saveSelectedColorIndex(targetTool, slotIndex)
+            val nextTool = when {
+                targetTool == ToolType.HIGHLIGHTER -> ToolType.HIGHLIGHTER
+                state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO -> ToolType.PEN
+                else -> state.selectedTool
             }
-            state.copy(
-                selectedColor = color,
-                selectedTool = nextTool,
-                selectionPageId = null,
-                selectedStrokeIndices = emptySet(),
-                selectionBoundsLocal = null,
-            )
+            if (targetTool == ToolType.HIGHLIGHTER) {
+                state.copy(
+                    selectedHighlighterColorIndex = slotIndex,
+                    selectedTool = nextTool,
+                    selectionPageId = null,
+                    selectedStrokeIndices = emptySet(),
+                    selectionBoundsLocal = null,
+                )
+            } else {
+                state.copy(
+                    selectedPenColorIndex = slotIndex,
+                    selectedTool = nextTool,
+                    selectionPageId = null,
+                    selectedStrokeIndices = emptySet(),
+                    selectionBoundsLocal = null,
+                )
+            }
+        }
+    }
+
+    fun updateColorSlot(slotIndex: Int, newColorArgb: Int) {
+        updateColorSlotForTool(_uiState.value.activePaletteTool, slotIndex, newColorArgb)
+    }
+
+    fun updateColorSlotForTool(toolType: ToolType, slotIndex: Int, newColorArgb: Int) {
+        val targetTool = if (toolType == ToolType.HIGHLIGHTER) ToolType.HIGHLIGHTER else ToolType.PEN
+        val opaque = InkColorPalette.toOpaqueArgb(newColorArgb)
+        _uiState.update { state ->
+            val palette = if (targetTool == ToolType.HIGHLIGHTER) state.highlighterColors else state.penColors
+            if (slotIndex !in palette.indices) return@update state
+            val updatedPalette = palette.toMutableList().apply {
+                this[slotIndex] = opaque
+            }
+            colorPaletteStore.savePalette(targetTool, updatedPalette)
+            colorPaletteStore.saveSelectedColorIndex(targetTool, slotIndex)
+            val nextTool = when {
+                targetTool == ToolType.HIGHLIGHTER -> ToolType.HIGHLIGHTER
+                state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO -> ToolType.PEN
+                else -> state.selectedTool
+            }
+            if (targetTool == ToolType.HIGHLIGHTER) {
+                state.copy(
+                    highlighterColors = updatedPalette,
+                    selectedHighlighterColorIndex = slotIndex,
+                    selectedTool = nextTool,
+                    selectionPageId = null,
+                    selectedStrokeIndices = emptySet(),
+                    selectionBoundsLocal = null,
+                )
+            } else {
+                state.copy(
+                    penColors = updatedPalette,
+                    selectedPenColorIndex = slotIndex,
+                    selectedTool = nextTool,
+                    selectionPageId = null,
+                    selectedStrokeIndices = emptySet(),
+                    selectionBoundsLocal = null,
+                )
+            }
+        }
+    }
+
+    fun resetDefaultColorSlot(slotIndex: Int) {
+        val targetTool = _uiState.value.activePaletteTool
+        val defaults = InkColorPalette.defaultColorsFor(targetTool)
+        if (slotIndex !in defaults.indices) return
+        updateColorSlotForTool(targetTool, slotIndex, defaults[slotIndex])
+    }
+
+    fun addCustomColor(colorArgb: Int) {
+        addCustomColorForTool(_uiState.value.activePaletteTool, colorArgb)
+    }
+
+    fun addCustomColorForTool(toolType: ToolType, colorArgb: Int) {
+        val targetTool = if (toolType == ToolType.HIGHLIGHTER) ToolType.HIGHLIGHTER else ToolType.PEN
+        val opaque = InkColorPalette.toOpaqueArgb(colorArgb)
+        _uiState.update { state ->
+            val palette = if (targetTool == ToolType.HIGHLIGHTER) state.highlighterColors else state.penColors
+            val existingIdx = palette.indexOf(opaque)
+            val (updatedPalette, nextIndex) = if (existingIdx >= 0) {
+                palette to existingIdx
+            } else {
+                val appended = palette + opaque
+                colorPaletteStore.savePalette(targetTool, appended)
+                appended to appended.lastIndex
+            }
+            colorPaletteStore.saveSelectedColorIndex(targetTool, nextIndex)
+            val nextTool = when {
+                targetTool == ToolType.HIGHLIGHTER -> ToolType.HIGHLIGHTER
+                state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO -> ToolType.PEN
+                else -> state.selectedTool
+            }
+            if (targetTool == ToolType.HIGHLIGHTER) {
+                state.copy(
+                    highlighterColors = updatedPalette,
+                    selectedHighlighterColorIndex = nextIndex,
+                    selectedTool = nextTool,
+                    selectionPageId = null,
+                    selectedStrokeIndices = emptySet(),
+                    selectionBoundsLocal = null,
+                )
+            } else {
+                state.copy(
+                    penColors = updatedPalette,
+                    selectedPenColorIndex = nextIndex,
+                    selectedTool = nextTool,
+                    selectionPageId = null,
+                    selectedStrokeIndices = emptySet(),
+                    selectionBoundsLocal = null,
+                )
+            }
+        }
+    }
+
+    fun removeCustomColorSlot(slotIndex: Int) {
+        removeCustomColorSlotForTool(_uiState.value.activePaletteTool, slotIndex)
+    }
+
+    fun removeCustomColorSlotForTool(toolType: ToolType, slotIndex: Int) {
+        val targetTool = if (toolType == ToolType.HIGHLIGHTER) ToolType.HIGHLIGHTER else ToolType.PEN
+        val minCount = InkColorPalette.defaultColorCountFor(targetTool)
+        _uiState.update { state ->
+            val palette = if (targetTool == ToolType.HIGHLIGHTER) state.highlighterColors else state.penColors
+            val currentSelected = if (targetTool == ToolType.HIGHLIGHTER) {
+                state.selectedHighlighterColorIndex
+            } else {
+                state.selectedPenColorIndex
+            }
+            if (slotIndex < minCount || slotIndex !in palette.indices) {
+                return@update state
+            }
+            val updatedPalette = palette.filterIndexed { i, _ -> i != slotIndex }
+            colorPaletteStore.savePalette(targetTool, updatedPalette)
+
+            val nextIndex = when {
+                currentSelected == slotIndex -> (slotIndex - 1).coerceIn(0, updatedPalette.lastIndex)
+                currentSelected > slotIndex -> (currentSelected - 1).coerceIn(0, updatedPalette.lastIndex)
+                else -> currentSelected.coerceIn(0, updatedPalette.lastIndex)
+            }
+            colorPaletteStore.saveSelectedColorIndex(targetTool, nextIndex)
+            if (targetTool == ToolType.HIGHLIGHTER) {
+                state.copy(
+                    highlighterColors = updatedPalette,
+                    selectedHighlighterColorIndex = nextIndex,
+                )
+            } else {
+                state.copy(
+                    penColors = updatedPalette,
+                    selectedPenColorIndex = nextIndex,
+                )
+            }
         }
     }
 
@@ -531,6 +708,13 @@ class EditorViewModel(
             thicknessStore.saveSelectedSlot(targetTool, clampedSlot)
             val switchingFromNonDrawingTool =
                 state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO
+            val updatedHighlighterSettings = if (targetTool == ToolType.HIGHLIGHTER) {
+                state.highlighterSettings.copy(
+                    widthWorld = HighlighterSettings.clampWidth(state.highlighterThicknessSlots[clampedSlot]),
+                ).also(highlighterSettingsStore::save)
+            } else {
+                state.highlighterSettings
+            }
             state.copy(
                 selectedTool = if (switchingFromNonDrawingTool) ToolType.PEN else state.selectedTool,
                 selectedPenSlotIndex = if (targetTool == ToolType.PEN) clampedSlot else state.selectedPenSlotIndex,
@@ -539,6 +723,7 @@ class EditorViewModel(
                 } else {
                     state.selectedHighlighterSlotIndex
                 },
+                highlighterSettings = updatedHighlighterSettings,
                 selectionPageId = if (switchingFromNonDrawingTool) null else state.selectionPageId,
                 selectedStrokeIndices = if (switchingFromNonDrawingTool) emptySet() else state.selectedStrokeIndices,
                 selectionBoundsLocal = if (switchingFromNonDrawingTool) null else state.selectionBoundsLocal,
@@ -553,8 +738,14 @@ class EditorViewModel(
             val clamped = StrokeThicknessSlots.clampThickness(targetTool, thickness)
             thicknessStore.saveSlotThickness(targetTool, slotIndex, clamped)
             if (targetTool == ToolType.HIGHLIGHTER) {
+                val updatedSettings = if (slotIndex == state.selectedHighlighterSlotIndex) {
+                    state.highlighterSettings.copy(widthWorld = clamped).also(highlighterSettingsStore::save)
+                } else {
+                    state.highlighterSettings
+                }
                 state.copy(
                     highlighterThicknessSlots = state.highlighterThicknessSlots.withSlot(slotIndex, clamped),
+                    highlighterSettings = updatedSettings,
                 )
             } else {
                 state.copy(
@@ -569,6 +760,63 @@ class EditorViewModel(
         val targetTool = _uiState.value.activeThicknessTool
         val defaultThickness = StrokeThicknessSlots.defaultForSlot(targetTool, slotIndex)
         updateThicknessSlot(slotIndex, defaultThickness)
+    }
+
+    // --- Independent Highlighter Settings ---
+
+    fun setHighlighterWidth(widthWorld: Float) {
+        val clamped = HighlighterSettings.clampWidth(widthWorld)
+        _uiState.update { state ->
+            val updatedSettings = state.highlighterSettings.copy(widthWorld = clamped)
+            highlighterSettingsStore.save(updatedSettings)
+            val activeSlot = state.selectedHighlighterSlotIndex
+            thicknessStore.saveSlotThickness(ToolType.HIGHLIGHTER, activeSlot, clamped)
+            state.copy(
+                highlighterSettings = updatedSettings,
+                highlighterThicknessSlots = state.highlighterThicknessSlots.withSlot(activeSlot, clamped),
+            )
+        }
+    }
+
+    fun setHighlighterOpacity(opacity: Float) {
+        val clamped = HighlighterSettings.clampOpacity(opacity)
+        _uiState.update { state ->
+            val updatedSettings = state.highlighterSettings.copy(opacity = clamped)
+            highlighterSettingsStore.save(updatedSettings)
+            state.copy(highlighterSettings = updatedSettings)
+        }
+    }
+
+    fun setHighlighterStraightLine(enabled: Boolean) {
+        _uiState.update { state ->
+            val updatedSettings = state.highlighterSettings.copy(straightLine = enabled)
+            highlighterSettingsStore.save(updatedSettings)
+            state.copy(highlighterSettings = updatedSettings)
+        }
+    }
+
+    fun setEraserMode(mode: EraserMode) {
+        _uiState.update { state ->
+            val updated = state.eraserSettings.copy(mode = mode)
+            eraserSettingsStore.save(updated)
+            state.copy(eraserSettings = updated)
+        }
+    }
+
+    fun setEraserSize(sizePreset: EraserSizePreset) {
+        _uiState.update { state ->
+            val updated = state.eraserSettings.copy(sizePreset = sizePreset)
+            eraserSettingsStore.save(updated)
+            state.copy(eraserSettings = updated)
+        }
+    }
+
+    fun setEraseHighlighterOnly(enabled: Boolean) {
+        _uiState.update { state ->
+            val updated = state.eraserSettings.copy(eraseHighlighterOnly = enabled)
+            eraserSettingsStore.save(updated)
+            state.copy(eraserSettings = updated)
+        }
     }
 
     fun onTempEraserChanged(active: Boolean) {
@@ -607,13 +855,14 @@ class EditorViewModel(
         if (pageId.isEmpty()) return
         val history = getOrCreateHistory(pageId)
         val current = history.currentState
-        val remaining = StrokeEraser.eraseIntersectingStrokes(
+        val remaining = InkEraserEngine.eraseSegment(
             strokes = current.strokes,
             startX = startX,
             startY = startY,
             endX = endX,
             endY = endY,
-            eraserRadiusWorld = radiusWorld,
+            settings = _uiState.value.eraserSettings,
+            radiusOverrideWorld = radiusWorld,
         )
         if (remaining !== current.strokes) {
             val transient = current.copy(strokes = remaining)
@@ -1268,6 +1517,9 @@ class EditorViewModel(
             textRecognizer: HandwrittenTextRecognizer? = null,
             thumbnailManager: NotebookThumbnailManager? = null,
             thicknessStore: StrokeThicknessStore = InMemoryStrokeThicknessStore(),
+            colorPaletteStore: InkColorPaletteStore = InMemoryInkColorPaletteStore(),
+            eraserSettingsStore: EraserSettingsStore = InMemoryEraserSettingsStore(),
+            highlighterSettingsStore: HighlighterSettingsStore = InMemoryHighlighterSettingsStore(),
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1280,6 +1532,9 @@ class EditorViewModel(
                     textRecognizer = textRecognizer,
                     thumbnailManager = thumbnailManager,
                     thicknessStore = thicknessStore,
+                    colorPaletteStore = colorPaletteStore,
+                    eraserSettingsStore = eraserSettingsStore,
+                    highlighterSettingsStore = highlighterSettingsStore,
                 ) as T
         }
     }

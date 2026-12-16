@@ -1,6 +1,9 @@
 package com.example.mynotes.engine.ink
 
 import androidx.compose.ui.geometry.Offset
+import com.example.mynotes.data.local.InMemoryEraserSettingsStore
+import com.example.mynotes.data.local.InMemoryHighlighterSettingsStore
+import com.example.mynotes.data.local.InMemoryInkColorPaletteStore
 import com.example.mynotes.data.local.InMemoryStrokeThicknessStore
 import com.example.mynotes.domain.model.ToolType
 import org.junit.Assert.assertEquals
@@ -263,7 +266,7 @@ class InkEngineUnitTest {
         // Independent Pen vs Highlighter persistence with clamping
         val store = InMemoryStrokeThicknessStore()
         assertEquals(0, store.load().selectedPenSlot)
-        assertEquals(0, store.load().selectedHighlighterSlot)
+        assertEquals(1, store.load().selectedHighlighterSlot)
 
         store.saveSlotThickness(ToolType.PEN, 0, 12.5f)
         store.saveSlotThickness(ToolType.PEN, 2, 99f) // clamps to 25.0f
@@ -282,5 +285,176 @@ class InkEngineUnitTest {
         assertEquals(36.0f, reloaded.highlighterSlots[1], 1e-4f)
         assertEquals(32.0f, reloaded.highlighterSlots[2], 1e-4f)
         assertEquals(2, reloaded.selectedHighlighterSlot)
+    }
+
+    @Test
+    fun inkColorPaletteHasThreeDefaultsAndRoundTripsHexHsvAndPersistence() {
+        assertEquals(3, InkColorPalette.DEFAULT_COLORS.size)
+        assertEquals(0xFF1A1C1E.toInt(), InkColorPalette.DEFAULT_COLORS[0])
+        assertEquals(0xFF1565C0.toInt(), InkColorPalette.DEFAULT_COLORS[1])
+        assertEquals(0xFFC62828.toInt(), InkColorPalette.DEFAULT_COLORS[2])
+
+        assertEquals("#1A1C1E", InkColorPalette.formatHexRgb(InkColorPalette.BLACK_ARGB))
+        assertEquals(0xFF2E7D32.toInt(), InkColorPalette.parseHexRgb("#2E7D32"))
+        assertEquals(0xFF7B1FA2.toInt(), InkColorPalette.parseHexRgb("7b1fa2"))
+        assertNull(InkColorPalette.parseHexRgb("#1234"))
+        assertNull(InkColorPalette.parseHexRgb("ZZZZZZ"))
+
+        // HSV <-> ARGB round-trip for curated study colors
+        for (studyColor in InkColorPalette.PRESET_STUDY_COLORS) {
+            val (h, s, v) = InkColorPalette.argbToHsv(studyColor.colorArgb)
+            val reconstructed = InkColorPalette.hsvToArgb(h, s, v)
+            assertEquals(studyColor.colorArgb, reconstructed)
+        }
+
+        // Persistence preserves edited default slots, custom slots order, and selected index
+        val store = InMemoryInkColorPaletteStore()
+        assertEquals(InkColorPalette.DEFAULT_COLORS, store.load().colors)
+        assertEquals(0, store.load().selectedColorIndex)
+        assertEquals(InkColorPalette.BLACK_ARGB, store.load().selectedColorArgb)
+
+        val green = 0xFF2E7D32.toInt()
+        val purple = 0xFF7B1FA2.toInt()
+        val editedPalette = listOf(
+            InkColorPalette.BLACK_ARGB,
+            green, // edited slot 1 in place
+            InkColorPalette.RED_ARGB,
+            purple, // added custom slot 3
+        )
+        store.savePalette(editedPalette)
+        store.saveSelectedColorIndex(3)
+
+        val reloaded = store.load()
+        assertEquals(editedPalette, reloaded.colors)
+        assertEquals(3, reloaded.selectedColorIndex)
+        assertEquals(purple, reloaded.selectedColorArgb)
+    }
+
+    @Test
+    fun inkEraserEngineSplitsSparseAndDensePolylinesAndPersistsSettings() {
+        // 1. Sparse 2-point horizontal line (0, 100) -> (200, 100) erased right through its center (100, 100) with radius 24
+        val sparseLine = listOf(
+            TrimmablePoint(0f, 100f, elapsedTimeMillis = 0L, pressure = 0.4f),
+            TrimmablePoint(200f, 100f, elapsedTimeMillis = 100L, pressure = 0.8f),
+        )
+        val splitSparse = InkEraserEngine.erasePolylinePartial(
+            points = sparseLine,
+            startX = 100f,
+            startY = 100f,
+            endX = 100f,
+            endY = 100f,
+            eraserRadius = 24f,
+        )
+        assertTrue(splitSparse.modified)
+        assertEquals(2, splitSparse.remainingSubPolylines.size)
+        val leftPiece = splitSparse.remainingSubPolylines[0]
+        val rightPiece = splitSparse.remainingSubPolylines[1]
+        assertTrue(leftPiece.size >= 2)
+        assertTrue(rightPiece.size >= 2)
+        assertEquals(0f, leftPiece.first().x, 1e-3f)
+        assertTrue(leftPiece.last().x < 76.1f)
+        assertTrue(rightPiece.first().x > 123.9f)
+        assertEquals(200f, rightPiece.last().x, 1e-3f)
+
+        // 2. Untouched stroke stays unmodified
+        val untouched = InkEraserEngine.erasePolylinePartial(
+            points = sparseLine,
+            startX = 100f,
+            startY = 300f,
+            endX = 120f,
+            endY = 300f,
+            eraserRadius = 24f,
+        )
+        assertFalse(untouched.modified)
+        assertEquals(1, untouched.remainingSubPolylines.size)
+
+        // 3. Fully covered short stroke is completely deleted
+        val shortStroke = listOf(
+            TrimmablePoint(95f, 100f, 0L),
+            TrimmablePoint(105f, 100f, 10L),
+        )
+        val deleted = InkEraserEngine.erasePolylinePartial(
+            points = shortStroke,
+            startX = 100f,
+            startY = 100f,
+            endX = 100f,
+            endY = 100f,
+            eraserRadius = 44f,
+        )
+        assertTrue(deleted.modified)
+        assertTrue(deleted.remainingSubPolylines.isEmpty())
+
+        // 4. Eraser settings store round-trips mode, size preset, and highlighter-only toggle
+        val store = InMemoryEraserSettingsStore()
+        assertEquals(EraserMode.WHOLE_STROKE, store.load().mode)
+        assertEquals(EraserSizePreset.MEDIUM, store.load().sizePreset)
+        assertEquals(24f, store.load().radiusWorld, 1e-4f)
+        assertFalse(store.load().eraseHighlighterOnly)
+
+        val updated = EraserSettings(
+            mode = EraserMode.PRECISION,
+            sizePreset = EraserSizePreset.LARGE,
+            eraseHighlighterOnly = true,
+        )
+        store.save(updated)
+        assertEquals(updated, store.load())
+        assertEquals(44f, store.load().radiusWorld, 1e-4f)
+    }
+
+    @Test
+    fun highlighterSettingsPaletteAndStraightLineAxisSnappingWorkIndependently() {
+        // 1. Default 5 pastel highlighter colors remain completely independent from Pen's 3 colors
+        assertEquals(5, InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS.size)
+        assertEquals(0xFFFFEB3B.toInt(), InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS[0])
+        assertEquals(0xFFF48FB1.toInt(), InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS[1])
+        assertEquals(0xFFA5D6A7.toInt(), InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS[2])
+        assertEquals(0xFF90CAF9.toInt(), InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS[3])
+        assertEquals(0xFFCE93D8.toInt(), InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS[4])
+
+        val colorStore = InMemoryInkColorPaletteStore()
+        val customHighlighter = 0xFFFFCC80.toInt()
+        colorStore.savePalette(
+            ToolType.HIGHLIGHTER,
+            InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS + customHighlighter,
+        )
+        colorStore.saveSelectedColorIndex(ToolType.HIGHLIGHTER, 5)
+
+        val reloadedColors = colorStore.load()
+        // Pen palette and selection are completely untouched
+        assertEquals(InkColorPalette.DEFAULT_COLORS, reloadedColors.penColors)
+        assertEquals(0, reloadedColors.selectedPenColorIndex)
+        // Highlighter palette and selection persisted independently
+        assertEquals(6, reloadedColors.highlighterColors.size)
+        assertEquals(5, reloadedColors.selectedHighlighterColorIndex)
+        assertEquals(customHighlighter, reloadedColors.selectedHighlighterColorArgb)
+
+        // 2. Highlighter width, opacity, and straightLine settings clamp & persist
+        val hlStore = InMemoryHighlighterSettingsStore()
+        assertEquals(22f, hlStore.load().widthWorld, 1e-4f)
+        assertEquals(0.38f, hlStore.load().opacity, 1e-4f)
+        assertTrue(hlStore.load().straightLine)
+
+        hlStore.save(HighlighterSettings(widthWorld = 99f, opacity = 0.05f, straightLine = false))
+        val clamped = hlStore.load()
+        assertEquals(50f, clamped.widthWorld, 1e-4f)
+        assertEquals(0.15f, clamped.opacity, 1e-4f)
+        assertFalse(clamped.straightLine)
+
+        // 3. Straight-line highlighter snaps within ±5° of horizontal/vertical, leaves diagonals free
+        val start = WorldPoint(100f, 200f)
+        // ~2.86° off horizontal (dy=5, dx=100) -> snaps strictly horizontal (y = 200)
+        val snappedHoriz = StraightLineHighlighter.snapEndpoint(start, WorldPoint(200f, 205f))
+        assertEquals(200f, snappedHoriz.x, 1e-4f)
+        assertEquals(200f, snappedHoriz.y, 1e-4f)
+
+        // ~2.86° off vertical (dx=5, dy=100) -> snaps strictly vertical (x = 100)
+        val snappedVert = StraightLineHighlighter.snapEndpoint(start, WorldPoint(105f, 300f))
+        assertEquals(100f, snappedVert.x, 1e-4f)
+        assertEquals(300f, snappedVert.y, 1e-4f)
+
+        // 45° diagonal stays unsnapped
+        val diagonal = StraightLineHighlighter.snapEndpoint(start, WorldPoint(200f, 300f))
+        assertEquals(200f, diagonal.x, 1e-4f)
+        assertEquals(300f, diagonal.y, 1e-4f)
     }
 }

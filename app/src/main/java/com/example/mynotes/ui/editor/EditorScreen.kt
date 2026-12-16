@@ -10,7 +10,6 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,14 +35,13 @@ import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.AutoFixOff
-import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -93,7 +91,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.DocumentLayout
-import com.example.mynotes.engine.ink.InkColorPreset
+import com.example.mynotes.engine.ink.EraserMode
+import com.example.mynotes.engine.ink.EraserSizePreset
+import com.example.mynotes.engine.ink.InkColorPalette
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -114,6 +114,7 @@ fun EditorScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val snackbarHostState = remember { SnackbarHostState() }
+    var showClearPageConfirmation by remember { mutableStateOf(false) }
 
     LaunchedEffect(view) {
         var ctx = view.context
@@ -162,7 +163,22 @@ fun EditorScreen(
             uiState = uiState,
             onToggleSidebar = viewModel::toggleSidebar,
             onSelectTool = viewModel::selectTool,
-            onSelectColor = viewModel::selectColor,
+            onHighlighterWidthChange = viewModel::setHighlighterWidth,
+            onHighlighterOpacityChange = viewModel::setHighlighterOpacity,
+            onHighlighterStraightLineChange = viewModel::setHighlighterStraightLine,
+            onSelectEraserMode = viewModel::setEraserMode,
+            onSelectEraserSize = viewModel::setEraserSize,
+            onToggleEraseHighlighterOnly = viewModel::setEraseHighlighterOnly,
+            onRequestClearPage = {
+                if (uiState.currentPageHasContent) {
+                    showClearPageConfirmation = true
+                }
+            },
+            onSelectColorSlot = viewModel::selectColorSlot,
+            onUpdateColorSlot = viewModel::updateColorSlot,
+            onResetDefaultColorSlot = viewModel::resetDefaultColorSlot,
+            onAddCustomColor = viewModel::addCustomColor,
+            onRemoveCustomColorSlot = viewModel::removeCustomColorSlot,
             onSelectThicknessSlot = viewModel::selectThicknessSlot,
             onUpdateThicknessSlot = viewModel::updateThicknessSlot,
             onResetThicknessSlot = viewModel::resetThicknessSlot,
@@ -232,6 +248,8 @@ fun EditorScreen(
                     selectionBoundsLocal = uiState.selectionBoundsLocal,
                     activeTool = uiState.selectedTool,
                     activeBrush = uiState.activeBrush,
+                    eraserRadiusWorld = uiState.eraserSettings.radiusWorld,
+                    highlighterStraightLine = uiState.highlighterSettings.straightLine,
                     viewport = uiState.viewport,
                     onTransformGesture = viewModel::onTransformGesture,
                     onActivePageTouched = viewModel::onActivePageTouched,
@@ -374,6 +392,33 @@ fun EditorScreen(
             },
         )
     }
+
+    if (showClearPageConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearPageConfirmation = false },
+            title = { Text("清除整頁內容？") },
+            text = {
+                Text(
+                    "第 ${uiState.currentPageIndex + 1} 頁的所有手寫筆跡、公式與文字區塊將被清除，仍可透過「復原」還原。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.clearCurrentPage()
+                        showClearPageConfirmation = false
+                    },
+                ) {
+                    Text("清除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearPageConfirmation = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -428,7 +473,18 @@ private fun EditorWritingToolbarRow(
     uiState: EditorUiState,
     onToggleSidebar: () -> Unit,
     onSelectTool: (ToolType) -> Unit,
-    onSelectColor: (InkColorPreset) -> Unit,
+    onHighlighterWidthChange: (Float) -> Unit,
+    onHighlighterOpacityChange: (Float) -> Unit,
+    onHighlighterStraightLineChange: (Boolean) -> Unit,
+    onSelectEraserMode: (EraserMode) -> Unit,
+    onSelectEraserSize: (EraserSizePreset) -> Unit,
+    onToggleEraseHighlighterOnly: (Boolean) -> Unit,
+    onRequestClearPage: () -> Unit,
+    onSelectColorSlot: (Int) -> Unit,
+    onUpdateColorSlot: (slotIndex: Int, newColorArgb: Int) -> Unit,
+    onResetDefaultColorSlot: (Int) -> Unit,
+    onAddCustomColor: (Int) -> Unit,
+    onRemoveCustomColorSlot: (Int) -> Unit,
     onSelectThicknessSlot: (Int) -> Unit,
     onUpdateThicknessSlot: (slotIndex: Int, thickness: Float) -> Unit,
     onResetThicknessSlot: (Int) -> Unit,
@@ -436,10 +492,22 @@ private fun EditorWritingToolbarRow(
     onRedo: () -> Unit,
 ) {
     var openThicknessPopoverSlot by remember { mutableStateOf<Int?>(null) }
+    var openEditColorSlot by remember { mutableStateOf<Int?>(null) }
+    var isAddColorPickerOpen by remember { mutableStateOf(false) }
+    var isHighlighterPopoverOpen by remember { mutableStateOf(false) }
+    var isEraserPopoverOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.selectedTool) {
         if (uiState.selectedTool != ToolType.PEN && uiState.selectedTool != ToolType.HIGHLIGHTER) {
             openThicknessPopoverSlot = null
+            openEditColorSlot = null
+            isAddColorPickerOpen = false
+        }
+        if (uiState.selectedTool != ToolType.HIGHLIGHTER) {
+            isHighlighterPopoverOpen = false
+        }
+        if (uiState.selectedTool != ToolType.ERASER) {
+            isEraserPopoverOpen = false
         }
     }
 
@@ -473,18 +541,53 @@ private fun EditorWritingToolbarRow(
                 selected = uiState.effectiveTool == ToolType.PEN,
                 onClick = { onSelectTool(ToolType.PEN) },
             )
-            ToolToggleButton(
-                icon = Icons.Rounded.BorderColor,
-                tooltipLabel = "螢光筆",
+            HighlighterToolButton(
                 selected = uiState.effectiveTool == ToolType.HIGHLIGHTER,
-                onClick = { onSelectTool(ToolType.HIGHLIGHTER) },
+                settings = uiState.highlighterSettings,
+                activeColorArgb = uiState.selectedHighlighterColorArgb,
+                isPopoverOpen = isHighlighterPopoverOpen,
+                onSelectHighlighter = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = false
+                    isEraserPopoverOpen = false
+                    onSelectTool(ToolType.HIGHLIGHTER)
+                },
+                onOpenPopover = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = false
+                    isEraserPopoverOpen = false
+                    isHighlighterPopoverOpen = true
+                },
+                onDismissPopover = { isHighlighterPopoverOpen = false },
+                onWidthChange = onHighlighterWidthChange,
+                onOpacityChange = onHighlighterOpacityChange,
+                onStraightLineChange = onHighlighterStraightLineChange,
             )
-            ToolToggleButton(
-                icon = Icons.Rounded.AutoFixOff,
-                tooltipLabel = "筆畫橡皮擦",
+            EraserToolButton(
                 selected = uiState.effectiveTool == ToolType.ERASER,
                 highlightAsTemp = uiState.isTempEraserActive,
-                onClick = { onSelectTool(ToolType.ERASER) },
+                settings = uiState.eraserSettings,
+                currentPageHasContent = uiState.currentPageHasContent,
+                isPopoverOpen = isEraserPopoverOpen,
+                onSelectEraser = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = false
+                    onSelectTool(ToolType.ERASER)
+                },
+                onOpenPopover = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = false
+                    isEraserPopoverOpen = true
+                },
+                onDismissPopover = { isEraserPopoverOpen = false },
+                onSelectMode = onSelectEraserMode,
+                onSelectSize = onSelectEraserSize,
+                onToggleHighlighterOnly = onToggleEraseHighlighterOnly,
+                onRequestClearPage = onRequestClearPage,
             )
             ToolToggleButton(
                 icon = Icons.Rounded.Gesture,
@@ -495,24 +598,73 @@ private fun EditorWritingToolbarRow(
 
             ToolbarDivider()
 
-            InkColorPreset.entries.forEach { preset ->
-                ColorSwatchButton(
-                    color = Color(preset.colorArgb),
-                    tooltipLabel = preset.chineseDisplayName(),
-                    selected = uiState.selectedColor == preset &&
-                        uiState.effectiveTool != ToolType.ERASER &&
-                        uiState.effectiveTool != ToolType.LASSO,
-                    onClick = { onSelectColor(preset) },
+            val isDrawingToolActive = uiState.effectiveTool == ToolType.PEN ||
+                uiState.effectiveTool == ToolType.HIGHLIGHTER
+            val paletteTool = uiState.activePaletteTool
+            val defaultColorsForTool = InkColorPalette.defaultColorsFor(paletteTool)
+
+            uiState.colorPalette.forEachIndexed { index, colorArgb ->
+                val isDefaultSlot = InkColorPalette.isDefaultColorIndex(paletteTool, index)
+                ToolbarColorSwatchButton(
+                    slotIndex = index,
+                    colorArgb = colorArgb,
+                    defaultColorForSlot = defaultColorsForTool.getOrNull(index),
+                    selected = uiState.selectedColorIndex == index && isDrawingToolActive,
+                    isDrawingToolActive = isDrawingToolActive,
+                    canDelete = !isDefaultSlot,
+                    isEditPopoverOpen = openEditColorSlot == index,
+                    onSelect = {
+                        openEditColorSlot = null
+                        isAddColorPickerOpen = false
+                        isHighlighterPopoverOpen = false
+                        onSelectColorSlot(index)
+                    },
+                    onOpenEditPopover = {
+                        openThicknessPopoverSlot = null
+                        isAddColorPickerOpen = false
+                        isHighlighterPopoverOpen = false
+                        isEraserPopoverOpen = false
+                        openEditColorSlot = index
+                    },
+                    onDismissEditPopover = {
+                        if (openEditColorSlot == index) {
+                            openEditColorSlot = null
+                        }
+                    },
+                    onUpdateColor = { updatedArgb ->
+                        onUpdateColorSlot(index, updatedArgb)
+                    },
+                    onResetDefaultColor = if (isDefaultSlot) {
+                        { onResetDefaultColorSlot(index) }
+                    } else {
+                        null
+                    },
+                    onRemove = {
+                        if (openEditColorSlot == index) {
+                            openEditColorSlot = null
+                        }
+                        onRemoveCustomColorSlot(index)
+                    },
                 )
             }
+
+            AddCustomColorButton(
+                currentColorArgb = uiState.selectedColorArgb,
+                isPopoverOpen = isAddColorPickerOpen,
+                onOpenPopover = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = true
+                },
+                onDismissPopover = { isAddColorPickerOpen = false },
+                onConfirmAddColor = onAddCustomColor,
+            )
 
             ToolbarDivider()
 
             val activeThicknessTool = uiState.activeThicknessTool
             val activeSlots = uiState.activeThicknessSlots
-            val isDrawingToolActive = uiState.effectiveTool == ToolType.PEN ||
-                uiState.effectiveTool == ToolType.HIGHLIGHTER
-            val activeTintColor = Color(uiState.selectedColor.colorArgb)
+            val activeTintColor = Color(uiState.selectedColorArgb)
 
             for (slotIndex in 0 until StrokeThicknessSlots.SLOT_COUNT) {
                 StrokeThicknessSlotButton(
@@ -528,6 +680,8 @@ private fun EditorWritingToolbarRow(
                         onSelectThicknessSlot(slotIndex)
                     },
                     onOpenPopover = {
+                        openEditColorSlot = null
+                        isAddColorPickerOpen = false
                         openThicknessPopoverSlot = slotIndex
                     },
                     onDismissPopover = {
@@ -718,14 +872,6 @@ internal fun ToolbarHoverTooltip(
     }
 }
 
-private fun InkColorPreset.chineseDisplayName(): String = when (this) {
-    InkColorPreset.BLACK -> "黑色"
-    InkColorPreset.BLUE -> "藍色"
-    InkColorPreset.RED -> "紅色"
-    InkColorPreset.GREEN -> "綠色"
-    InkColorPreset.YELLOW -> "黃色"
-}
-
 @Composable
 private fun ToolToggleButton(
     icon: ImageVector,
@@ -759,40 +905,6 @@ private fun ToolToggleButton(
                 contentDescription = tooltipLabel,
                 tint = contentColor,
                 modifier = Modifier.size(21.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ColorSwatchButton(
-    color: Color,
-    tooltipLabel: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    ToolbarHoverTooltip(label = tooltipLabel) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .then(
-                    if (selected) {
-                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                    } else {
-                        Modifier
-                    },
-                )
-                .clickable(onClick = onClick)
-                .padding(4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(color)
-                    .border(0.75.dp, Color.Black.copy(alpha = 0.15f), CircleShape),
             )
         }
     }

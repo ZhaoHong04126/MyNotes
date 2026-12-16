@@ -36,6 +36,10 @@ class FinishedStrokesView(context: Context) : View(context) {
     private var pendingPageId: String? = null
     private val pendingJustFinished = mutableListOf<Stroke>()
 
+    // Live straight-line highlighter preview stroke (page-local coordinates)
+    private var straightPreviewPageIndex: Int = -1
+    private var straightPreviewStroke: Stroke? = null
+
     // Lasso polygon & selection highlight state (in page-local coordinates)
     private var activeLassoPageIndex: Int = -1
     private var activeLassoPolygonLocal: List<WorldPoint> = emptyList()
@@ -55,13 +59,13 @@ class FinishedStrokesView(context: Context) : View(context) {
     private var eraserCursorRadiusPx = 18f
 
     private val eraserFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x26D32F2F
+        color = 0x1F5F6368
         style = Paint.Style.FILL
     }
     private val eraserRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xBBD32F2F.toInt()
+        color = 0x995F6368.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = 2.5f
+        strokeWidth = 2.25f
     }
 
     private val lassoStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -135,6 +139,12 @@ class FinishedStrokesView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun updateStraightLinePreview(pageIndex: Int, previewStroke: Stroke?) {
+        straightPreviewPageIndex = pageIndex
+        straightPreviewStroke = previewStroke
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (pages.isEmpty()) return
@@ -169,6 +179,11 @@ class FinishedStrokesView(context: Context) : View(context) {
                 if (pendingPageId == page.id) {
                     for (stroke in pendingJustFinished) {
                         strokeRenderer.draw(this, stroke, pageToViewMatrix)
+                    }
+                }
+                if (pageIndex == straightPreviewPageIndex) {
+                    straightPreviewStroke?.let { preview ->
+                        strokeRenderer.draw(this, preview, pageToViewMatrix)
                     }
                 }
             }

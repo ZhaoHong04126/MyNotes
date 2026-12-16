@@ -78,7 +78,7 @@ fun StrokeThicknessSlotButton(
     val dotDiameter = StrokeThicknessSlots.toolbarDotDiameterDp(toolType, thickness).dp
     val formattedMm = StrokeThicknessSlots.formatThicknessMm(thickness)
     val slotName = thicknessSlotDisplayName(toolType, slotIndex)
-    val tooltipText = "$slotName • $formattedMm（再點一下或長按調整）"
+    val tooltipText = "$slotName ($formattedMm)"
 
     val dotColor = if (isHighlighter) {
         tintColor.copy(alpha = 0.55f)

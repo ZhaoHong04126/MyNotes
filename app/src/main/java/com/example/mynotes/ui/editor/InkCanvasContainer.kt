@@ -37,10 +37,12 @@ import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.DocumentLayout
-import com.example.mynotes.engine.ink.InkColorPreset
+import com.example.mynotes.engine.ink.EraserSizePreset
+import com.example.mynotes.engine.ink.InkColorPalette
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.PageStrokeClipper
-import com.example.mynotes.engine.ink.StrokeWidthPreset
+import com.example.mynotes.engine.ink.StraightLineHighlighter
+import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.PageTemplateRenderer.drawPageTemplate
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
@@ -64,6 +66,8 @@ fun InkCanvasContainer(
     selectionBoundsLocal: WorldBounds?,
     activeTool: ToolType,
     activeBrush: Brush,
+    eraserRadiusWorld: Float,
+    highlighterStraightLine: Boolean,
     viewport: CanvasViewportTransform,
     onTransformGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
     onActivePageTouched: (pageIndex: Int) -> Unit,
@@ -172,6 +176,8 @@ fun InkCanvasContainer(
                     selectionBoundsLocal = selectionBoundsLocal,
                     selectedTool = activeTool,
                     brush = activeBrush,
+                    eraserRadiusWorld = eraserRadiusWorld,
+                    highlighterStraightLine = highlighterStraightLine,
                     viewport = viewport,
                 )
             },
@@ -259,6 +265,7 @@ private fun ContinuousPagesBackground(
 private enum class ActiveStylusGesture {
     NONE,
     DRAWING,
+    STRAIGHT_HIGHLIGHTER_DRAWING,
     ERASING,
     LASSO_DRAWING,
     SELECTION_DRAGGING,
@@ -279,12 +286,14 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private var currentViewport: CanvasViewportTransform = CanvasViewportTransform()
     private val currentZoomScale: Float get() = currentViewport.scale
     private var currentSelectedTool: ToolType = ToolType.PEN
+    private var currentEraserRadiusWorld: Float = EraserSizePreset.MEDIUM.radiusWorld
+    private var currentHighlighterStraightLine: Boolean = true
     private var currentSelectionPageId: String? = null
     private var currentSelectionBoundsLocal: WorldBounds? = null
     private var currentBrush: Brush = InkToolManager.createBrush(
         toolType = ToolType.PEN,
-        colorPreset = InkColorPreset.BLACK,
-        widthPreset = StrokeWidthPreset.FINE,
+        colorArgb = InkColorPalette.BLACK_ARGB,
+        sizePx = StrokeThicknessSlots.DEFAULT_PEN[0],
     )
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
@@ -299,6 +308,8 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private var lastReportedTempEraser: Boolean = false
 
     private val lassoPointsLocal = ArrayList<WorldPoint>(64)
+    private var straightStartLocal: WorldPoint = WorldPoint(0f, 0f)
+    private var straightEndLocal: WorldPoint = WorldPoint(0f, 0f)
     private var selectionDragStartLocalX: Float = 0f
     private var selectionDragStartLocalY: Float = 0f
     private var selectionDragDeltaLocalX: Float = 0f
@@ -359,11 +370,15 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         selectionBoundsLocal: WorldBounds?,
         selectedTool: ToolType,
         brush: Brush,
+        eraserRadiusWorld: Float,
+        highlighterStraightLine: Boolean,
         viewport: CanvasViewportTransform,
     ) {
         this.pages = pages
         currentSelectedTool = selectedTool
         currentBrush = brush
+        currentEraserRadiusWorld = eraserRadiusWorld
+        currentHighlighterStraightLine = highlighterStraightLine
         currentViewport = viewport
         currentSelectionPageId = selectionPageId
         currentSelectionBoundsLocal = selectionBoundsLocal
@@ -398,7 +413,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                     visible = eraserVisible,
                     viewX = event.x,
                     viewY = event.y,
-                    radiusViewPx = InkToolManager.DEFAULT_ERASER_RADIUS_PX,
+                    radiusViewPx = (currentEraserRadiusWorld * currentZoomScale).coerceAtLeast(6f),
                 )
             }
             MotionEvent.ACTION_HOVER_EXIT -> {
@@ -483,6 +498,23 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                         }
                     }
 
+                    currentSelectedTool == ToolType.HIGHLIGHTER && currentHighlighterStraightLine -> {
+                        if (currentSelectionBoundsLocal != null) {
+                            onClearSelectionCallback?.invoke()
+                        }
+                        activeGesture = ActiveStylusGesture.STRAIGHT_HIGHLIGHTER_DRAWING
+                        finishedStrokesView.updateEraserCursor(visible = false)
+                        straightStartLocal = localPoint
+                        straightEndLocal = localPoint
+                        val preview = StraightLineHighlighter.buildStraightLineStroke(
+                            start = straightStartLocal,
+                            end = straightEndLocal,
+                            brush = currentBrush,
+                            allowShortTap = true,
+                        )
+                        finishedStrokesView.updateStraightLinePreview(hitPageIndex, preview)
+                    }
+
                     else -> {
                         if (currentSelectionBoundsLocal != null) {
                             onClearSelectionCallback?.invoke()
@@ -517,12 +549,15 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 val hwEraser = isHardwareEraserActive(event, pointerIndex)
                 reportTempEraser(hwEraser)
 
-                if (activeGesture == ActiveStylusGesture.DRAWING && hwEraser) {
+                if ((activeGesture == ActiveStylusGesture.DRAWING ||
+                        activeGesture == ActiveStylusGesture.STRAIGHT_HIGHLIGHTER_DRAWING) && hwEraser
+                ) {
                     activeStrokeId?.let { id ->
                         strokeIdToPageId.remove(id)
                         inProgressStrokesView.cancelStroke(id, event)
                     }
                     activeStrokeId = null
+                    finishedStrokesView.updateStraightLinePreview(-1, null)
                     val vx = event.getX(pointerIndex)
                     val vy = event.getY(pointerIndex)
                     val lp = mapViewToPageLocal(vx, vy, activeGesturePageIndex)
@@ -532,6 +567,24 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
 
                 when (activeGesture) {
                     ActiveStylusGesture.ERASING -> processEraserMove(event, pointerIndex)
+
+                    ActiveStylusGesture.STRAIGHT_HIGHLIGHTER_DRAWING -> {
+                        val rawEnd = mapViewToPageLocal(
+                            event.getX(pointerIndex),
+                            event.getY(pointerIndex),
+                            activeGesturePageIndex,
+                        )
+                        straightEndLocal = StraightLineHighlighter.clampToPageBounds(
+                            StraightLineHighlighter.snapEndpoint(straightStartLocal, rawEnd),
+                        )
+                        val preview = StraightLineHighlighter.buildStraightLineStroke(
+                            start = straightStartLocal,
+                            end = straightEndLocal,
+                            brush = currentBrush,
+                            allowShortTap = true,
+                        )
+                        finishedStrokesView.updateStraightLinePreview(activeGesturePageIndex, preview)
+                    }
 
                     ActiveStylusGesture.DRAWING -> {
                         activeStrokeId?.let { id ->
@@ -598,6 +651,32 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                         endErasing()
                     }
 
+                    ActiveStylusGesture.STRAIGHT_HIGHLIGHTER_DRAWING -> {
+                        val rawEnd = mapViewToPageLocal(
+                            event.getX(pointerIndex),
+                            event.getY(pointerIndex),
+                            activeGesturePageIndex,
+                        )
+                        straightEndLocal = StraightLineHighlighter.clampToPageBounds(
+                            StraightLineHighlighter.snapEndpoint(straightStartLocal, rawEnd),
+                        )
+                        finishedStrokesView.updateStraightLinePreview(-1, null)
+                        val pageId = activeGesturePageId
+                        val finalStroke = StraightLineHighlighter.buildStraightLineStroke(
+                            start = straightStartLocal,
+                            end = straightEndLocal,
+                            brush = currentBrush,
+                            allowShortTap = true,
+                        )
+                        if (finalStroke != null && pageId.isNotEmpty()) {
+                            val trimmed = PageStrokeClipper.trimStrokeToPage(finalStroke)
+                            if (trimmed.isNotEmpty()) {
+                                finishedStrokesView.addPendingFinishedStrokes(pageId, trimmed)
+                                onStrokesFinishedCallback?.invoke(pageId, trimmed)
+                            }
+                        }
+                    }
+
                     ActiveStylusGesture.DRAWING -> {
                         activeStrokeId?.let { id ->
                             inProgressStrokesView.finishStroke(
@@ -646,6 +725,9 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 if (activePointerId == MotionEvent.INVALID_POINTER_ID) return false
                 when (activeGesture) {
                     ActiveStylusGesture.ERASING -> endErasing()
+                    ActiveStylusGesture.STRAIGHT_HIGHLIGHTER_DRAWING -> {
+                        finishedStrokesView.updateStraightLinePreview(-1, null)
+                    }
                     ActiveStylusGesture.DRAWING -> {
                         activeStrokeId?.let { id ->
                             strokeIdToPageId.remove(id)
@@ -701,19 +783,21 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         onEraseStartCallback?.invoke(pageId)
         lastEraseLocalX = localX
         lastEraseLocalY = localY
-        val radiusWorld = InkToolManager.DEFAULT_ERASER_RADIUS_PX / currentZoomScale
+        val radiusWorld = currentEraserRadiusWorld
+        val cursorRadiusViewPx = (radiusWorld * currentZoomScale).coerceAtLeast(6f)
         onEraseSegmentCallback?.invoke(pageId, localX, localY, localX, localY, radiusWorld)
         finishedStrokesView.updateEraserCursor(
             visible = true,
             viewX = viewX,
             viewY = viewY,
-            radiusViewPx = InkToolManager.DEFAULT_ERASER_RADIUS_PX,
+            radiusViewPx = cursorRadiusViewPx,
         )
     }
 
     private fun processEraserMove(event: MotionEvent, pointerIndex: Int) {
         val pageId = activeGesturePageId
-        val radiusWorld = InkToolManager.DEFAULT_ERASER_RADIUS_PX / currentZoomScale
+        val radiusWorld = currentEraserRadiusWorld
+        val cursorRadiusViewPx = (radiusWorld * currentZoomScale).coerceAtLeast(6f)
         for (h in 0 until event.historySize) {
             val hp = mapViewToPageLocal(
                 event.getHistoricalX(pointerIndex, h),
@@ -735,7 +819,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
             visible = true,
             viewX = currViewX,
             viewY = currViewY,
-            radiusViewPx = InkToolManager.DEFAULT_ERASER_RADIUS_PX,
+            radiusViewPx = cursorRadiusViewPx,
         )
     }
 

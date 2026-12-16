@@ -11,7 +11,7 @@ data class StrokeThicknessPrefsState(
     val penSlots: StrokeThicknessSlots = StrokeThicknessSlots.DEFAULT_PEN,
     val highlighterSlots: StrokeThicknessSlots = StrokeThicknessSlots.DEFAULT_HIGHLIGHTER,
     val selectedPenSlot: Int = 0,
-    val selectedHighlighterSlot: Int = 0,
+    val selectedHighlighterSlot: Int = 1,
 )
 
 /**
@@ -49,7 +49,7 @@ class SharedPreferencesStrokeThicknessStore(
         )
         val selectedPenSlot = prefs.getInt(KEY_PEN_SELECTED_SLOT, 0)
             .coerceIn(0, StrokeThicknessSlots.SLOT_COUNT - 1)
-        val selectedHighlighterSlot = prefs.getInt(KEY_HIGHLIGHTER_SELECTED_SLOT, 0)
+        val selectedHighlighterSlot = prefs.getInt(KEY_HIGHLIGHTER_SELECTED_SLOT, 1)
             .coerceIn(0, StrokeThicknessSlots.SLOT_COUNT - 1)
 
         return StrokeThicknessPrefsState(
