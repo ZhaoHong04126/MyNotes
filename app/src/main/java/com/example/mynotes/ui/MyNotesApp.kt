@@ -74,6 +74,7 @@ fun MyNotesApp() {
                     textRecognizer = app.textRecognizer,
                     persistenceScope = app.applicationScope,
                     thumbnailManager = app.thumbnailManager,
+                    thicknessStore = app.strokeThicknessStore,
                 ),
             )
             EditorScreen(

@@ -284,7 +284,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private var currentBrush: Brush = InkToolManager.createBrush(
         toolType = ToolType.PEN,
         colorPreset = InkColorPreset.BLACK,
-        widthPreset = StrokeWidthPreset.MEDIUM,
+        widthPreset = StrokeWidthPreset.FINE,
     )
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID

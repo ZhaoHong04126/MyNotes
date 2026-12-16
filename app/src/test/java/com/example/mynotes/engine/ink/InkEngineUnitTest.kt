@@ -1,6 +1,7 @@
 package com.example.mynotes.engine.ink
 
 import androidx.compose.ui.geometry.Offset
+import com.example.mynotes.data.local.InMemoryStrokeThicknessStore
 import com.example.mynotes.domain.model.ToolType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -224,5 +225,62 @@ class InkEngineUnitTest {
         assertEquals(0f, split[1].first().x, 1e-3f)
         assertEquals(80f, split[1].first().y, 1e-3f)
         assertEquals(40f, split[1].last().x, 1e-3f)
+    }
+
+    @Test
+    fun strokeThicknessSlotsSupportDefaultsFormattingScalingAndIndependentToolPersistence() {
+        assertEquals(2.5f, StrokeThicknessSlots.DEFAULT_PEN[0], 1e-4f)
+        assertEquals(5.0f, StrokeThicknessSlots.DEFAULT_PEN[1], 1e-4f)
+        assertEquals(9.0f, StrokeThicknessSlots.DEFAULT_PEN[2], 1e-4f)
+
+        assertEquals(14.0f, StrokeThicknessSlots.DEFAULT_HIGHLIGHTER[0], 1e-4f)
+        assertEquals(22.0f, StrokeThicknessSlots.DEFAULT_HIGHLIGHTER[1], 1e-4f)
+        assertEquals(32.0f, StrokeThicknessSlots.DEFAULT_HIGHLIGHTER[2], 1e-4f)
+
+        assertEquals("0.2 mm", StrokeThicknessSlots.formatThicknessMm(1.0f))
+        assertEquals("0.4 mm", StrokeThicknessSlots.formatThicknessMm(2.5f))
+        assertEquals("0.8 mm", StrokeThicknessSlots.formatThicknessMm(5.0f))
+        assertEquals("4.0 mm", StrokeThicknessSlots.formatThicknessMm(25.0f))
+
+        // Toolbar dot diameter scales strictly monotonically across Pen and Highlighter ranges
+        assertTrue(
+            StrokeThicknessSlots.toolbarDotDiameterDp(ToolType.PEN, 2.5f) <
+                StrokeThicknessSlots.toolbarDotDiameterDp(ToolType.PEN, 5.0f),
+        )
+        assertTrue(
+            StrokeThicknessSlots.toolbarDotDiameterDp(ToolType.PEN, 5.0f) <
+                StrokeThicknessSlots.toolbarDotDiameterDp(ToolType.PEN, 9.0f),
+        )
+        assertTrue(
+            StrokeThicknessSlots.toolbarDotDiameterDp(ToolType.PEN, 9.0f) <
+                StrokeThicknessSlots.toolbarDotDiameterDp(ToolType.PEN, 25.0f),
+        )
+        assertTrue(
+            StrokeThicknessSlots.toolbarDotDiameterDp(ToolType.HIGHLIGHTER, 14.0f) <
+                StrokeThicknessSlots.toolbarDotDiameterDp(ToolType.HIGHLIGHTER, 32.0f),
+        )
+
+        // Independent Pen vs Highlighter persistence with clamping
+        val store = InMemoryStrokeThicknessStore()
+        assertEquals(0, store.load().selectedPenSlot)
+        assertEquals(0, store.load().selectedHighlighterSlot)
+
+        store.saveSlotThickness(ToolType.PEN, 0, 12.5f)
+        store.saveSlotThickness(ToolType.PEN, 2, 99f) // clamps to 25.0f
+        store.saveSelectedSlot(ToolType.PEN, 1)
+
+        store.saveSlotThickness(ToolType.HIGHLIGHTER, 1, 36.0f)
+        store.saveSelectedSlot(ToolType.HIGHLIGHTER, 2)
+
+        val reloaded = store.load()
+        assertEquals(12.5f, reloaded.penSlots[0], 1e-4f)
+        assertEquals(5.0f, reloaded.penSlots[1], 1e-4f)
+        assertEquals(25.0f, reloaded.penSlots[2], 1e-4f)
+        assertEquals(1, reloaded.selectedPenSlot)
+
+        assertEquals(14.0f, reloaded.highlighterSlots[0], 1e-4f)
+        assertEquals(36.0f, reloaded.highlighterSlots[1], 1e-4f)
+        assertEquals(32.0f, reloaded.highlighterSlots[2], 1e-4f)
+        assertEquals(2, reloaded.selectedHighlighterSlot)
     }
 }

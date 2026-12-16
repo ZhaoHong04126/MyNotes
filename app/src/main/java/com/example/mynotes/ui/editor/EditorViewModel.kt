@@ -6,8 +6,10 @@ import androidx.ink.strokes.Stroke
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.mynotes.data.local.InMemoryStrokeThicknessStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
+import com.example.mynotes.data.local.StrokeThicknessStore
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
@@ -20,7 +22,7 @@ import com.example.mynotes.engine.ink.LassoSelectionManager
 import com.example.mynotes.engine.ink.PageStrokeClipper
 import com.example.mynotes.engine.ink.PageThumbnailCache
 import com.example.mynotes.engine.ink.StrokeEraser
-import com.example.mynotes.engine.ink.StrokeWidthPreset
+import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.UndoRedoManager
 import com.example.mynotes.engine.ink.WorldPoint
 import com.example.mynotes.engine.ocr.HandwrittenTextRecognizer
@@ -57,6 +59,7 @@ class EditorViewModel(
     private val persistenceScope: CoroutineScope,
     private val textRecognizer: HandwrittenTextRecognizer? = null,
     private val thumbnailManager: NotebookThumbnailManager? = null,
+    private val thicknessStore: StrokeThicknessStore = InMemoryStrokeThicknessStore(),
 ) : ViewModel() {
 
     private val historiesByPageId = HashMap<String, UndoRedoManager<PageContentSnapshot>>()
@@ -75,7 +78,15 @@ class EditorViewModel(
     private var hasAppliedInitialViewport: Boolean = false
     private var pendingScrollToPageIndex: Int? = initialPageIndex
 
-    private val _uiState = MutableStateFlow(EditorUiState())
+    private val initialThicknessPrefs = thicknessStore.load()
+    private val _uiState = MutableStateFlow(
+        EditorUiState(
+            penThicknessSlots = initialThicknessPrefs.penSlots,
+            highlighterThicknessSlots = initialThicknessPrefs.highlighterSlots,
+            selectedPenSlotIndex = initialThicknessPrefs.selectedPenSlot,
+            selectedHighlighterSlotIndex = initialThicknessPrefs.selectedHighlighterSlot,
+        ),
+    )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
     init {
@@ -509,8 +520,55 @@ class EditorViewModel(
         }
     }
 
-    fun selectWidth(width: StrokeWidthPreset) {
-        _uiState.update { it.copy(selectedWidth = width) }
+    fun selectThicknessSlot(slotIndex: Int) {
+        val clampedSlot = slotIndex.coerceIn(0, StrokeThicknessSlots.SLOT_COUNT - 1)
+        _uiState.update { state ->
+            val targetTool = if (state.selectedTool == ToolType.HIGHLIGHTER) {
+                ToolType.HIGHLIGHTER
+            } else {
+                ToolType.PEN
+            }
+            thicknessStore.saveSelectedSlot(targetTool, clampedSlot)
+            val switchingFromNonDrawingTool =
+                state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO
+            state.copy(
+                selectedTool = if (switchingFromNonDrawingTool) ToolType.PEN else state.selectedTool,
+                selectedPenSlotIndex = if (targetTool == ToolType.PEN) clampedSlot else state.selectedPenSlotIndex,
+                selectedHighlighterSlotIndex = if (targetTool == ToolType.HIGHLIGHTER) {
+                    clampedSlot
+                } else {
+                    state.selectedHighlighterSlotIndex
+                },
+                selectionPageId = if (switchingFromNonDrawingTool) null else state.selectionPageId,
+                selectedStrokeIndices = if (switchingFromNonDrawingTool) emptySet() else state.selectedStrokeIndices,
+                selectionBoundsLocal = if (switchingFromNonDrawingTool) null else state.selectionBoundsLocal,
+            )
+        }
+    }
+
+    fun updateThicknessSlot(slotIndex: Int, thickness: Float) {
+        if (slotIndex !in 0 until StrokeThicknessSlots.SLOT_COUNT) return
+        _uiState.update { state ->
+            val targetTool = state.activeThicknessTool
+            val clamped = StrokeThicknessSlots.clampThickness(targetTool, thickness)
+            thicknessStore.saveSlotThickness(targetTool, slotIndex, clamped)
+            if (targetTool == ToolType.HIGHLIGHTER) {
+                state.copy(
+                    highlighterThicknessSlots = state.highlighterThicknessSlots.withSlot(slotIndex, clamped),
+                )
+            } else {
+                state.copy(
+                    penThicknessSlots = state.penThicknessSlots.withSlot(slotIndex, clamped),
+                )
+            }
+        }
+    }
+
+    fun resetThicknessSlot(slotIndex: Int) {
+        if (slotIndex !in 0 until StrokeThicknessSlots.SLOT_COUNT) return
+        val targetTool = _uiState.value.activeThicknessTool
+        val defaultThickness = StrokeThicknessSlots.defaultForSlot(targetTool, slotIndex)
+        updateThicknessSlot(slotIndex, defaultThickness)
     }
 
     fun onTempEraserChanged(active: Boolean) {
@@ -1209,6 +1267,7 @@ class EditorViewModel(
             persistenceScope: CoroutineScope,
             textRecognizer: HandwrittenTextRecognizer? = null,
             thumbnailManager: NotebookThumbnailManager? = null,
+            thicknessStore: StrokeThicknessStore = InMemoryStrokeThicknessStore(),
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1220,6 +1279,7 @@ class EditorViewModel(
                     persistenceScope = persistenceScope,
                     textRecognizer = textRecognizer,
                     thumbnailManager = thumbnailManager,
+                    thicknessStore = thicknessStore,
                 ) as T
         }
     }

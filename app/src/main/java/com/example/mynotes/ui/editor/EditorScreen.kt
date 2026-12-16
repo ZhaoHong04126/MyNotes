@@ -1,5 +1,7 @@
 package com.example.mynotes.ui.editor
 
+import android.app.Activity
+import android.content.ContextWrapper
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -21,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,15 +38,12 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.BorderColor
-import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
-import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Title
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -81,20 +79,22 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.InkColorPreset
-import com.example.mynotes.engine.ink.StrokeWidthPreset
-import com.example.mynotes.ui.components.PageTemplatePickerDialog
+import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -112,8 +112,20 @@ fun EditorScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val view = LocalView.current
     val snackbarHostState = remember { SnackbarHostState() }
-    var showClearConfirmation by remember { mutableStateOf(false) }
+
+    LaunchedEffect(view) {
+        var ctx = view.context
+        while (ctx is ContextWrapper && ctx !is Activity) {
+            ctx = ctx.baseContext
+        }
+        val window = (ctx as? Activity)?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.navigationBars())
+    }
 
     LaunchedEffect(uiState.statusMessage) {
         val message = uiState.statusMessage ?: return@LaunchedEffect
@@ -141,12 +153,8 @@ fun EditorScreen(
         // Row 1: Top Notebook Title Bar
         EditorTopTitleBar(
             title = uiState.notebookTitle,
-            currentTemplate = uiState.currentTemplate,
             saveStatus = uiState.saveStatus,
-            displayZoomPercent = uiState.displayZoomPercent,
             onBack = onNavigateBack,
-            onSelectTemplate = viewModel::updateCurrentPageTemplate,
-            onResetZoom = viewModel::resetZoom,
         )
 
         // Row 2: Writing Toolbar with far-left Sidebar Toggle button
@@ -155,14 +163,11 @@ fun EditorScreen(
             onToggleSidebar = viewModel::toggleSidebar,
             onSelectTool = viewModel::selectTool,
             onSelectColor = viewModel::selectColor,
-            onSelectWidth = viewModel::selectWidth,
+            onSelectThicknessSlot = viewModel::selectThicknessSlot,
+            onUpdateThicknessSlot = viewModel::updateThicknessSlot,
+            onResetThicknessSlot = viewModel::resetThicknessSlot,
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
-            onRequestClearPage = {
-                if (uiState.currentPageHasContent) {
-                    showClearConfirmation = true
-                }
-            },
         )
 
         HorizontalDivider(color = Color(0x1F000000))
@@ -301,7 +306,6 @@ fun EditorScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .navigationBarsPadding()
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -341,8 +345,7 @@ fun EditorScreen(
                     hostState = snackbarHostState,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 48.dp, start = 24.dp, end = 24.dp),
+                        .padding(bottom = 24.dp, start = 24.dp, end = 24.dp),
                 )
             }
         }
@@ -371,47 +374,14 @@ fun EditorScreen(
             },
         )
     }
-
-    if (showClearConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirmation = false },
-            title = { Text("Clear Current Page?") },
-            text = {
-                Text(
-                    "All strokes and math blocks on Page ${uiState.currentPageIndex + 1} will be cleared. You can still Undo this action.",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.clearCurrentPage()
-                        showClearConfirmation = false
-                    },
-                ) {
-                    Text("Clear", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirmation = false }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
 }
 
 @Composable
 private fun EditorTopTitleBar(
     title: String,
-    currentTemplate: PageTemplate,
     saveStatus: SaveStatus,
-    displayZoomPercent: Int,
     onBack: () -> Unit,
-    onSelectTemplate: (PageTemplate) -> Unit,
-    onResetZoom: () -> Unit,
 ) {
-    var templateMenuExpanded by remember { mutableStateOf(false) }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -419,94 +389,37 @@ private fun EditorTopTitleBar(
             .statusBarsPadding()
             .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            ToolbarHoverTooltip(label = "返回書架") {
-                IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回書架",
-                    )
-                }
-            }
-
-            Text(
-                text = title.ifEmpty { "Notebook" },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            val statusLabel = when (saveStatus) {
-                SaveStatus.SAVED -> "Saved"
-                SaveStatus.SAVING -> "Saving…"
-                SaveStatus.UNSAVED -> "Edited"
-            }
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            // Zoom percentage + one-tap fit-to-width reset
-            ToolbarHoverTooltip(label = "重設縮放 (100%)") {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    onClick = onResetZoom,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CenterFocusStrong,
-                            contentDescription = "重設縮放 (100%)",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "$displayZoomPercent%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-
-            // Current Page Template Gallery Picker
-            ToolbarHoverTooltip(label = "頁面範本 (${currentTemplate.displayName})") {
-                IconButton(onClick = { templateMenuExpanded = true }, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.GridOn,
-                        contentDescription = "頁面範本 (${currentTemplate.displayName})",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            if (templateMenuExpanded) {
-                PageTemplatePickerDialog(
-                    selectedTemplate = currentTemplate,
-                    onSelectTemplate = onSelectTemplate,
-                    onDismiss = { templateMenuExpanded = false },
+        ToolbarHoverTooltip(label = "返回書架") {
+            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回書架",
                 )
             }
         }
+
+        Text(
+            text = title.ifEmpty { "Notebook" },
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        val statusLabel = when (saveStatus) {
+            SaveStatus.SAVED -> "Saved"
+            SaveStatus.SAVING -> "Saving…"
+            SaveStatus.UNSAVED -> "Edited"
+        }
+        Text(
+            text = statusLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -516,11 +429,20 @@ private fun EditorWritingToolbarRow(
     onToggleSidebar: () -> Unit,
     onSelectTool: (ToolType) -> Unit,
     onSelectColor: (InkColorPreset) -> Unit,
-    onSelectWidth: (StrokeWidthPreset) -> Unit,
+    onSelectThicknessSlot: (Int) -> Unit,
+    onUpdateThicknessSlot: (slotIndex: Int, thickness: Float) -> Unit,
+    onResetThicknessSlot: (Int) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onRequestClearPage: () -> Unit,
 ) {
+    var openThicknessPopoverSlot by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(uiState.selectedTool) {
+        if (uiState.selectedTool != ToolType.PEN && uiState.selectedTool != ToolType.HIGHLIGHTER) {
+            openThicknessPopoverSlot = null
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -586,13 +508,39 @@ private fun EditorWritingToolbarRow(
 
             ToolbarDivider()
 
-            StrokeWidthPreset.entries.forEach { widthPreset ->
-                StrokeWidthButton(
-                    widthPreset = widthPreset,
-                    tooltipLabel = widthPreset.chineseDisplayName(),
-                    selected = uiState.selectedWidth == widthPreset,
-                    tintColor = Color(uiState.selectedColor.colorArgb),
-                    onClick = { onSelectWidth(widthPreset) },
+            val activeThicknessTool = uiState.activeThicknessTool
+            val activeSlots = uiState.activeThicknessSlots
+            val isDrawingToolActive = uiState.effectiveTool == ToolType.PEN ||
+                uiState.effectiveTool == ToolType.HIGHLIGHTER
+            val activeTintColor = Color(uiState.selectedColor.colorArgb)
+
+            for (slotIndex in 0 until StrokeThicknessSlots.SLOT_COUNT) {
+                StrokeThicknessSlotButton(
+                    slotIndex = slotIndex,
+                    thickness = activeSlots[slotIndex],
+                    toolType = activeThicknessTool,
+                    selected = uiState.activeThicknessSlotIndex == slotIndex && isDrawingToolActive,
+                    isDrawingToolActive = isDrawingToolActive,
+                    tintColor = activeTintColor,
+                    isPopoverOpen = openThicknessPopoverSlot == slotIndex,
+                    onSelectSlot = {
+                        openThicknessPopoverSlot = null
+                        onSelectThicknessSlot(slotIndex)
+                    },
+                    onOpenPopover = {
+                        openThicknessPopoverSlot = slotIndex
+                    },
+                    onDismissPopover = {
+                        if (openThicknessPopoverSlot == slotIndex) {
+                            openThicknessPopoverSlot = null
+                        }
+                    },
+                    onThicknessChange = { updated ->
+                        onUpdateThicknessSlot(slotIndex, updated)
+                    },
+                    onResetToDefault = {
+                        onResetThicknessSlot(slotIndex)
+                    },
                 )
             }
 
@@ -612,19 +560,6 @@ private fun EditorWritingToolbarRow(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Redo,
                         contentDescription = "重做 (Redo)",
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-            }
-            ToolbarHoverTooltip(label = "清除本頁") {
-                IconButton(
-                    onClick = onRequestClearPage,
-                    enabled = uiState.currentPageHasContent,
-                    modifier = Modifier.size(38.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "清除本頁",
                         modifier = Modifier.size(21.dp),
                     )
                 }
@@ -729,8 +664,10 @@ private fun LassoActionBar(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ToolbarHoverTooltip(
+internal fun ToolbarHoverTooltip(
     label: String,
+    enableUserInput: Boolean = true,
+    hoverEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val tooltipState = rememberTooltipState(isPersistent = false)
@@ -746,9 +683,11 @@ private fun ToolbarHoverTooltip(
             }
         },
         state = tooltipState,
+        enableUserInput = enableUserInput,
     ) {
         Box(
-            modifier = Modifier.pointerInput(tooltipState) {
+            modifier = Modifier.pointerInput(tooltipState, hoverEnabled) {
+                if (!hoverEnabled) return@pointerInput
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -785,12 +724,6 @@ private fun InkColorPreset.chineseDisplayName(): String = when (this) {
     InkColorPreset.RED -> "紅色"
     InkColorPreset.GREEN -> "綠色"
     InkColorPreset.YELLOW -> "黃色"
-}
-
-private fun StrokeWidthPreset.chineseDisplayName(): String = when (this) {
-    StrokeWidthPreset.FINE -> "細筆 (Fine)"
-    StrokeWidthPreset.MEDIUM -> "中筆 (Medium)"
-    StrokeWidthPreset.THICK -> "粗筆 (Thick)"
 }
 
 @Composable
@@ -860,40 +793,6 @@ private fun ColorSwatchButton(
                     .clip(CircleShape)
                     .background(color)
                     .border(0.75.dp, Color.Black.copy(alpha = 0.15f), CircleShape),
-            )
-        }
-    }
-}
-
-@Composable
-private fun StrokeWidthButton(
-    widthPreset: StrokeWidthPreset,
-    tooltipLabel: String,
-    selected: Boolean,
-    tintColor: Color,
-    onClick: () -> Unit,
-) {
-    val dotDiameter = when (widthPreset) {
-        StrokeWidthPreset.FINE -> 6.dp
-        StrokeWidthPreset.MEDIUM -> 10.dp
-        StrokeWidthPreset.THICK -> 14.dp
-    }
-    ToolbarHoverTooltip(label = tooltipLabel) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(
-                    if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                )
-                .clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(dotDiameter)
-                    .clip(CircleShape)
-                    .background(tintColor),
             )
         }
     }

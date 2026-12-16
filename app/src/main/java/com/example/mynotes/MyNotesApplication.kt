@@ -7,7 +7,9 @@ import com.example.mynotes.data.local.MathBlockFileStorage
 import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
+import com.example.mynotes.data.local.SharedPreferencesStrokeThicknessStore
 import com.example.mynotes.data.local.StrokeFileStore
+import com.example.mynotes.data.local.StrokeThicknessStore
 import com.example.mynotes.data.local.TextBlockFileStorage
 import com.example.mynotes.data.local.TextBlockFileStore
 import com.example.mynotes.data.repository.NotebookRepositoryImpl
@@ -69,5 +71,9 @@ class MyNotesApplication : Application() {
             context = this,
             backgroundScope = applicationScope,
         )
+    }
+
+    val strokeThicknessStore: StrokeThicknessStore by lazy {
+        SharedPreferencesStrokeThicknessStore(this)
     }
 }

@@ -11,7 +11,7 @@ import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.InkColorPreset
 import com.example.mynotes.engine.ink.InkToolManager
-import com.example.mynotes.engine.ink.StrokeWidthPreset
+import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ocr.TextRecognitionLanguage
 import kotlin.math.roundToInt
@@ -68,7 +68,10 @@ data class EditorUiState(
     val selectedTool: ToolType = ToolType.PEN,
     val isTempEraserActive: Boolean = false,
     val selectedColor: InkColorPreset = InkColorPreset.BLACK,
-    val selectedWidth: StrokeWidthPreset = StrokeWidthPreset.MEDIUM,
+    val penThicknessSlots: StrokeThicknessSlots = StrokeThicknessSlots.DEFAULT_PEN,
+    val highlighterThicknessSlots: StrokeThicknessSlots = StrokeThicknessSlots.DEFAULT_HIGHLIGHTER,
+    val selectedPenSlotIndex: Int = 0,
+    val selectedHighlighterSlotIndex: Int = 0,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val fitWidthScale: Float = 1f,
@@ -116,11 +119,34 @@ data class EditorUiState(
                 !textBlocksByPageId[id].isNullOrEmpty()
         }
 
+    /**
+     * Tool whose 3 thickness slots are currently displayed and edited in the writing toolbar.
+     */
+    val activeThicknessTool: ToolType
+        get() = if (selectedTool == ToolType.HIGHLIGHTER) ToolType.HIGHLIGHTER else ToolType.PEN
+
+    val activeThicknessSlots: StrokeThicknessSlots
+        get() = if (activeThicknessTool == ToolType.HIGHLIGHTER) {
+            highlighterThicknessSlots
+        } else {
+            penThicknessSlots
+        }
+
+    val activeThicknessSlotIndex: Int
+        get() = if (activeThicknessTool == ToolType.HIGHLIGHTER) {
+            selectedHighlighterSlotIndex
+        } else {
+            selectedPenSlotIndex
+        }
+
+    val activeStrokeThickness: Float
+        get() = activeThicknessSlots[activeThicknessSlotIndex]
+
     val activeBrush: Brush
         get() = InkToolManager.createBrush(
             toolType = selectedTool,
             colorPreset = selectedColor,
-            widthPreset = selectedWidth,
+            sizePx = activeStrokeThickness,
         )
 
     companion object {
