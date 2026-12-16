@@ -4,6 +4,29 @@
 
 ---
 
+## v0.19.0 — 2026-12-16 (`62fbd3e`)
+**沉浸式自動隱藏系統導覽列、編輯器工具列精簡與可自訂 3 格筆寬選擇器**
+
+### 新增
+- **沉浸式自動隱藏底部導覽列（Immersive Sticky Mode）**：
+  - 於 `MainActivity`（`onCreate`、`onResume`、`onWindowFocusChanged`）及進入 `EditorScreen` 時，透過 `WindowCompat.getInsetsController` 套用 `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` 並隱藏 `WindowInsetsCompat.Type.navigationBars()`，自動隱藏底部 Android 系統導覽列與 Samsung One UI 工作列（由底部上滑可短暫喚出並自動再次隱藏）。
+  - 移除 `EditorScreen` 與 `HomeScreen`（包含主 `Scaffold` 之 `contentWindowInsets` 與左側導覽欄）多餘的底部 `navigationBarsPadding()`，使畫布與側邊欄完整延伸至平板螢幕底端。
+- **GoodNotes 風格可自訂 3 格筆寬選擇器（`StrokeThicknessSelector` & `StrokeThicknessPreferences`）**：
+  - 於 `InkToolManager.kt` 新增 `StrokeThicknessSlots` 模型與校準工具，維持預設 3 格筆寬（啟動預設選中第 1 格最細筆寬）：
+    - **鋼筆**：預設 `2.5f`（`0.4 mm`）／`5.0f`（`0.8 mm`）／`9.0f`，可自訂範圍 `1.0f`（`0.2 mm`）～ `25.0f`（`4.0 mm`）。
+    - **螢光筆**：獨立預設 `14.0f`／`22.0f`／`32.0f`，可自訂範圍 `6.0f` ～ `48.0f`。
+  - 新增 `data/local/StrokeThicknessPreferences.kt`（`StrokeThicknessStore`／`SharedPreferencesStrokeThicknessStore`），將鋼筆與螢光筆各自的 3 組筆寬與選中格位持久化儲存於 `SharedPreferences`，跨重啟自動保留。
+  - 新增 `ui/editor/StrokeThicknessSelector.kt`：工具列 3 顆圓點直徑隨實際筆寬即時等比縮放；首次點擊切換格位，再次點擊已選中格位或長按任一格位即於下方彈出 Material 3 調整視窗，內含**即時曲線筆跡預覽**（反映當前墨水顏色與螢光筆半透明度）、**mm 數值標籤**、**重設預設值按鈕**、**連續滑桿**以及左右 **`[ - ]` / `[ + ]`（`0.1 mm` 精準微調）按鈕**，點擊外部即自動關閉並保存。
+  - 於 `InkEngineUnitTest` 新增 `strokeThicknessSlotsSupportDefaultsFormattingScalingAndIndependentToolPersistence` 單元測試。
+
+### 變更
+- **精簡編輯器頂部標題列與書寫工具列（`EditorScreen`）**：
+  - 移除 `EditorTopTitleBar` 右上角重複的 `100%` 縮放重設按鈕與頁面範本按鈕（範本統一由左側 `PageThumbnailSidebar` 的「範本」頁籤即時套用）。
+  - 移除 `EditorWritingToolbarRow` 末端的「清除本頁」垃圾桶按鈕及其確認對話框，讓書寫工具列更簡潔俐落。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.19.0`**。
+
+---
+
 ## v0.18.0 — 2026-12-16 (`88d2c18`)
 **巢狀子資料夾支援（Room v4 無損遷移、樹狀側邊欄與麵包屑路徑）**
 
