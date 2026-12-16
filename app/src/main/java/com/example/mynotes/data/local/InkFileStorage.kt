@@ -9,6 +9,8 @@ import androidx.ink.storage.decode
 import androidx.ink.storage.encode
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInputBatch
+import com.example.mynotes.engine.ink.PenBrushFamilies
+import com.example.mynotes.engine.ink.PenStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -127,20 +129,24 @@ class InkFileStorage(
         const val FILE_EXTENSION = ".ink"
         const val TMP_SUFFIX = ".tmp"
 
-        const val FAMILY_PRESSURE_PEN: Byte = 0
+        const val FAMILY_PRESSURE_PEN: Byte = PenStyle.STORAGE_ID_FOUNTAIN
         const val FAMILY_HIGHLIGHTER: Byte = 1
-        const val FAMILY_MARKER: Byte = 2
+        const val FAMILY_MARKER: Byte = PenStyle.STORAGE_ID_BALLPOINT
+        const val FAMILY_CALLIGRAPHY: Byte = PenStyle.STORAGE_ID_CALLIGRAPHY
+        const val FAMILY_PENCIL: Byte = PenStyle.STORAGE_ID_PENCIL
+        const val FAMILY_BRUSH: Byte = PenStyle.STORAGE_ID_BRUSH
 
-        internal fun brushFamilyToId(family: BrushFamily): Byte = when (family) {
-            StockBrushes.highlighter() -> FAMILY_HIGHLIGHTER
-            StockBrushes.marker() -> FAMILY_MARKER
-            else -> FAMILY_PRESSURE_PEN
+        internal fun brushFamilyToId(family: BrushFamily): Byte = when {
+            family == StockBrushes.highlighter() -> FAMILY_HIGHLIGHTER
+            else -> PenBrushFamilies.styleForFamily(family)?.storageFamilyId ?: FAMILY_PRESSURE_PEN
         }
 
         internal fun brushFamilyFromId(id: Byte): BrushFamily = when (id) {
             FAMILY_HIGHLIGHTER -> StockBrushes.highlighter()
-            FAMILY_MARKER -> StockBrushes.marker()
-            else -> StockBrushes.pressurePen()
+            else -> {
+                val style = PenStyle.fromStorageFamilyId(id) ?: PenStyle.FOUNTAIN
+                PenBrushFamilies.familyFor(style)
+            }
         }
 
         /**

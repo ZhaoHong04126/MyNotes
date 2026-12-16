@@ -24,16 +24,44 @@ class InkFileStorageTest {
             StrokeBinaryRecord(
                 brushFamilyId = InkFileStorage.FAMILY_PRESSURE_PEN,
                 colorIntArgb = 0xFF1C1F26.toInt(),
-                size = 6.5f,
-                epsilon = 0.1f,
+                size = 4.0f,
+                epsilon = 0.05f,
                 encodedInputs = byteArrayOf(1, 2, 3, 4, 5, 6),
             ),
             StrokeBinaryRecord(
                 brushFamilyId = InkFileStorage.FAMILY_HIGHLIGHTER,
                 colorIntArgb = 0x59F9A825,
                 size = 26f,
-                epsilon = 0.1f,
+                epsilon = 0.05f,
                 encodedInputs = byteArrayOf(10, 20, 30, 40),
+            ),
+            StrokeBinaryRecord(
+                brushFamilyId = InkFileStorage.FAMILY_MARKER,
+                colorIntArgb = 0xFF1565C0.toInt(),
+                size = 3.0f,
+                epsilon = 0.05f,
+                encodedInputs = byteArrayOf(7, 8, 9),
+            ),
+            StrokeBinaryRecord(
+                brushFamilyId = InkFileStorage.FAMILY_CALLIGRAPHY,
+                colorIntArgb = 0xFF1A1C1E.toInt(),
+                size = 6.0f,
+                epsilon = 0.05f,
+                encodedInputs = byteArrayOf(11, 12, 13, 14),
+            ),
+            StrokeBinaryRecord(
+                brushFamilyId = InkFileStorage.FAMILY_PENCIL,
+                colorIntArgb = 0xB81A1C1E.toInt(),
+                size = 5.0f,
+                epsilon = 0.05f,
+                encodedInputs = byteArrayOf(21, 22, 23),
+            ),
+            StrokeBinaryRecord(
+                brushFamilyId = InkFileStorage.FAMILY_BRUSH,
+                colorIntArgb = 0xFFC62828.toInt(),
+                size = 10.0f,
+                epsilon = 0.05f,
+                encodedInputs = byteArrayOf(31, 32, 33, 34, 35),
             ),
         )
 

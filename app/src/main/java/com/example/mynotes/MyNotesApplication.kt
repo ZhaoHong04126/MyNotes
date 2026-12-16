@@ -10,9 +10,11 @@ import com.example.mynotes.data.local.MathBlockFileStorage
 import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
+import com.example.mynotes.data.local.PenSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesEraserSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesHighlighterSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesInkColorPaletteStore
+import com.example.mynotes.data.local.SharedPreferencesPenSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesStrokeThicknessStore
 import com.example.mynotes.data.local.StrokeFileStore
 import com.example.mynotes.data.local.StrokeThicknessStore
@@ -93,5 +95,9 @@ class MyNotesApplication : Application() {
 
     val highlighterSettingsStore: HighlighterSettingsStore by lazy {
         SharedPreferencesHighlighterSettingsStore(this)
+    }
+
+    val penSettingsStore: PenSettingsStore by lazy {
+        SharedPreferencesPenSettingsStore(this)
     }
 }

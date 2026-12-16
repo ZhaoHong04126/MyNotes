@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.InkToolManager
+import com.example.mynotes.engine.ink.PenStyle
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -73,6 +74,7 @@ fun StrokeThicknessSlotButton(
     onThicknessChange: (Float) -> Unit,
     onResetToDefault: () -> Unit,
     modifier: Modifier = Modifier,
+    penStyle: PenStyle = PenStyle.FOUNTAIN,
 ) {
     val isHighlighter = toolType == ToolType.HIGHLIGHTER
     val dotDiameter = StrokeThicknessSlots.toolbarDotDiameterDp(toolType, thickness).dp
@@ -162,6 +164,7 @@ fun StrokeThicknessSlotButton(
                 slotIndex = slotIndex,
                 thickness = thickness,
                 toolType = toolType,
+                penStyle = penStyle,
                 inkColor = tintColor,
                 onThicknessChange = onThicknessChange,
                 onResetToDefault = onResetToDefault,
@@ -175,6 +178,7 @@ private fun StrokeThicknessPopoverContent(
     slotIndex: Int,
     thickness: Float,
     toolType: ToolType,
+    penStyle: PenStyle,
     inkColor: Color,
     onThicknessChange: (Float) -> Unit,
     onResetToDefault: () -> Unit,
@@ -184,7 +188,7 @@ private fun StrokeThicknessPopoverContent(
     val isCustomized = abs(thickness - defaultThickness) > 0.05f
     val clampedThickness = thickness.coerceIn(range.start, range.endInclusive)
     val formattedMm = StrokeThicknessSlots.formatThicknessMm(clampedThickness)
-    val toolLabel = if (toolType == ToolType.HIGHLIGHTER) "螢光筆" else "鋼筆"
+    val toolLabel = if (toolType == ToolType.HIGHLIGHTER) "螢光筆" else penStyle.displayNameZh
     val slotLabel = thicknessSlotDisplayName(toolType, slotIndex)
 
     Column(
@@ -250,6 +254,7 @@ private fun StrokeThicknessPopoverContent(
         LiveStrokePreviewBox(
             thickness = clampedThickness,
             toolType = toolType,
+            penStyle = penStyle,
             inkColor = inkColor,
             modifier = Modifier
                 .fillMaxWidth()
@@ -356,6 +361,7 @@ private fun ThicknessStepButton(
 private fun LiveStrokePreviewBox(
     thickness: Float,
     toolType: ToolType,
+    penStyle: PenStyle,
     inkColor: Color,
     modifier: Modifier = Modifier,
 ) {
@@ -363,7 +369,7 @@ private fun LiveStrokePreviewBox(
     val strokeColor = if (isHighlighter) {
         inkColor.copy(alpha = InkToolManager.DEFAULT_HIGHLIGHTER_ALPHA)
     } else {
-        inkColor
+        inkColor.copy(alpha = penStyle.alphaMultiplier)
     }
     val previewStrokeDp = if (isHighlighter) {
         (thickness * 0.65f).coerceIn(4f, 32f).dp

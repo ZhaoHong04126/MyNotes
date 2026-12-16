@@ -148,7 +148,7 @@ object InkToolManager {
 
     /**
      * Builds a Jetpack Ink [Brush] for drawing tools (`PEN` or `HIGHLIGHTER`).
-     * Uses official `StockBrushes` families for pressure/tilt dynamics.
+     * Uses official `StockBrushes` and [PenBrushFamilies] for pen-style-specific pressure/tilt dynamics.
      */
     fun createBrush(config: BrushToolConfig): Brush = when (config.toolType) {
         ToolType.HIGHLIGHTER -> Brush.createWithColorIntArgb(
@@ -157,32 +157,43 @@ object InkToolManager {
             size = config.sizePx,
             epsilon = DEFAULT_EPSILON,
         )
-        ToolType.PEN, ToolType.ERASER, ToolType.LASSO -> Brush.createWithColorIntArgb(
-            family = StockBrushes.pressurePen(),
-            colorIntArgb = config.colorArgb,
-            size = config.sizePx,
-            epsilon = DEFAULT_EPSILON,
-        )
+        ToolType.PEN, ToolType.ERASER, ToolType.LASSO -> {
+            val effectiveColor = if (config.penStyle.alphaMultiplier < 0.999f) {
+                withAlpha(config.colorArgb, config.penStyle.alphaMultiplier)
+            } else {
+                config.colorArgb
+            }
+            Brush.createWithColorIntArgb(
+                family = PenBrushFamilies.familyFor(config.penStyle),
+                colorIntArgb = effectiveColor,
+                size = config.sizePx,
+                epsilon = DEFAULT_EPSILON,
+            )
+        }
     }
 
     fun createBrush(
         toolType: ToolType,
         colorPreset: InkColorPreset,
         widthPreset: StrokeWidthPreset,
+        penStyle: PenStyle = PenStyle.FOUNTAIN,
     ): Brush = createBrush(
         toolType = toolType,
         colorPreset = colorPreset,
         sizePx = resolveSizePx(toolType, widthPreset),
+        penStyle = penStyle,
     )
 
     fun createBrush(
         toolType: ToolType,
         colorPreset: InkColorPreset,
         sizePx: Float,
+        penStyle: PenStyle = PenStyle.FOUNTAIN,
     ): Brush = createBrush(
         toolType = toolType,
         colorArgb = colorPreset.colorArgb,
         sizePx = sizePx,
+        penStyle = penStyle,
     )
 
     fun createBrush(
@@ -190,9 +201,11 @@ object InkToolManager {
         colorArgb: Int,
         sizePx: Float,
         highlighterAlpha: Float = DEFAULT_HIGHLIGHTER_ALPHA,
+        penStyle: PenStyle = PenStyle.FOUNTAIN,
     ): Brush = createBrush(
         BrushToolConfig(
             toolType = toolType,
+            penStyle = penStyle,
             colorArgb = colorArgb or (0xFF shl 24),
             sizePx = StrokeThicknessSlots.clampThickness(toolType, sizePx),
             highlighterAlpha = highlighterAlpha.coerceIn(0.05f, 1f),

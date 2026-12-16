@@ -67,6 +67,7 @@ fun InkCanvasContainer(
     activeTool: ToolType,
     activeBrush: Brush,
     eraserRadiusWorld: Float,
+    penStraightLine: Boolean,
     highlighterStraightLine: Boolean,
     viewport: CanvasViewportTransform,
     onTransformGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
@@ -177,6 +178,7 @@ fun InkCanvasContainer(
                     selectedTool = activeTool,
                     brush = activeBrush,
                     eraserRadiusWorld = eraserRadiusWorld,
+                    penStraightLine = penStraightLine,
                     highlighterStraightLine = highlighterStraightLine,
                     viewport = viewport,
                 )
@@ -287,6 +289,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private val currentZoomScale: Float get() = currentViewport.scale
     private var currentSelectedTool: ToolType = ToolType.PEN
     private var currentEraserRadiusWorld: Float = EraserSizePreset.MEDIUM.radiusWorld
+    private var currentPenStraightLine: Boolean = false
     private var currentHighlighterStraightLine: Boolean = true
     private var currentSelectionPageId: String? = null
     private var currentSelectionBoundsLocal: WorldBounds? = null
@@ -371,6 +374,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         selectedTool: ToolType,
         brush: Brush,
         eraserRadiusWorld: Float,
+        penStraightLine: Boolean,
         highlighterStraightLine: Boolean,
         viewport: CanvasViewportTransform,
     ) {
@@ -378,6 +382,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         currentSelectedTool = selectedTool
         currentBrush = brush
         currentEraserRadiusWorld = eraserRadiusWorld
+        currentPenStraightLine = penStraightLine
         currentHighlighterStraightLine = highlighterStraightLine
         currentViewport = viewport
         currentSelectionPageId = selectionPageId
@@ -498,7 +503,8 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                         }
                     }
 
-                    currentSelectedTool == ToolType.HIGHLIGHTER && currentHighlighterStraightLine -> {
+                    (currentSelectedTool == ToolType.HIGHLIGHTER && currentHighlighterStraightLine) ||
+                        (currentSelectedTool == ToolType.PEN && currentPenStraightLine) -> {
                         if (currentSelectionBoundsLocal != null) {
                             onClearSelectionCallback?.invoke()
                         }

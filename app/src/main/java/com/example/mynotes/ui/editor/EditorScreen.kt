@@ -37,7 +37,6 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Title
@@ -94,6 +93,7 @@ import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.EraserMode
 import com.example.mynotes.engine.ink.EraserSizePreset
 import com.example.mynotes.engine.ink.InkColorPalette
+import com.example.mynotes.engine.ink.PenStyle
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -163,6 +163,9 @@ fun EditorScreen(
             uiState = uiState,
             onToggleSidebar = viewModel::toggleSidebar,
             onSelectTool = viewModel::selectTool,
+            onSelectPenStyle = viewModel::selectPenStyle,
+            onPenThicknessChange = viewModel::setPenThickness,
+            onPenStraightLineChange = viewModel::setPenStraightLine,
             onHighlighterWidthChange = viewModel::setHighlighterWidth,
             onHighlighterOpacityChange = viewModel::setHighlighterOpacity,
             onHighlighterStraightLineChange = viewModel::setHighlighterStraightLine,
@@ -249,6 +252,7 @@ fun EditorScreen(
                     activeTool = uiState.selectedTool,
                     activeBrush = uiState.activeBrush,
                     eraserRadiusWorld = uiState.eraserSettings.radiusWorld,
+                    penStraightLine = uiState.penSettings.straightLine,
                     highlighterStraightLine = uiState.highlighterSettings.straightLine,
                     viewport = uiState.viewport,
                     onTransformGesture = viewModel::onTransformGesture,
@@ -473,6 +477,9 @@ private fun EditorWritingToolbarRow(
     uiState: EditorUiState,
     onToggleSidebar: () -> Unit,
     onSelectTool: (ToolType) -> Unit,
+    onSelectPenStyle: (PenStyle) -> Unit,
+    onPenThicknessChange: (Float) -> Unit,
+    onPenStraightLineChange: (Boolean) -> Unit,
     onHighlighterWidthChange: (Float) -> Unit,
     onHighlighterOpacityChange: (Float) -> Unit,
     onHighlighterStraightLineChange: (Boolean) -> Unit,
@@ -494,6 +501,7 @@ private fun EditorWritingToolbarRow(
     var openThicknessPopoverSlot by remember { mutableStateOf<Int?>(null) }
     var openEditColorSlot by remember { mutableStateOf<Int?>(null) }
     var isAddColorPickerOpen by remember { mutableStateOf(false) }
+    var isPenPopoverOpen by remember { mutableStateOf(false) }
     var isHighlighterPopoverOpen by remember { mutableStateOf(false) }
     var isEraserPopoverOpen by remember { mutableStateOf(false) }
 
@@ -502,6 +510,9 @@ private fun EditorWritingToolbarRow(
             openThicknessPopoverSlot = null
             openEditColorSlot = null
             isAddColorPickerOpen = false
+        }
+        if (uiState.selectedTool != ToolType.PEN) {
+            isPenPopoverOpen = false
         }
         if (uiState.selectedTool != ToolType.HIGHLIGHTER) {
             isHighlighterPopoverOpen = false
@@ -535,11 +546,32 @@ private fun EditorWritingToolbarRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            ToolToggleButton(
-                icon = Icons.Rounded.Edit,
-                tooltipLabel = "鋼筆",
+            PenToolButton(
                 selected = uiState.effectiveTool == ToolType.PEN,
-                onClick = { onSelectTool(ToolType.PEN) },
+                settings = uiState.penSettings,
+                activeThicknessWorld = uiState.activePenThicknessWorld,
+                activeColorArgb = uiState.selectedPenColorArgb,
+                isPopoverOpen = isPenPopoverOpen,
+                onSelectPen = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = false
+                    isHighlighterPopoverOpen = false
+                    isEraserPopoverOpen = false
+                    onSelectTool(ToolType.PEN)
+                },
+                onOpenPopover = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = false
+                    isHighlighterPopoverOpen = false
+                    isEraserPopoverOpen = false
+                    isPenPopoverOpen = true
+                },
+                onDismissPopover = { isPenPopoverOpen = false },
+                onSelectPenStyle = onSelectPenStyle,
+                onThicknessChange = onPenThicknessChange,
+                onStraightLineChange = onPenStraightLineChange,
             )
             HighlighterToolButton(
                 selected = uiState.effectiveTool == ToolType.HIGHLIGHTER,
@@ -550,6 +582,7 @@ private fun EditorWritingToolbarRow(
                     openThicknessPopoverSlot = null
                     openEditColorSlot = null
                     isAddColorPickerOpen = false
+                    isPenPopoverOpen = false
                     isEraserPopoverOpen = false
                     onSelectTool(ToolType.HIGHLIGHTER)
                 },
@@ -557,6 +590,7 @@ private fun EditorWritingToolbarRow(
                     openThicknessPopoverSlot = null
                     openEditColorSlot = null
                     isAddColorPickerOpen = false
+                    isPenPopoverOpen = false
                     isEraserPopoverOpen = false
                     isHighlighterPopoverOpen = true
                 },
@@ -575,12 +609,16 @@ private fun EditorWritingToolbarRow(
                     openThicknessPopoverSlot = null
                     openEditColorSlot = null
                     isAddColorPickerOpen = false
+                    isPenPopoverOpen = false
+                    isHighlighterPopoverOpen = false
                     onSelectTool(ToolType.ERASER)
                 },
                 onOpenPopover = {
                     openThicknessPopoverSlot = null
                     openEditColorSlot = null
                     isAddColorPickerOpen = false
+                    isPenPopoverOpen = false
+                    isHighlighterPopoverOpen = false
                     isEraserPopoverOpen = true
                 },
                 onDismissPopover = { isEraserPopoverOpen = false },
@@ -616,12 +654,14 @@ private fun EditorWritingToolbarRow(
                     onSelect = {
                         openEditColorSlot = null
                         isAddColorPickerOpen = false
+                        isPenPopoverOpen = false
                         isHighlighterPopoverOpen = false
                         onSelectColorSlot(index)
                     },
                     onOpenEditPopover = {
                         openThicknessPopoverSlot = null
                         isAddColorPickerOpen = false
+                        isPenPopoverOpen = false
                         isHighlighterPopoverOpen = false
                         isEraserPopoverOpen = false
                         openEditColorSlot = index
@@ -654,6 +694,9 @@ private fun EditorWritingToolbarRow(
                 onOpenPopover = {
                     openThicknessPopoverSlot = null
                     openEditColorSlot = null
+                    isPenPopoverOpen = false
+                    isHighlighterPopoverOpen = false
+                    isEraserPopoverOpen = false
                     isAddColorPickerOpen = true
                 },
                 onDismissPopover = { isAddColorPickerOpen = false },
@@ -682,6 +725,9 @@ private fun EditorWritingToolbarRow(
                     onOpenPopover = {
                         openEditColorSlot = null
                         isAddColorPickerOpen = false
+                        isPenPopoverOpen = false
+                        isHighlighterPopoverOpen = false
+                        isEraserPopoverOpen = false
                         openThicknessPopoverSlot = slotIndex
                     },
                     onDismissPopover = {
@@ -695,6 +741,7 @@ private fun EditorWritingToolbarRow(
                     onResetToDefault = {
                         onResetThicknessSlot(slotIndex)
                     },
+                    penStyle = uiState.activePenStyle,
                 )
             }
 

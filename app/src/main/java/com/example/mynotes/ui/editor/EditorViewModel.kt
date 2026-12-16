@@ -11,10 +11,12 @@ import com.example.mynotes.data.local.HighlighterSettingsStore
 import com.example.mynotes.data.local.InMemoryEraserSettingsStore
 import com.example.mynotes.data.local.InMemoryHighlighterSettingsStore
 import com.example.mynotes.data.local.InMemoryInkColorPaletteStore
+import com.example.mynotes.data.local.InMemoryPenSettingsStore
 import com.example.mynotes.data.local.InMemoryStrokeThicknessStore
 import com.example.mynotes.data.local.InkColorPaletteStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
+import com.example.mynotes.data.local.PenSettingsStore
 import com.example.mynotes.data.local.StrokeThicknessStore
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
@@ -31,6 +33,8 @@ import com.example.mynotes.engine.ink.InkEraserEngine
 import com.example.mynotes.engine.ink.LassoSelectionManager
 import com.example.mynotes.engine.ink.PageStrokeClipper
 import com.example.mynotes.engine.ink.PageThumbnailCache
+import com.example.mynotes.engine.ink.PenSettings
+import com.example.mynotes.engine.ink.PenStyle
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.UndoRedoManager
 import com.example.mynotes.engine.ink.WorldPoint
@@ -72,6 +76,7 @@ class EditorViewModel(
     private val colorPaletteStore: InkColorPaletteStore = InMemoryInkColorPaletteStore(),
     private val eraserSettingsStore: EraserSettingsStore = InMemoryEraserSettingsStore(),
     private val highlighterSettingsStore: HighlighterSettingsStore = InMemoryHighlighterSettingsStore(),
+    private val penSettingsStore: PenSettingsStore = InMemoryPenSettingsStore(),
 ) : ViewModel() {
 
     private val historiesByPageId = HashMap<String, UndoRedoManager<PageContentSnapshot>>()
@@ -94,6 +99,7 @@ class EditorViewModel(
     private val initialColorPrefs = colorPaletteStore.load()
     private val initialEraserSettings = eraserSettingsStore.load()
     private val initialHighlighterSettings = highlighterSettingsStore.load()
+    private val initialPenSettings = penSettingsStore.load()
     private val initialSyncedHighlighterSlots = initialThicknessPrefs.highlighterSlots.withSlot(
         initialThicknessPrefs.selectedHighlighterSlot,
         initialHighlighterSettings.widthWorld,
@@ -108,6 +114,7 @@ class EditorViewModel(
             highlighterThicknessSlots = initialSyncedHighlighterSlots,
             selectedPenSlotIndex = initialThicknessPrefs.selectedPenSlot,
             selectedHighlighterSlotIndex = initialThicknessPrefs.selectedHighlighterSlot,
+            penSettings = initialPenSettings,
             highlighterSettings = initialHighlighterSettings,
             eraserSettings = initialEraserSettings,
         ),
@@ -715,6 +722,14 @@ class EditorViewModel(
             } else {
                 state.highlighterSettings
             }
+            val updatedPenSettings = if (targetTool == ToolType.PEN) {
+                state.penSettings.withThicknessFor(
+                    state.penSettings.activeStyle,
+                    state.penThicknessSlots[clampedSlot],
+                ).also(penSettingsStore::save)
+            } else {
+                state.penSettings
+            }
             state.copy(
                 selectedTool = if (switchingFromNonDrawingTool) ToolType.PEN else state.selectedTool,
                 selectedPenSlotIndex = if (targetTool == ToolType.PEN) clampedSlot else state.selectedPenSlotIndex,
@@ -723,6 +738,7 @@ class EditorViewModel(
                 } else {
                     state.selectedHighlighterSlotIndex
                 },
+                penSettings = updatedPenSettings,
                 highlighterSettings = updatedHighlighterSettings,
                 selectionPageId = if (switchingFromNonDrawingTool) null else state.selectionPageId,
                 selectedStrokeIndices = if (switchingFromNonDrawingTool) emptySet() else state.selectedStrokeIndices,
@@ -748,8 +764,15 @@ class EditorViewModel(
                     highlighterSettings = updatedSettings,
                 )
             } else {
+                val updatedPenSettings = if (slotIndex == state.selectedPenSlotIndex) {
+                    state.penSettings.withThicknessFor(state.penSettings.activeStyle, clamped)
+                        .also(penSettingsStore::save)
+                } else {
+                    state.penSettings
+                }
                 state.copy(
                     penThicknessSlots = state.penThicknessSlots.withSlot(slotIndex, clamped),
+                    penSettings = updatedPenSettings,
                 )
             }
         }
@@ -760,6 +783,48 @@ class EditorViewModel(
         val targetTool = _uiState.value.activeThicknessTool
         val defaultThickness = StrokeThicknessSlots.defaultForSlot(targetTool, slotIndex)
         updateThicknessSlot(slotIndex, defaultThickness)
+    }
+
+    // --- Multi-Style Pen Settings ---
+
+    fun selectPenStyle(style: PenStyle) {
+        _uiState.update { state ->
+            val styleThickness = state.penSettings.thicknessFor(style)
+            val updatedPenSettings = state.penSettings.copy(activeStyle = style)
+            penSettingsStore.save(updatedPenSettings)
+            val activeSlot = state.selectedPenSlotIndex
+            thicknessStore.saveSlotThickness(ToolType.PEN, activeSlot, styleThickness)
+            state.copy(
+                selectedTool = ToolType.PEN,
+                penSettings = updatedPenSettings,
+                penThicknessSlots = state.penThicknessSlots.withSlot(activeSlot, styleThickness),
+                selectionPageId = null,
+                selectedStrokeIndices = emptySet(),
+                selectionBoundsLocal = null,
+            )
+        }
+    }
+
+    fun setPenThickness(thicknessWorld: Float) {
+        val clamped = PenSettings.clampThickness(thicknessWorld)
+        _uiState.update { state ->
+            val updatedPenSettings = state.penSettings.withThicknessFor(state.penSettings.activeStyle, clamped)
+            penSettingsStore.save(updatedPenSettings)
+            val activeSlot = state.selectedPenSlotIndex
+            thicknessStore.saveSlotThickness(ToolType.PEN, activeSlot, clamped)
+            state.copy(
+                penSettings = updatedPenSettings,
+                penThicknessSlots = state.penThicknessSlots.withSlot(activeSlot, clamped),
+            )
+        }
+    }
+
+    fun setPenStraightLine(enabled: Boolean) {
+        _uiState.update { state ->
+            val updatedPenSettings = state.penSettings.copy(straightLine = enabled)
+            penSettingsStore.save(updatedPenSettings)
+            state.copy(penSettings = updatedPenSettings)
+        }
     }
 
     // --- Independent Highlighter Settings ---
@@ -1520,6 +1585,7 @@ class EditorViewModel(
             colorPaletteStore: InkColorPaletteStore = InMemoryInkColorPaletteStore(),
             eraserSettingsStore: EraserSettingsStore = InMemoryEraserSettingsStore(),
             highlighterSettingsStore: HighlighterSettingsStore = InMemoryHighlighterSettingsStore(),
+            penSettingsStore: PenSettingsStore = InMemoryPenSettingsStore(),
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1535,6 +1601,7 @@ class EditorViewModel(
                     colorPaletteStore = colorPaletteStore,
                     eraserSettingsStore = eraserSettingsStore,
                     highlighterSettingsStore = highlighterSettingsStore,
+                    penSettingsStore = penSettingsStore,
                 ) as T
         }
     }

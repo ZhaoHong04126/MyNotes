@@ -8,6 +8,7 @@ import com.example.mynotes.domain.model.ToolType
  */
 data class BrushToolConfig(
     val toolType: ToolType = ToolType.PEN,
+    val penStyle: PenStyle = PenStyle.FOUNTAIN,
     val colorArgb: Int = 0xFF1C1F26.toInt(),
     val sizePx: Float = 5f,
     val highlighterAlpha: Float = 0.35f,

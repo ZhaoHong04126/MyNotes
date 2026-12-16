@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import com.example.mynotes.data.local.InMemoryEraserSettingsStore
 import com.example.mynotes.data.local.InMemoryHighlighterSettingsStore
 import com.example.mynotes.data.local.InMemoryInkColorPaletteStore
+import com.example.mynotes.data.local.InMemoryPenSettingsStore
 import com.example.mynotes.data.local.InMemoryStrokeThicknessStore
 import com.example.mynotes.domain.model.ToolType
 import org.junit.Assert.assertEquals
@@ -456,5 +457,52 @@ class InkEngineUnitTest {
         val diagonal = StraightLineHighlighter.snapEndpoint(start, WorldPoint(200f, 300f))
         assertEquals(200f, diagonal.x, 1e-4f)
         assertEquals(300f, diagonal.y, 1e-4f)
+    }
+
+    @Test
+    fun penStyleMetadataStorageIdsAndPenSettingsPersistenceWorkCleanly() {
+        // 1. All 5 pen styles exist with unique storage IDs and calibrated defaults
+        assertEquals(5, PenStyle.entries.size)
+        val storageIds = PenStyle.entries.map { it.storageFamilyId }.toSet()
+        assertEquals(5, storageIds.size)
+        // Highlighter family ID (1) must never collide with any PenStyle storage ID
+        assertFalse(1.toByte() in storageIds)
+
+        assertEquals("鋼筆", PenStyle.FOUNTAIN.displayNameZh)
+        assertEquals("書法筆", PenStyle.CALLIGRAPHY.displayNameZh)
+        assertEquals("原子筆", PenStyle.BALLPOINT.displayNameZh)
+        assertEquals("鉛筆", PenStyle.PENCIL.displayNameZh)
+        assertEquals("毛筆", PenStyle.BRUSH.displayNameZh)
+        assertEquals(0.72f, PenStyle.PENCIL.alphaMultiplier, 1e-4f)
+        assertEquals(1.0f, PenStyle.FOUNTAIN.alphaMultiplier, 1e-4f)
+
+        for (style in PenStyle.entries) {
+            assertEquals(style, PenStyle.fromStorageFamilyId(style.storageFamilyId))
+            assertEquals(style, PenStyle.fromNameOrDefault(style.name))
+        }
+        assertEquals(PenStyle.FOUNTAIN, PenStyle.fromNameOrDefault("UNKNOWN_STYLE"))
+        assertNull(PenStyle.fromStorageFamilyId(1.toByte()))
+
+        // 2. PenSettingsStore persists active style, per-style thickness (clamped 1..25), and straight-line mode
+        val store = InMemoryPenSettingsStore()
+        val initial = store.load()
+        assertEquals(PenStyle.FOUNTAIN, initial.activeStyle)
+        assertFalse(initial.straightLine)
+        assertEquals(PenStyle.FOUNTAIN.defaultThicknessWorld, initial.activeThicknessWorld, 1e-4f)
+
+        val updated = initial
+            .copy(activeStyle = PenStyle.BRUSH, straightLine = true)
+            .withThicknessFor(PenStyle.BRUSH, 18.5f)
+            .withThicknessFor(PenStyle.BALLPOINT, 0.2f) // clamps to 1.0f
+            .withThicknessFor(PenStyle.PENCIL, 40.0f) // clamps to 25.0f
+        store.save(updated)
+
+        val reloaded = store.load()
+        assertEquals(PenStyle.BRUSH, reloaded.activeStyle)
+        assertTrue(reloaded.straightLine)
+        assertEquals(18.5f, reloaded.thicknessFor(PenStyle.BRUSH), 1e-4f)
+        assertEquals(1.0f, reloaded.thicknessFor(PenStyle.BALLPOINT), 1e-4f)
+        assertEquals(25.0f, reloaded.thicknessFor(PenStyle.PENCIL), 1e-4f)
+        assertEquals(PenStyle.CALLIGRAPHY.defaultThicknessWorld, reloaded.thicknessFor(PenStyle.CALLIGRAPHY), 1e-4f)
     }
 }

@@ -78,6 +78,7 @@ fun MyNotesApp() {
                     colorPaletteStore = app.colorPaletteStore,
                     eraserSettingsStore = app.eraserSettingsStore,
                     highlighterSettingsStore = app.highlighterSettingsStore,
+                    penSettingsStore = app.penSettingsStore,
                 ),
             )
             EditorScreen(

@@ -13,6 +13,8 @@ import com.example.mynotes.engine.ink.EraserSettings
 import com.example.mynotes.engine.ink.HighlighterSettings
 import com.example.mynotes.engine.ink.InkColorPalette
 import com.example.mynotes.engine.ink.InkToolManager
+import com.example.mynotes.engine.ink.PenSettings
+import com.example.mynotes.engine.ink.PenStyle
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ocr.TextRecognitionLanguage
@@ -77,6 +79,7 @@ data class EditorUiState(
     val highlighterThicknessSlots: StrokeThicknessSlots = StrokeThicknessSlots.DEFAULT_HIGHLIGHTER,
     val selectedPenSlotIndex: Int = 0,
     val selectedHighlighterSlotIndex: Int = 1,
+    val penSettings: PenSettings = PenSettings(),
     val highlighterSettings: HighlighterSettings = HighlighterSettings(),
     val eraserSettings: EraserSettings = EraserSettings(),
     val canUndo: Boolean = false,
@@ -154,10 +157,21 @@ data class EditorUiState(
             }
         }
 
+    val selectedPenColorArgb: Int
+        get() = penColors.getOrElse(selectedPenColorIndex) {
+            InkColorPalette.BLACK_ARGB
+        }
+
     val selectedHighlighterColorArgb: Int
         get() = highlighterColors.getOrElse(selectedHighlighterColorIndex) {
             InkColorPalette.HIGHLIGHTER_YELLOW_ARGB
         }
+
+    val activePenStyle: PenStyle
+        get() = penSettings.activeStyle
+
+    val activePenThicknessWorld: Float
+        get() = penThicknessSlots[selectedPenSlotIndex]
 
     val activeThicknessSlots: StrokeThicknessSlots
         get() = if (activeThicknessTool == ToolType.HIGHLIGHTER) {
@@ -191,8 +205,9 @@ data class EditorUiState(
         } else {
             InkToolManager.createBrush(
                 toolType = selectedTool,
-                colorArgb = penColors.getOrElse(selectedPenColorIndex) { InkColorPalette.BLACK_ARGB },
+                colorArgb = selectedPenColorArgb,
                 sizePx = penThicknessSlots[selectedPenSlotIndex],
+                penStyle = penSettings.activeStyle,
             )
         }
 
