@@ -36,16 +36,22 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SnackbarHost
@@ -69,17 +75,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -185,6 +195,7 @@ fun EditorScreen(
             onSelectThicknessSlot = viewModel::selectThicknessSlot,
             onUpdateThicknessSlot = viewModel::updateThicknessSlot,
             onResetThicknessSlot = viewModel::resetThicknessSlot,
+            onPasteClipboard = { viewModel.pasteClipboardStrokes() },
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
         )
@@ -235,6 +246,11 @@ fun EditorScreen(
                 val viewportWidthPx = constraints.maxWidth.toFloat()
                 val viewportHeightPx = constraints.maxHeight.toFloat()
                 val topPaddingPx = with(density) { 24.dp.toPx() }
+                var liveSelectionDragOffsetLocal by remember { mutableStateOf(Offset.Zero) }
+
+                LaunchedEffect(uiState.selectionPageId, uiState.selectionBoundsLocal) {
+                    liveSelectionDragOffsetLocal = Offset.Zero
+                }
 
                 // React immediately whenever the right-pane width changes (e.g., sidebar opens/closes)
                 LaunchedEffect(viewportWidthPx, viewportHeightPx, topPaddingPx) {
@@ -263,7 +279,11 @@ fun EditorScreen(
                     onEraseDragEnded = viewModel::onEraseDragEnded,
                     onTempEraserChanged = viewModel::onTempEraserChanged,
                     onLassoCompleted = viewModel::onLassoCompleted,
+                    onLassoEmptyTap = viewModel::onLassoEmptyTap,
                     onClearSelection = viewModel::clearSelection,
+                    onSelectionDragPreview = { dxLocal, dyLocal ->
+                        liveSelectionDragOffsetLocal = Offset(dxLocal, dyLocal)
+                    },
                     onMoveSelectedStrokes = viewModel::moveSelectedStrokes,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -290,36 +310,119 @@ fun EditorScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                // Floating Lasso Selection Action Bar above selected strokes
+                // Floating Lasso Selection Action Bar above selected strokes (tracks live drag smoothly)
                 val selPageId = uiState.selectionPageId
                 val selBounds = uiState.selectionBoundsLocal
                 if (uiState.hasSelection && selPageId != null && selBounds != null) {
                     val selPageIndex = uiState.pages.indexOfFirst { it.id == selPageId }
                     if (selPageIndex >= 0) {
-                        val menuApproxWidthPx = with(density) { 390.dp.toPx() }
-                        val menuApproxHeightPx = with(density) { 52.dp.toPx() }
+                        var lassoMenuSize by remember { mutableStateOf(IntSize.Zero) }
+                        val menuWidthPx = if (lassoMenuSize.width > 0) {
+                            lassoMenuSize.width.toFloat()
+                        } else {
+                            with(density) { 312.dp.toPx() }
+                        }
+                        val menuHeightPx = if (lassoMenuSize.height > 0) {
+                            lassoMenuSize.height.toFloat()
+                        } else {
+                            with(density) { 48.dp.toPx() }
+                        }
                         val marginPx = with(density) { 12.dp.toPx() }
 
-                        val worldAnchor = DocumentLayout.pageLocalToWorld(
-                            localX = (selBounds.left + selBounds.right) * 0.5f,
-                            localY = selBounds.top,
-                            pageIndex = selPageIndex,
-                        )
-                        val screenAnchor = uiState.viewport.worldToScreen(worldAnchor.x, worldAnchor.y)
-
-                        val clampedX = (screenAnchor.x - menuApproxWidthPx * 0.5f)
-                            .coerceIn(marginPx, (viewportWidthPx - menuApproxWidthPx - marginPx).coerceAtLeast(marginPx))
-                        val clampedY = (screenAnchor.y - menuApproxHeightPx - marginPx)
-                            .coerceIn(marginPx, (viewportHeightPx - menuApproxHeightPx - marginPx).coerceAtLeast(marginPx))
-
+                        val isAllHighlighters = uiState.selectionIsAllHighlighters
                         LassoActionBar(
                             isRecognizingMath = uiState.isRecognizingMath,
                             isRecognizingText = uiState.isRecognizingText,
+                            hasClipboardStrokes = uiState.hasClipboardStrokes,
+                            selectionColorArgb = uiState.selectionPrimaryColorArgb,
+                            selectionThicknessWorld = uiState.selectionAverageThicknessWorld,
+                            selectionIsAllHighlighters = isAllHighlighters,
+                            stylePaletteColors = if (isAllHighlighters) {
+                                uiState.highlighterColors
+                            } else {
+                                uiState.penColors
+                            },
+                            styleThicknessSlots = if (isAllHighlighters) {
+                                uiState.highlighterThicknessSlots
+                            } else {
+                                uiState.penThicknessSlots
+                            },
+                            onCut = viewModel::cutSelectedStrokes,
+                            onCopy = viewModel::copySelectedStrokes,
+                            onPaste = { viewModel.pasteClipboardStrokes() },
+                            onBeginStyleEdit = viewModel::beginSelectionStyleEdit,
+                            onPreviewStyleColor = viewModel::previewSelectionColor,
+                            onPreviewStyleThickness = viewModel::previewSelectionThickness,
+                            onResetStylePreview = viewModel::resetSelectionStylePreview,
+                            onCommitStyleEdit = viewModel::commitSelectionStyleEdit,
                             onConvertToMath = viewModel::convertSelectedStrokesToMath,
                             onConvertToText = viewModel::convertSelectedStrokesToText,
                             onDelete = viewModel::deleteSelectedStrokes,
-                            onDeselect = viewModel::clearSelection,
-                            modifier = Modifier.offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) },
+                            modifier = Modifier
+                                .offset {
+                                    val dragOffset = liveSelectionDragOffsetLocal
+                                    val previewBounds = selBounds.offset(dragOffset.x, dragOffset.y)
+                                    val worldAnchor = DocumentLayout.pageLocalToWorld(
+                                        localX = (previewBounds.left + previewBounds.right) * 0.5f,
+                                        localY = previewBounds.top,
+                                        pageIndex = selPageIndex,
+                                    )
+                                    val screenAnchor = uiState.viewport.worldToScreen(
+                                        worldAnchor.x,
+                                        worldAnchor.y,
+                                    )
+                                    val clampedX = (screenAnchor.x - menuWidthPx * 0.5f)
+                                        .coerceIn(
+                                            marginPx,
+                                            (viewportWidthPx - menuWidthPx - marginPx).coerceAtLeast(marginPx),
+                                        )
+                                    val clampedY = (screenAnchor.y - menuHeightPx - marginPx)
+                                        .coerceIn(
+                                            marginPx,
+                                            (viewportHeightPx - menuHeightPx - marginPx).coerceAtLeast(marginPx),
+                                        )
+                                    IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+                                }
+                                .onSizeChanged { lassoMenuSize = it },
+                        )
+                    }
+                }
+
+                // Floating Tap-to-Paste Pill when user taps an empty page spot in Lasso mode with clipboard content
+                val anchorPageId = uiState.pasteAnchorPageId
+                val anchorLocal = uiState.pasteAnchorLocal
+                if (!uiState.hasSelection && uiState.hasPasteAnchor && anchorPageId != null && anchorLocal != null) {
+                    val anchorPageIndex = uiState.pages.indexOfFirst { it.id == anchorPageId }
+                    if (anchorPageIndex >= 0) {
+                        var pastePillSize by remember { mutableStateOf(IntSize.Zero) }
+                        val pillWidthPx = if (pastePillSize.width > 0) {
+                            pastePillSize.width.toFloat()
+                        } else {
+                            with(density) { 96.dp.toPx() }
+                        }
+                        val pillHeightPx = if (pastePillSize.height > 0) {
+                            pastePillSize.height.toFloat()
+                        } else {
+                            with(density) { 46.dp.toPx() }
+                        }
+                        val marginPx = with(density) { 12.dp.toPx() }
+                        val worldAnchor = DocumentLayout.pageLocalToWorld(
+                            localX = anchorLocal.x,
+                            localY = anchorLocal.y,
+                            pageIndex = anchorPageIndex,
+                        )
+                        val screenAnchor = uiState.viewport.worldToScreen(worldAnchor.x, worldAnchor.y)
+                        val clampedX = (screenAnchor.x - pillWidthPx * 0.5f)
+                            .coerceIn(marginPx, (viewportWidthPx - pillWidthPx - marginPx).coerceAtLeast(marginPx))
+                        val clampedY = (screenAnchor.y - pillHeightPx - marginPx)
+                            .coerceIn(marginPx, (viewportHeightPx - pillHeightPx - marginPx).coerceAtLeast(marginPx))
+
+                        FloatingPasteAnchorBar(
+                            onPasteHere = viewModel::pasteAtAnchor,
+                            onDismiss = viewModel::dismissPasteAnchor,
+                            modifier = Modifier
+                                .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
+                                .onSizeChanged { pastePillSize = it },
                         )
                     }
                 }
@@ -388,6 +491,9 @@ fun EditorScreen(
     uiState.editingTextBlock?.let { block ->
         TextBlockEditDialog(
             block = block,
+            candidates = uiState.textCandidatesByBlockId[block.id].orEmpty(),
+            selectedLanguage = uiState.textRecognitionLanguage,
+            onSelectLanguage = viewModel::setTextRecognitionLanguage,
             onDismiss = viewModel::dismissTextBlockEditor,
             onSave = viewModel::updateTextBlock,
             onDeleteBlock = viewModel::deleteTextBlock,
@@ -495,6 +601,7 @@ private fun EditorWritingToolbarRow(
     onSelectThicknessSlot: (Int) -> Unit,
     onUpdateThicknessSlot: (slotIndex: Int, thickness: Float) -> Unit,
     onResetThicknessSlot: (Int) -> Unit,
+    onPasteClipboard: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
 ) {
@@ -633,6 +740,23 @@ private fun EditorWritingToolbarRow(
                 selected = uiState.effectiveTool == ToolType.LASSO,
                 onClick = { onSelectTool(ToolType.LASSO) },
             )
+            if (uiState.hasClipboardStrokes) {
+                ToolbarHoverTooltip(label = "貼上筆畫") {
+                    IconButton(
+                        onClick = onPasteClipboard,
+                        modifier = Modifier.size(38.dp),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentPaste,
+                            contentDescription = "貼上筆畫",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
 
             ToolbarDivider()
 
@@ -773,13 +897,36 @@ private fun EditorWritingToolbarRow(
 private fun LassoActionBar(
     isRecognizingMath: Boolean,
     isRecognizingText: Boolean,
+    hasClipboardStrokes: Boolean,
+    selectionColorArgb: Int,
+    selectionThicknessWorld: Float,
+    selectionIsAllHighlighters: Boolean,
+    stylePaletteColors: List<Int>,
+    styleThicknessSlots: StrokeThicknessSlots,
+    onCut: () -> Unit,
+    onCopy: () -> Unit,
+    onPaste: () -> Unit,
+    onBeginStyleEdit: () -> Unit,
+    onPreviewStyleColor: (Int) -> Unit,
+    onPreviewStyleThickness: (Float) -> Unit,
+    onResetStylePreview: () -> Unit,
+    onCommitStyleEdit: () -> Unit,
     onConvertToMath: () -> Unit,
     onConvertToText: () -> Unit,
     onDelete: () -> Unit,
-    onDeselect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isBusy = isRecognizingMath || isRecognizingText
+    val mathLabel = if (isRecognizingMath) "辨識公式…" else "公式 (Math)"
+    val textLabel = if (isRecognizingText) "辨識文字…" else "文字 (Text)"
+    var isStylePopoverOpen by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onCommitStyleEdit()
+        }
+    }
+
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(24.dp),
@@ -789,78 +936,312 @@ private fun LassoActionBar(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            TextButton(
-                onClick = onConvertToMath,
-                enabled = !isBusy,
+            // Cut
+            ToolbarHoverTooltip(
+                label = "剪下",
+                showAbove = true,
             ) {
-                if (isRecognizingMath) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("辨識公式…")
-                } else {
+                IconButton(
+                    onClick = {
+                        if (isStylePopoverOpen) {
+                            isStylePopoverOpen = false
+                            onCommitStyleEdit()
+                        }
+                        onCut()
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.size(38.dp),
+                ) {
                     Icon(
-                        imageVector = Icons.Rounded.Functions,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        imageVector = Icons.Rounded.ContentCut,
+                        contentDescription = "剪下",
+                        modifier = Modifier.size(19.dp),
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("公式 (Math)")
+                }
+            }
+
+            // Copy
+            ToolbarHoverTooltip(
+                label = "複製",
+                showAbove = true,
+            ) {
+                IconButton(
+                    onClick = {
+                        if (isStylePopoverOpen) {
+                            isStylePopoverOpen = false
+                            onCommitStyleEdit()
+                        }
+                        onCopy()
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "複製",
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            // Paste
+            ToolbarHoverTooltip(
+                label = "貼上",
+                showAbove = true,
+            ) {
+                IconButton(
+                    onClick = {
+                        if (isStylePopoverOpen) {
+                            isStylePopoverOpen = false
+                            onCommitStyleEdit()
+                        }
+                        onPaste()
+                    },
+                    enabled = !isBusy && hasClipboardStrokes,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = "貼上",
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            // Change Style (Color & Thickness) with live preview popover
+            Box {
+                ToolbarHoverTooltip(
+                    label = "變更模式 (粗細與顏色)",
+                    hoverEnabled = !isStylePopoverOpen,
+                    showAbove = true,
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (isStylePopoverOpen) {
+                                isStylePopoverOpen = false
+                                onCommitStyleEdit()
+                            } else {
+                                onBeginStyleEdit()
+                                isStylePopoverOpen = true
+                            }
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isStylePopoverOpen) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                            ),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            contentColor = if (isStylePopoverOpen) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = "變更模式 (粗細與顏色)",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = isStylePopoverOpen,
+                    onDismissRequest = {
+                        isStylePopoverOpen = false
+                        onCommitStyleEdit()
+                    },
+                    offset = DpOffset(x = (-108).dp, y = 8.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(
+                        width = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                    ),
+                ) {
+                    LassoStylePopoverContent(
+                        currentColorArgb = selectionColorArgb,
+                        currentThicknessWorld = selectionThicknessWorld,
+                        isAllHighlighters = selectionIsAllHighlighters,
+                        paletteColors = stylePaletteColors,
+                        thicknessSlots = styleThicknessSlots,
+                        onSelectColor = onPreviewStyleColor,
+                        onChangeThickness = onPreviewStyleThickness,
+                        onResetStyle = onResetStylePreview,
+                    )
                 }
             }
 
             ToolbarDivider()
 
-            TextButton(
-                onClick = onConvertToText,
-                enabled = !isBusy,
+            ToolbarHoverTooltip(
+                label = mathLabel,
+                showAbove = true,
             ) {
-                if (isRecognizingText) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("辨識文字…")
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Title,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("文字 (Text)")
+                IconButton(
+                    onClick = {
+                        if (isStylePopoverOpen) {
+                            isStylePopoverOpen = false
+                            onCommitStyleEdit()
+                        }
+                        onConvertToMath()
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.size(38.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    if (isRecognizingMath) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Functions,
+                            contentDescription = mathLabel,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            ToolbarHoverTooltip(
+                label = textLabel,
+                showAbove = true,
+            ) {
+                IconButton(
+                    onClick = {
+                        if (isStylePopoverOpen) {
+                            isStylePopoverOpen = false
+                            onCommitStyleEdit()
+                        }
+                        onConvertToText()
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.size(38.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    if (isRecognizingText) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Title,
+                            contentDescription = textLabel,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
 
             ToolbarDivider()
 
-            IconButton(onClick = onDelete, enabled = !isBusy) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "刪除選取筆畫",
-                    tint = MaterialTheme.colorScheme.error,
-                )
+            ToolbarHoverTooltip(
+                label = "刪除選取筆畫",
+                showAbove = true,
+            ) {
+                IconButton(
+                    onClick = {
+                        if (isStylePopoverOpen) {
+                            isStylePopoverOpen = false
+                            onCommitStyleEdit()
+                        }
+                        onDelete()
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.size(38.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "刪除選取筆畫",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
+        }
+    }
+}
 
-            IconButton(onClick = onDeselect, enabled = !isBusy) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "取消選取",
-                )
+@Composable
+private fun FloatingPasteAnchorBar(
+    onPasteHere: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            ToolbarHoverTooltip(
+                label = "貼上到此處",
+                showAbove = true,
+            ) {
+                IconButton(
+                    onClick = onPasteHere,
+                    modifier = Modifier.size(38.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = "貼上到此處",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            ToolbarHoverTooltip(
+                label = "取消",
+                showAbove = true,
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "取消",
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * Shows a Material 3 [PlainTooltip] directly below the toolbar control when the user hovers
+ * Shows a Material 3 [PlainTooltip] adjacent to the control when the user hovers
  * with S Pen (`PointerType.Stylus` / `PointerType.Eraser`), mouse, or long-presses with a finger.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -869,6 +1250,7 @@ internal fun ToolbarHoverTooltip(
     label: String,
     enableUserInput: Boolean = true,
     hoverEnabled: Boolean = true,
+    showAbove: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val tooltipState = rememberTooltipState(isPersistent = false)
@@ -876,7 +1258,11 @@ internal fun ToolbarHoverTooltip(
 
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-            positioning = TooltipAnchorPosition.Below,
+            positioning = if (showAbove) {
+                TooltipAnchorPosition.Above
+            } else {
+                TooltipAnchorPosition.Below
+            },
         ),
         tooltip = {
             PlainTooltip {

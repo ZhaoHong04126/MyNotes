@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,6 +58,7 @@ import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.DocumentLayout
+import com.example.mynotes.engine.ocr.TextRecognitionLanguage
 import kotlin.math.roundToInt
 
 /**
@@ -186,9 +189,13 @@ fun TextBlockOverlayLayer(
  * Material 3 dialog allowing the user to edit recognized printed text, adjust its font size,
  * copy text to the clipboard, or delete the [TextBlock].
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TextBlockEditDialog(
     block: TextBlock,
+    candidates: List<String> = emptyList(),
+    selectedLanguage: TextRecognitionLanguage = TextRecognitionLanguage.AUTO,
+    onSelectLanguage: (TextRecognitionLanguage) -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (blockId: String, updatedText: String, updatedFontSize: Float) -> Unit,
     onDeleteBlock: (blockId: String) -> Unit,
@@ -213,6 +220,46 @@ fun TextBlockEditDialog(
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                if (candidates.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "其他辨識候選",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            candidates.take(6).forEach { candidate ->
+                                FilterChip(
+                                    selected = draftText.trim() == candidate,
+                                    onClick = { draftText = candidate },
+                                    label = { Text(candidate) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Recognition language preference
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "預設辨識語系",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextRecognitionLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = selectedLanguage == lang,
+                                onClick = { onSelectLanguage(lang) },
+                                label = { Text(lang.displayName) },
+                            )
+                        }
+                    }
+                }
 
                 // Font Size Control
                 Surface(

@@ -35,8 +35,11 @@ import com.example.mynotes.engine.ink.PageStrokeClipper
 import com.example.mynotes.engine.ink.PageThumbnailCache
 import com.example.mynotes.engine.ink.PenSettings
 import com.example.mynotes.engine.ink.PenStyle
+import com.example.mynotes.engine.ink.StrokeClipboardStore
+import com.example.mynotes.engine.ink.StrokePastePlacement
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.UndoRedoManager
+import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 import com.example.mynotes.engine.ocr.HandwrittenTextRecognizer
 import com.example.mynotes.engine.ocr.OnnxMathRecognizer
@@ -87,6 +90,8 @@ class EditorViewModel(
 
     private var preErasePageId: String? = null
     private var preEraseSnapshot: PageContentSnapshot? = null
+    private var preStyleEditPageId: String? = null
+    private var preStyleEditSnapshot: PageContentSnapshot? = null
     private var debouncedSaveJob: Job? = null
 
     private var viewportWidthPx: Float = 0f
@@ -126,6 +131,23 @@ class EditorViewModel(
             val notebook = repository.getNotebook(notebookId)
             if (notebook != null) {
                 _uiState.update { it.copy(notebookTitle = notebook.title) }
+            }
+        }
+
+        viewModelScope.launch {
+            StrokeClipboardStore.payload.collect { payload ->
+                val hasStrokes = payload?.strokes?.isNotEmpty() == true
+                _uiState.update { state ->
+                    if (state.hasClipboardStrokes == hasStrokes && (hasStrokes || !state.hasPasteAnchor)) {
+                        state
+                    } else {
+                        state.copy(
+                            hasClipboardStrokes = hasStrokes,
+                            pasteAnchorPageId = if (hasStrokes) state.pasteAnchorPageId else null,
+                            pasteAnchorLocal = if (hasStrokes) state.pasteAnchorLocal else null,
+                        )
+                    }
+                }
             }
         }
 
@@ -524,6 +546,7 @@ class EditorViewModel(
     // --- Tool Selection ---
 
     fun selectTool(tool: ToolType) {
+        commitSelectionStyleEdit()
         _uiState.update { state ->
             val clearSel = tool != ToolType.LASSO
             state.copy(
@@ -531,6 +554,8 @@ class EditorViewModel(
                 selectionPageId = if (clearSel) null else state.selectionPageId,
                 selectedStrokeIndices = if (clearSel) emptySet() else state.selectedStrokeIndices,
                 selectionBoundsLocal = if (clearSel) null else state.selectionBoundsLocal,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
             )
         }
     }
@@ -956,9 +981,10 @@ class EditorViewModel(
         applyPageSnapshot(targetPageId, finalContent, markDirty = changed, clearSelection = true)
     }
 
-    // --- Lasso Selection & Math OCR ---
+    // --- Lasso Selection, Clipboard, Restyling & Math OCR ---
 
     fun onLassoCompleted(pageId: String, polygonLocal: List<WorldPoint>) {
+        commitSelectionStyleEdit()
         val strokes = getOrCreateHistory(pageId).currentState.strokes
         val selected = LassoSelectionManager.findSelectedStrokeIndices(strokes, polygonLocal)
         val bounds = LassoSelectionManager.computeUnionBounds(strokes, selected)
@@ -967,25 +993,62 @@ class EditorViewModel(
                 selectionPageId = if (selected.isNotEmpty() && bounds != null) pageId else null,
                 selectedStrokeIndices = selected,
                 selectionBoundsLocal = bounds,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
             )
         }
     }
 
+    fun onLassoEmptyTap(pageId: String, tapLocal: WorldPoint) {
+        commitSelectionStyleEdit()
+        val state = _uiState.value
+        when {
+            state.hasSelection -> clearSelection()
+            state.hasPasteAnchor -> dismissPasteAnchor()
+            state.hasClipboardStrokes && pageId.isNotEmpty() -> {
+                _uiState.update {
+                    it.copy(
+                        pasteAnchorPageId = pageId,
+                        pasteAnchorLocal = tapLocal,
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissPasteAnchor() {
+        _uiState.update { state ->
+            if (state.pasteAnchorPageId == null && state.pasteAnchorLocal == null) {
+                state
+            } else {
+                state.copy(pasteAnchorPageId = null, pasteAnchorLocal = null)
+            }
+        }
+    }
+
     fun clearSelection() {
+        commitSelectionStyleEdit()
         _uiState.update {
-            if (it.selectionPageId == null && it.selectedStrokeIndices.isEmpty()) {
+            if (
+                it.selectionPageId == null &&
+                it.selectedStrokeIndices.isEmpty() &&
+                it.pasteAnchorPageId == null
+            ) {
                 it
             } else {
                 it.copy(
                     selectionPageId = null,
                     selectedStrokeIndices = emptySet(),
                     selectionBoundsLocal = null,
+                    pasteAnchorPageId = null,
+                    pasteAnchorLocal = null,
                 )
             }
         }
     }
 
     fun moveSelectedStrokes(dxLocal: Float, dyLocal: Float) {
+        commitSelectionStyleEdit()
         val state = _uiState.value
         val pageId = state.selectionPageId ?: return
         val selected = state.selectedStrokeIndices
@@ -1024,7 +1087,262 @@ class EditorViewModel(
         }
     }
 
+    fun copySelectedStrokes() {
+        commitSelectionStyleEdit()
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        val bounds = state.selectionBoundsLocal ?: return
+        val selectedStrokes = state.selectedStrokes
+        if (selectedStrokes.isEmpty()) return
+
+        StrokeClipboardStore.put(
+            strokes = selectedStrokes,
+            boundsLocal = bounds,
+            sourcePageId = pageId,
+            wasCut = false,
+        )
+        _uiState.update {
+            it.copy(
+                hasClipboardStrokes = true,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
+                statusMessage = "已複製選取筆畫",
+            )
+        }
+    }
+
+    fun cutSelectedStrokes() {
+        commitSelectionStyleEdit()
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        val bounds = state.selectionBoundsLocal ?: return
+        val selected = state.selectedStrokeIndices
+        val selectedStrokes = state.selectedStrokes
+        if (selected.isEmpty() || selectedStrokes.isEmpty()) return
+
+        StrokeClipboardStore.put(
+            strokes = selectedStrokes,
+            boundsLocal = bounds,
+            sourcePageId = pageId,
+            wasCut = true,
+        )
+        val history = getOrCreateHistory(pageId)
+        val current = history.currentState
+        val remaining = current.strokes.filterIndexed { index, _ -> index !in selected }
+        val updated = history.commit(current.copy(strokes = remaining))
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
+        _uiState.update {
+            it.copy(
+                hasClipboardStrokes = true,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
+                statusMessage = "已剪下選取筆畫",
+            )
+        }
+    }
+
+    fun pasteClipboardStrokes(
+        targetPageId: String? = null,
+        targetCenterLocal: WorldPoint? = null,
+    ) {
+        commitSelectionStyleEdit()
+        val payload = StrokeClipboardStore.current ?: return
+        if (payload.strokes.isEmpty()) return
+
+        val state = _uiState.value
+        val resolvedPageId = when {
+            !targetPageId.isNullOrEmpty() && state.pages.any { it.id == targetPageId } -> targetPageId
+            !state.selectionPageId.isNullOrEmpty() && state.pages.any { it.id == state.selectionPageId } -> state.selectionPageId
+            state.currentPageId.isNotEmpty() -> state.currentPageId
+            else -> return
+        }
+        val targetPageIndex = state.pages.indexOfFirst { it.id == resolvedPageId }
+        if (targetPageIndex < 0) return
+
+        val translation = if (targetCenterLocal != null) {
+            StrokePastePlacement.computeTranslationToCenter(
+                sourceBounds = payload.boundsLocal,
+                targetCenterLocal = targetCenterLocal,
+            )
+        } else {
+            val samePage = resolvedPageId == payload.sourcePageId
+            val samePageVisible = samePage && isLocalBoundsVisibleOnScreen(
+                pageIndex = targetPageIndex,
+                boundsLocal = payload.boundsLocal,
+                viewport = state.viewport,
+            )
+            val fallbackCenterLocal = computeViewportCenterLocalForPage(
+                pageIndex = targetPageIndex,
+                viewport = state.viewport,
+            )
+            StrokePastePlacement.computeAutoPasteTranslation(
+                sourceBounds = payload.boundsLocal,
+                samePageVisible = samePageVisible,
+                wasCut = payload.wasCut,
+                pasteCount = payload.pasteCount,
+                fallbackCenterLocal = fallbackCenterLocal,
+            )
+        }
+
+        val history = getOrCreateHistory(resolvedPageId)
+        val current = history.currentState
+        val newStrokes = ArrayList<Stroke>(current.strokes.size + payload.strokes.size)
+        newStrokes.addAll(current.strokes)
+
+        val pastedIndices = LinkedHashSet<Int>()
+        for (stroke in payload.strokes) {
+            val moved = LassoSelectionManager.translateStroke(stroke, translation.x, translation.y)
+            val trimmed = PageStrokeClipper.trimStrokeToPage(moved)
+            for (piece in trimmed) {
+                pastedIndices.add(newStrokes.size)
+                newStrokes.add(piece)
+            }
+        }
+        if (pastedIndices.isEmpty()) return
+
+        StrokeClipboardStore.incrementPasteCount()
+        val pastedBounds = LassoSelectionManager.computeUnionBounds(newStrokes, pastedIndices)
+        val updated = history.commit(current.copy(strokes = newStrokes))
+        applyPageSnapshot(resolvedPageId, updated, markDirty = true, clearSelection = false)
+
+        _uiState.update {
+            it.copy(
+                selectedTool = ToolType.LASSO,
+                selectionPageId = resolvedPageId,
+                selectedStrokeIndices = pastedIndices,
+                selectionBoundsLocal = pastedBounds,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
+            )
+        }
+    }
+
+    fun pasteAtAnchor() {
+        val state = _uiState.value
+        val pageId = state.pasteAnchorPageId ?: return
+        val point = state.pasteAnchorLocal ?: return
+        pasteClipboardStrokes(targetPageId = pageId, targetCenterLocal = point)
+    }
+
+    // --- Selected Stroke Style Editing (Color & Thickness) ---
+
+    fun beginSelectionStyleEdit() {
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        if (state.selectedStrokeIndices.isEmpty()) return
+        if (preStyleEditPageId == pageId && preStyleEditSnapshot != null) return
+        preStyleEditPageId = pageId
+        preStyleEditSnapshot = getOrCreateHistory(pageId).currentState
+    }
+
+    fun previewSelectionColor(colorArgb: Int) {
+        previewSelectionStyle(colorArgb = colorArgb, thicknessWorld = null)
+    }
+
+    fun previewSelectionThickness(thicknessWorld: Float) {
+        previewSelectionStyle(colorArgb = null, thicknessWorld = thicknessWorld)
+    }
+
+    private fun previewSelectionStyle(colorArgb: Int?, thicknessWorld: Float?) {
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        val selected = state.selectedStrokeIndices
+        if (selected.isEmpty()) return
+
+        beginSelectionStyleEdit()
+
+        val history = getOrCreateHistory(pageId)
+        val current = history.currentState
+        val restyled = LassoSelectionManager.restyleSelectedStrokes(
+            strokes = current.strokes,
+            selectedIndices = selected,
+            colorArgb = colorArgb,
+            sizeWorld = thicknessWorld,
+        )
+        if (restyled === current.strokes) return
+
+        val transient = current.copy(strokes = restyled)
+        history.updateTransient(transient)
+        val updatedBounds = LassoSelectionManager.computeUnionBounds(restyled, selected)
+            ?: state.selectionBoundsLocal
+        _uiState.update {
+            it.copy(
+                strokesByPageId = it.strokesByPageId + (pageId to restyled),
+                selectionBoundsLocal = updatedBounds,
+                saveStatus = SaveStatus.UNSAVED,
+            )
+        }
+    }
+
+    fun resetSelectionStylePreview() {
+        val pageId = preStyleEditPageId ?: return
+        val snapshot = preStyleEditSnapshot ?: return
+        val history = getOrCreateHistory(pageId)
+        history.updateTransient(snapshot)
+        val selected = _uiState.value.selectedStrokeIndices
+        val restoredBounds = LassoSelectionManager.computeUnionBounds(snapshot.strokes, selected)
+            ?: _uiState.value.selectionBoundsLocal
+        _uiState.update {
+            it.copy(
+                strokesByPageId = it.strokesByPageId + (pageId to snapshot.strokes),
+                selectionBoundsLocal = restoredBounds,
+            )
+        }
+    }
+
+    fun commitSelectionStyleEdit() {
+        val snapshot = preStyleEditSnapshot ?: return
+        val targetPageId = preStyleEditPageId ?: return
+        preStyleEditSnapshot = null
+        preStyleEditPageId = null
+
+        val history = getOrCreateHistory(targetPageId)
+        val changed = snapshot != history.currentState
+        val finalContent = history.commitFromSnapshot(snapshot, history.currentState)
+        applyPageSnapshot(targetPageId, finalContent, markDirty = changed, clearSelection = false)
+    }
+
+    private fun isLocalBoundsVisibleOnScreen(
+        pageIndex: Int,
+        boundsLocal: WorldBounds,
+        viewport: CanvasViewportTransform,
+    ): Boolean {
+        if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) return true
+        val centerWorld = DocumentLayout.pageLocalToWorld(
+            localX = (boundsLocal.left + boundsLocal.right) * 0.5f,
+            localY = (boundsLocal.top + boundsLocal.bottom) * 0.5f,
+            pageIndex = pageIndex,
+        )
+        val screen = viewport.worldToScreen(centerWorld.x, centerWorld.y)
+        return screen.x in 0f..viewportWidthPx && screen.y in 0f..viewportHeightPx
+    }
+
+    private fun computeViewportCenterLocalForPage(
+        pageIndex: Int,
+        viewport: CanvasViewportTransform,
+    ): WorldPoint {
+        if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) {
+            return WorldPoint(
+                x = DocumentLayout.PAGE_WIDTH_WORLD * 0.5f,
+                y = DocumentLayout.PAGE_HEIGHT_WORLD * 0.35f,
+            )
+        }
+        val worldCenter = viewport.screenToWorld(viewportWidthPx * 0.5f, viewportHeightPx * 0.5f)
+        val local = DocumentLayout.worldToPageLocal(worldCenter.x, worldCenter.y, pageIndex)
+        return WorldPoint(
+            x = local.x.coerceIn(
+                StrokePastePlacement.PAGE_MARGIN_WORLD,
+                DocumentLayout.PAGE_WIDTH_WORLD - StrokePastePlacement.PAGE_MARGIN_WORLD,
+            ),
+            y = local.y.coerceIn(
+                StrokePastePlacement.PAGE_MARGIN_WORLD,
+                DocumentLayout.PAGE_HEIGHT_WORLD - StrokePastePlacement.PAGE_MARGIN_WORLD,
+            ),
+        )
+    }
+
     fun deleteSelectedStrokes() {
+        commitSelectionStyleEdit()
         val state = _uiState.value
         val pageId = state.selectionPageId ?: return
         val selected = state.selectedStrokeIndices
@@ -1156,6 +1474,23 @@ class EditorViewModel(
                 }
                 val blockWidth = bounds.width.coerceAtLeast(100f)
                 val blockHeight = bounds.height.coerceAtLeast(44f)
+                val lineCount = result.text.lines().count { it.isNotBlank() }.coerceAtLeast(1)
+                val strokeHeights = selectedStrokes
+                    .filterNot { InkEraserEngine.isHighlighterStroke(it) }
+                    .ifEmpty { selectedStrokes }
+                    .mapNotNull { stroke ->
+                        stroke.shape.computeBoundingBox()?.let { (it.yMax - it.yMin).coerceAtLeast(1f) }
+                    }
+                    .sorted()
+                val medianStrokeHeight = if (strokeHeights.isNotEmpty()) {
+                    strokeHeights[strokeHeights.size / 2]
+                } else {
+                    blockHeight / lineCount
+                }
+                val estimatedLineHeight = kotlin.math.min(
+                    blockHeight / lineCount,
+                    medianStrokeHeight * 1.45f,
+                )
                 val resolvedColor = resolvePrintableInkColor(selectedStrokes.first().brush.colorIntArgb)
                 val newTextBlock = TextBlock(
                     id = UUID.randomUUID().toString(),
@@ -1165,7 +1500,7 @@ class EditorViewModel(
                     y = bounds.top,
                     width = blockWidth,
                     height = blockHeight,
-                    fontSize = (blockHeight * 0.72f).coerceIn(26f, 84f),
+                    fontSize = (estimatedLineHeight * 0.72f).coerceIn(26f, 72f),
                     color = resolvedColor,
                 )
 
@@ -1178,13 +1513,18 @@ class EditorViewModel(
                 applyPageSnapshot(pageId, updatedSnapshot, markDirty = true, clearSelection = true)
 
                 val infoMsg = if (result.downloadedModelNow) {
-                    "已下載離線語系模型並轉換為文字，點擊文字可編輯或調整大小。"
+                    "已下載離線語系模型並轉換為文字，點擊文字可編輯或切換候選詞。"
                 } else {
-                    "已轉換為文字，點擊文字區塊可編輯、調整字體或複製。"
+                    "已轉換為文字，點擊文字區塊可編輯、切換候選詞或調整字體。"
                 }
                 _uiState.update {
                     it.copy(
                         isRecognizingText = false,
+                        textCandidatesByBlockId = if (result.candidates.size > 1) {
+                            it.textCandidatesByBlockId + (newTextBlock.id to result.candidates)
+                        } else {
+                            it.textCandidatesByBlockId
+                        },
                         statusMessage = infoMsg,
                     )
                 }
@@ -1200,6 +1540,10 @@ class EditorViewModel(
     }
 
     // --- TextBlock Interactions ---
+
+    fun setTextRecognitionLanguage(language: TextRecognitionLanguage) {
+        _uiState.update { it.copy(textRecognitionLanguage = language) }
+    }
 
     fun openTextBlockEditor(block: TextBlock) {
         _uiState.update { it.copy(editingTextBlock = block) }
@@ -1307,6 +1651,7 @@ class EditorViewModel(
     // --- Undo / Redo / Clear Current Page ---
 
     fun undo() {
+        commitSelectionStyleEdit()
         val pageId = _uiState.value.currentPageId
         if (pageId.isEmpty()) return
         val history = getOrCreateHistory(pageId)
@@ -1315,6 +1660,7 @@ class EditorViewModel(
     }
 
     fun redo() {
+        commitSelectionStyleEdit()
         val pageId = _uiState.value.currentPageId
         if (pageId.isEmpty()) return
         val history = getOrCreateHistory(pageId)
@@ -1323,6 +1669,7 @@ class EditorViewModel(
     }
 
     fun clearCurrentPage() {
+        commitSelectionStyleEdit()
         val pageId = _uiState.value.currentPageId
         if (pageId.isEmpty()) return
         val history = getOrCreateHistory(pageId)
@@ -1426,6 +1773,8 @@ class EditorViewModel(
                 selectionPageId = if (clearSelection) null else state.selectionPageId,
                 selectedStrokeIndices = if (clearSelection) emptySet() else state.selectedStrokeIndices,
                 selectionBoundsLocal = if (clearSelection) null else state.selectionBoundsLocal,
+                pasteAnchorPageId = if (clearSelection) null else state.pasteAnchorPageId,
+                pasteAnchorLocal = if (clearSelection) null else state.pasteAnchorLocal,
                 canUndo = activeHistory?.canUndo ?: false,
                 canRedo = activeHistory?.canRedo ?: false,
                 saveStatus = if (markDirty) SaveStatus.UNSAVED else state.saveStatus,
@@ -1452,6 +1801,7 @@ class EditorViewModel(
     )
 
     fun flushSaveImmediate() {
+        commitSelectionStyleEdit()
         debouncedSaveJob?.cancel()
         if (dirtyPageIds.isEmpty()) return
 

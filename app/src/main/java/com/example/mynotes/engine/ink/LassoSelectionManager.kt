@@ -1,5 +1,6 @@
 package com.example.mynotes.engine.ink
 
+import androidx.ink.brush.Brush
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
@@ -171,6 +172,73 @@ object LassoSelectionManager {
         if (selectedIndices.isEmpty() || (dx == 0f && dy == 0f)) return strokes
         return strokes.mapIndexed { idx, stroke ->
             if (idx in selectedIndices) translateStroke(stroke, dx, dy) else stroke
+        }
+    }
+
+    /**
+     * Computes a replacement ARGB color integer that applies the RGB channels of [newColorArgb]
+     * while preserving the original alpha channel of [existingColorArgb] (e.g., keeping
+     * Highlighter translucency and Pencil softness intact).
+     */
+    fun mergeColorPreservingAlpha(existingColorArgb: Int, newColorArgb: Int): Int {
+        val preservedAlpha = existingColorArgb and (0xFF shl 24)
+        return preservedAlpha or (newColorArgb and 0x00FFFFFF)
+    }
+
+    /**
+     * Creates a new [Stroke] with an updated brush color and/or thickness while preserving the
+     * original [Brush.family], alpha translucency, epsilon, and immutable input batch
+     * (pressure, tilt, orientation, timestamps).
+     */
+    fun restyleStroke(
+        stroke: Stroke,
+        colorArgb: Int? = null,
+        sizeWorld: Float? = null,
+    ): Stroke {
+        if (colorArgb == null && sizeWorld == null) return stroke
+        val originalBrush = stroke.brush
+        val targetColor = if (colorArgb != null) {
+            mergeColorPreservingAlpha(originalBrush.colorIntArgb, colorArgb)
+        } else {
+            originalBrush.colorIntArgb
+        }
+        val targetSize = if (sizeWorld != null) {
+            sizeWorld.coerceIn(
+                StrokeThicknessSlots.PEN_MIN_THICKNESS,
+                StrokeThicknessSlots.HIGHLIGHTER_MAX_THICKNESS,
+            )
+        } else {
+            originalBrush.size
+        }
+        if (targetColor == originalBrush.colorIntArgb && targetSize == originalBrush.size) {
+            return stroke
+        }
+        val updatedBrush = Brush.createWithColorIntArgb(
+            family = originalBrush.family,
+            colorIntArgb = targetColor,
+            size = targetSize,
+            epsilon = originalBrush.epsilon.coerceAtLeast(0.01f),
+        )
+        return Stroke(brush = updatedBrush, inputs = stroke.inputs)
+    }
+
+    /**
+     * Restyles all strokes whose indices are in [selectedIndices] with the given optional
+     * [colorArgb] and/or [sizeWorld].
+     */
+    fun restyleSelectedStrokes(
+        strokes: List<Stroke>,
+        selectedIndices: Set<Int>,
+        colorArgb: Int? = null,
+        sizeWorld: Float? = null,
+    ): List<Stroke> {
+        if (selectedIndices.isEmpty() || (colorArgb == null && sizeWorld == null)) return strokes
+        return strokes.mapIndexed { idx, stroke ->
+            if (idx in selectedIndices) {
+                restyleStroke(stroke, colorArgb = colorArgb, sizeWorld = sizeWorld)
+            } else {
+                stroke
+            }
         }
     }
 

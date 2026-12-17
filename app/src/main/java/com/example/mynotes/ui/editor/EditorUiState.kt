@@ -12,11 +12,14 @@ import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.EraserSettings
 import com.example.mynotes.engine.ink.HighlighterSettings
 import com.example.mynotes.engine.ink.InkColorPalette
+import com.example.mynotes.engine.ink.InkEraserEngine
 import com.example.mynotes.engine.ink.InkToolManager
 import com.example.mynotes.engine.ink.PenSettings
 import com.example.mynotes.engine.ink.PenStyle
+import com.example.mynotes.engine.ink.StrokeClipboardStore
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.WorldBounds
+import com.example.mynotes.engine.ink.WorldPoint
 import com.example.mynotes.engine.ocr.TextRecognitionLanguage
 import kotlin.math.roundToInt
 
@@ -57,13 +60,17 @@ data class EditorUiState(
     val selectedPageIds: Set<String> = emptySet(),
     val isBookmarkFilterActive: Boolean = false,
 
-    // Lasso, Math OCR & Text OCR state (in page-local coordinates of selectionPageId)
+    // Lasso, Clipboard, Math OCR & Text OCR state (in page-local coordinates of selectionPageId)
     val selectionPageId: String? = null,
     val selectedStrokeIndices: Set<Int> = emptySet(),
     val selectionBoundsLocal: WorldBounds? = null,
+    val hasClipboardStrokes: Boolean = StrokeClipboardStore.hasContent,
+    val pasteAnchorPageId: String? = null,
+    val pasteAnchorLocal: WorldPoint? = null,
     val isRecognizingMath: Boolean = false,
     val isRecognizingText: Boolean = false,
-    val textRecognitionLanguage: TextRecognitionLanguage = TextRecognitionLanguage.ZH_HANT,
+    val textRecognitionLanguage: TextRecognitionLanguage = TextRecognitionLanguage.AUTO,
+    val textCandidatesByBlockId: Map<String, List<String>> = emptyMap(),
     val editingMathBlock: MathBlock? = null,
     val editingTextBlock: TextBlock? = null,
     val statusMessage: String? = null,
@@ -116,6 +123,40 @@ data class EditorUiState(
 
     val hasSelection: Boolean
         get() = selectionPageId != null && selectedStrokeIndices.isNotEmpty() && selectionBoundsLocal != null
+
+    val hasPasteAnchor: Boolean
+        get() = hasClipboardStrokes && pasteAnchorPageId != null && pasteAnchorLocal != null
+
+    val selectedStrokes: List<Stroke>
+        get() {
+            val pageId = selectionPageId ?: return emptyList()
+            val pageStrokes = strokesByPageId[pageId].orEmpty()
+            return selectedStrokeIndices.sorted().mapNotNull { pageStrokes.getOrNull(it) }
+        }
+
+    val selectionIsAllHighlighters: Boolean
+        get() {
+            val strokes = selectedStrokes
+            return strokes.isNotEmpty() && strokes.all { InkEraserEngine.isHighlighterStroke(it) }
+        }
+
+    val selectionPrimaryColorArgb: Int
+        get() {
+            val first = selectedStrokes.firstOrNull()
+            return if (first != null) {
+                InkColorPalette.toOpaqueArgb(first.brush.colorIntArgb)
+            } else {
+                selectedColorArgb
+            }
+        }
+
+    val selectionAverageThicknessWorld: Float
+        get() {
+            val strokes = selectedStrokes
+            if (strokes.isEmpty()) return activeStrokeThickness
+            val sum = strokes.fold(0f) { acc, stroke -> acc + stroke.brush.size }
+            return sum / strokes.size
+        }
 
     val isRecognizingAny: Boolean
         get() = isRecognizingMath || isRecognizingText

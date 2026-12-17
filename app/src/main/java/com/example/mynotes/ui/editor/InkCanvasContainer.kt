@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -78,10 +79,16 @@ fun InkCanvasContainer(
     onEraseDragEnded: (pageId: String) -> Unit,
     onTempEraserChanged: (Boolean) -> Unit,
     onLassoCompleted: (pageId: String, List<WorldPoint>) -> Unit,
+    onLassoEmptyTap: (pageId: String, WorldPoint) -> Unit,
     onClearSelection: () -> Unit,
+    onSelectionDragPreview: (dxLocal: Float, dyLocal: Float) -> Unit,
     onMoveSelectedStrokes: (dxLocal: Float, dyLocal: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val latestPages by rememberUpdatedState(pages)
+    val latestViewport by rememberUpdatedState(viewport)
+    val latestSelectionPageId by rememberUpdatedState(selectionPageId)
+    val latestSelectionBounds by rememberUpdatedState(selectionBoundsLocal)
     val latestOnTransform by rememberUpdatedState(onTransformGesture)
     val latestOnActivePageTouched by rememberUpdatedState(onActivePageTouched)
     val latestOnStrokesFinished by rememberUpdatedState(onStrokesFinished)
@@ -90,46 +97,150 @@ fun InkCanvasContainer(
     val latestOnEraseEnded by rememberUpdatedState(onEraseDragEnded)
     val latestOnTempEraser by rememberUpdatedState(onTempEraserChanged)
     val latestOnLassoCompleted by rememberUpdatedState(onLassoCompleted)
+    val latestOnLassoEmptyTap by rememberUpdatedState(onLassoEmptyTap)
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
+    val latestOnSelectionDragPreview by rememberUpdatedState(onSelectionDragPreview)
     val latestOnMoveSelected by rememberUpdatedState(onMoveSelectedStrokes)
+    val hostViewRef = remember { arrayOfNulls<InkCanvasHostView>(1) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
             .background(Color(0xFFE8EAED))
-            // Layer 1 Gesture Handler: strictly processes PointerType.Touch (finger) for 2D pan/zoom.
+            // Layer 1 Gesture Handler: processes PointerType.Touch (finger) for 2D pan/zoom,
+            // tap-outside-to-deselect, and smooth single-finger drag inside an active Lasso box.
             .pointerInput(Unit) {
+                val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val touchChanges = event.changes.filter { it.type == PointerType.Touch }
-                        if (touchChanges.isEmpty()) {
-                            if (event.changes.none { it.pressed }) break
-                            continue
-                        }
+                    var downPos: Offset? = null
+                    var sawMultiTouch = false
+                    var sawStylus = false
+                    var totalDragDist = 0f
+                    var draggingSelection = false
+                    var dragStartedInsideSelection = false
+                    var downWasInsideSelection = false
+                    var currentDragDeltaLocal = Offset.Zero
 
-                        val hasStylus = event.changes.any {
-                            it.type == PointerType.Stylus || it.type == PointerType.Eraser
-                        }
-                        if (hasStylus) {
-                            continue
-                        }
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val hasStylus = event.changes.any {
+                                it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                            }
+                            if (hasStylus) {
+                                sawStylus = true
+                                if (draggingSelection) {
+                                    draggingSelection = false
+                                    currentDragDeltaLocal = Offset.Zero
+                                    hostViewRef[0]?.updateExternalSelectionDragOffset(0f, 0f)
+                                    latestOnSelectionDragPreview(0f, 0f)
+                                }
+                                continue
+                            }
 
-                        val pressedTouches = touchChanges.filter { it.pressed }
-                        if (pressedTouches.isEmpty()) break
+                            val touchChanges = event.changes.filter { it.type == PointerType.Touch }
+                            if (touchChanges.isEmpty()) {
+                                if (event.changes.none { it.pressed }) break
+                                continue
+                            }
 
-                        val zoom = if (pressedTouches.size >= 2) event.calculateZoom() else 1f
-                        val pan = event.calculatePan()
-                        val centroid = if (pressedTouches.size >= 2) {
-                            event.calculateCentroid(useCurrent = true)
-                        } else {
-                            Offset.Zero
+                            val pressedTouches = touchChanges.filter { it.pressed }
+
+                            if (downPos == null && pressedTouches.isNotEmpty()) {
+                                val first = pressedTouches.first()
+                                downPos = first.position
+                                val selPageId = latestSelectionPageId
+                                val selBounds = latestSelectionBounds
+                                if (selPageId != null && selBounds != null) {
+                                    val selPageIndex = latestPages.indexOfFirst { it.id == selPageId }
+                                    if (selPageIndex >= 0) {
+                                        val vp = latestViewport
+                                        val worldPt = vp.screenToWorld(first.position.x, first.position.y)
+                                        val localPt = DocumentLayout.worldToPageLocal(
+                                            worldPt.x,
+                                            worldPt.y,
+                                            selPageIndex,
+                                        )
+                                        val hitPaddingWorld = 18f / vp.scale
+                                        downWasInsideSelection = selBounds.contains(
+                                            localPt.x,
+                                            localPt.y,
+                                            padding = hitPaddingWorld,
+                                        )
+                                        dragStartedInsideSelection = downWasInsideSelection
+                                    }
+                                }
+                            }
+
+                            if (pressedTouches.isEmpty()) {
+                                if (!sawStylus) {
+                                    if (draggingSelection) {
+                                        val dx = currentDragDeltaLocal.x
+                                        val dy = currentDragDeltaLocal.y
+                                        draggingSelection = false
+                                        currentDragDeltaLocal = Offset.Zero
+                                        hostViewRef[0]?.updateExternalSelectionDragOffset(0f, 0f)
+                                        if (hypot(dx, dy) > 1.5f) {
+                                            latestOnMoveSelected(dx, dy)
+                                        }
+                                        latestOnSelectionDragPreview(0f, 0f)
+                                    } else if (!sawMultiTouch && totalDragDist < touchSlop && downPos != null) {
+                                        if (!downWasInsideSelection) {
+                                            latestOnClearSelection()
+                                        }
+                                    }
+                                }
+                                break
+                            }
+
+                            if (pressedTouches.size >= 2) {
+                                sawMultiTouch = true
+                                if (draggingSelection) {
+                                    draggingSelection = false
+                                    currentDragDeltaLocal = Offset.Zero
+                                    hostViewRef[0]?.updateExternalSelectionDragOffset(0f, 0f)
+                                    latestOnSelectionDragPreview(0f, 0f)
+                                }
+                            }
+
+                            val pan = event.calculatePan()
+                            totalDragDist += pan.getDistance()
+
+                            if (!sawMultiTouch && dragStartedInsideSelection && latestSelectionBounds != null) {
+                                val start = downPos
+                                val current = pressedTouches.first().position
+                                if (
+                                    start != null &&
+                                    (draggingSelection || (current - start).getDistance() >= touchSlop)
+                                ) {
+                                    draggingSelection = true
+                                    val scale = latestViewport.scale.coerceAtLeast(0.01f)
+                                    val dxLocal = (current.x - start.x) / scale
+                                    val dyLocal = (current.y - start.y) / scale
+                                    currentDragDeltaLocal = Offset(dxLocal, dyLocal)
+                                    hostViewRef[0]?.updateExternalSelectionDragOffset(dxLocal, dyLocal)
+                                    latestOnSelectionDragPreview(dxLocal, dyLocal)
+                                    touchChanges.forEach { it.consume() }
+                                }
+                            } else {
+                                val zoom = if (pressedTouches.size >= 2) event.calculateZoom() else 1f
+                                val centroid = if (pressedTouches.size >= 2) {
+                                    event.calculateCentroid(useCurrent = true)
+                                } else {
+                                    Offset.Zero
+                                }
+
+                                if (zoom != 1f || pan != Offset.Zero) {
+                                    latestOnTransform(centroid, pan, zoom)
+                                    touchChanges.forEach { it.consume() }
+                                }
+                            }
                         }
-
-                        if (zoom != 1f || pan != Offset.Zero) {
-                            latestOnTransform(centroid, pan, zoom)
-                            touchChanges.forEach { it.consume() }
+                    } finally {
+                        if (draggingSelection) {
+                            hostViewRef[0]?.updateExternalSelectionDragOffset(0f, 0f)
+                            latestOnSelectionDragPreview(0f, 0f)
                         }
                     }
                 }
@@ -147,6 +258,7 @@ fun InkCanvasContainer(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
                 InkCanvasHostView(context).apply {
+                    hostViewRef[0] = this
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -164,7 +276,13 @@ fun InkCanvasContainer(
                     onLassoCompletedCallback = { pageId, polygon ->
                         latestOnLassoCompleted(pageId, polygon)
                     }
+                    onLassoEmptyTapCallback = { pageId, point ->
+                        latestOnLassoEmptyTap(pageId, point)
+                    }
                     onClearSelectionCallback = { latestOnClearSelection() }
+                    onSelectionDragPreviewCallback = { dx, dy ->
+                        latestOnSelectionDragPreview(dx, dy)
+                    }
                     onMoveSelectedStrokesCallback = { dx, dy -> latestOnMoveSelected(dx, dy) }
                 }
             },
@@ -311,6 +429,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private var lastReportedTempEraser: Boolean = false
 
     private val lassoPointsLocal = ArrayList<WorldPoint>(64)
+    private var lassoStartedWithActiveSelection: Boolean = false
     private var straightStartLocal: WorldPoint = WorldPoint(0f, 0f)
     private var straightEndLocal: WorldPoint = WorldPoint(0f, 0f)
     private var selectionDragStartLocalX: Float = 0f
@@ -325,8 +444,14 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     var onEraseEndCallback: ((String) -> Unit)? = null
     var onTempEraserChangedCallback: ((Boolean) -> Unit)? = null
     var onLassoCompletedCallback: ((String, List<WorldPoint>) -> Unit)? = null
+    var onLassoEmptyTapCallback: ((String, WorldPoint) -> Unit)? = null
     var onClearSelectionCallback: (() -> Unit)? = null
+    var onSelectionDragPreviewCallback: ((Float, Float) -> Unit)? = null
     var onMoveSelectedStrokesCallback: ((Float, Float) -> Unit)? = null
+
+    fun updateExternalSelectionDragOffset(dxLocal: Float, dyLocal: Float) {
+        finishedStrokesView.updateSelectionDragOffset(dxLocal, dyLocal)
+    }
 
     private val strokesFinishedListener = object : InProgressStrokesFinishedListener {
         override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
@@ -448,11 +573,14 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 val hitPage = pages.getOrNull(hitPageIndex) ?: return false
 
                 val localPoint = DocumentLayout.worldToPageLocal(worldPoint.x, worldPoint.y, hitPageIndex)
-                // Ignore stylus ACTION_DOWN events outside the white page sheet bounds
+                // Stylus tap outside the white page sheet clears any active selection and ignores drawing
                 if (
                     localPoint.x < 0f || localPoint.x > DocumentLayout.PAGE_WIDTH_WORLD ||
                     localPoint.y < 0f || localPoint.y > DocumentLayout.PAGE_HEIGHT_WORLD
                 ) {
+                    if (currentSelectionBoundsLocal != null) {
+                        onClearSelectionCallback?.invoke()
+                    }
                     return false
                 }
 
@@ -489,7 +617,9 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                             selectionDragDeltaLocalX = 0f
                             selectionDragDeltaLocalY = 0f
                             finishedStrokesView.updateSelectionDragOffset(0f, 0f)
+                            onSelectionDragPreviewCallback?.invoke(0f, 0f)
                         } else {
+                            lassoStartedWithActiveSelection = bounds != null
                             if (bounds != null) {
                                 onClearSelectionCallback?.invoke()
                             }
@@ -635,6 +765,10 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                             selectionDragDeltaLocalX,
                             selectionDragDeltaLocalY,
                         )
+                        onSelectionDragPreviewCallback?.invoke(
+                            selectionDragDeltaLocalX,
+                            selectionDragDeltaLocalY,
+                        )
                     }
 
                     ActiveStylusGesture.NONE -> Unit
@@ -697,10 +831,14 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                     ActiveStylusGesture.LASSO_DRAWING -> {
                         val polygon = lassoPointsLocal.toList()
                         val pageId = activeGesturePageId
+                        val hadSelectionBeforeTap = lassoStartedWithActiveSelection
+                        lassoStartedWithActiveSelection = false
                         lassoPointsLocal.clear()
                         finishedStrokesView.updateActiveLassoPolygon(-1, emptyList())
                         if (polygon.size >= 3 && pageId.isNotEmpty()) {
                             onLassoCompletedCallback?.invoke(pageId, polygon)
+                        } else if (!hadSelectionBeforeTap && pageId.isNotEmpty() && polygon.isNotEmpty()) {
+                            onLassoEmptyTapCallback?.invoke(pageId, polygon.first())
                         } else {
                             onClearSelectionCallback?.invoke()
                         }
@@ -715,6 +853,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                         if (hypot(dx, dy) > 1.5f) {
                             onMoveSelectedStrokesCallback?.invoke(dx, dy)
                         }
+                        onSelectionDragPreviewCallback?.invoke(0f, 0f)
                     }
 
                     ActiveStylusGesture.NONE -> Unit
@@ -742,6 +881,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                         activeStrokeId = null
                     }
                     ActiveStylusGesture.LASSO_DRAWING -> {
+                        lassoStartedWithActiveSelection = false
                         lassoPointsLocal.clear()
                         finishedStrokesView.updateActiveLassoPolygon(-1, emptyList())
                     }
@@ -749,6 +889,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                         selectionDragDeltaLocalX = 0f
                         selectionDragDeltaLocalY = 0f
                         finishedStrokesView.updateSelectionDragOffset(0f, 0f)
+                        onSelectionDragPreviewCallback?.invoke(0f, 0f)
                     }
                     ActiveStylusGesture.NONE -> Unit
                 }
