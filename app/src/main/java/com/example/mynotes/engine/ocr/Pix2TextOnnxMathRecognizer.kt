@@ -292,6 +292,11 @@ class Pix2TextOnnxMathRecognizer(
                     latex = cleanLatex,
                     confidence = geometricMeanConfidence,
                     usedMockFallback = false,
+                    candidates = if (cleanLatex.isNotEmpty()) {
+                        listOf(MathRecognitionCandidate(latex = cleanLatex, confidence = geometricMeanConfidence))
+                    } else {
+                        emptyList()
+                    },
                 )
             }
         }

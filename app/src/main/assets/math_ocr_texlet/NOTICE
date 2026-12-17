@@ -1,0 +1,35 @@
+TeXlet
+Copyright 2026 The TeXlet authors
+
+TeXlet (code and the released model weights) is licensed under the GNU Affero General Public
+License, version 3 only (AGPL-3.0-only); see LICENSE. Commercial licenses on other terms may be
+available from the copyright holders.
+
+It includes or is derived from the following third-party works:
+
+* PP-FormulaNet_plus-S model weights and architecture (PaddlePaddle / PaddleOCR / PaddleX),
+  Copyright (c) PaddlePaddle Authors, Apache License 2.0.
+  https://huggingface.co/PaddlePaddle/PP-FormulaNet_plus-S
+  https://github.com/PaddlePaddle/PaddleOCR
+  The models distributed by this project are modified derivatives of these weights: the
+  50,000-token vocabulary was replaced by a 732-token LaTeX vocabulary (embedding rows
+  re-initialised from the original ones) and all weights were fine-tuned. The original
+  weights remain available under Apache-2.0 from the links above.
+
+* Hugging Face Transformers (HGNetV2 backbone implementation, used as a library),
+  Copyright The HuggingFace Team, Apache License 2.0.
+
+* KaTeX command / environment names (src/texlet/resources/katex_*.txt) and the KaTeX
+  renderer used by the web demo, Copyright (c) 2013-2020 Khan Academy and other contributors,
+  MIT License.
+
+* ONNX Runtime Web (web demo runtime), Copyright (c) Microsoft Corporation, MIT License.
+
+* Training / evaluation data: UniMER-1M and UniMER-Test (OpenDataLab UniMERNet, released with an
+  Apache-2.0 tag). UniMER is composed of Pix2tex, arXiv-derived, CROHME and HME100K data, which
+  carry their own terms. HME100K (TAL Education) was taken from the Hugging Face re-upload
+  SoyVitou/Latex-Math-HME100K (a conversion of the Kaggle copy by cutedeadu); TAL's terms for
+  HME100K apply.
+
+The vocabulary-transfer method follows the Texo technical report (S. Mao, arXiv:2602.17189).
+No code, tokenizer files or weights from the Texo repository (AGPL-3.0) are included.

@@ -62,6 +62,7 @@ import com.example.mynotes.engine.ink.InkColorPalette
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 import com.example.mynotes.engine.ocr.LatexDrawableRenderer
+import com.example.mynotes.engine.ocr.MathRecognitionCandidate
 
 /**
  * Pure-Kotlin placement math for anchoring [MathConversionPreviewCard] cleanly next to the
@@ -195,6 +196,7 @@ fun MathConversionPreviewCard(
     onKeepBoth: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectCandidate: (MathRecognitionCandidate) -> Unit = {},
 ) {
     var isEditingLatex by remember(previewState.pageId, previewState.targetBounds) {
         mutableStateOf(false)
@@ -389,6 +391,16 @@ fun MathConversionPreviewCard(
                 }
             }
 
+            // Beam-search alternative formula candidates for one-tap correction
+            if (!previewState.isLoading && previewState.candidates.size > 1) {
+                MathCandidatesPickerRow(
+                    candidates = previewState.candidates,
+                    activeLatex = previewState.rawLatex,
+                    colorArgb = previewState.colorArgb,
+                    onSelectCandidate = onSelectCandidate,
+                )
+            }
+
             // Fallback color selector row only when a vertically nested multi-color expression
             // could not be split into inline \textcolor{#RRGGBB}{...} segments automatically
             if (!previewState.isLoading && !previewState.hasInlineMultiColor && previewState.detectedColors.size > 1) {
@@ -471,6 +483,91 @@ fun MathConversionPreviewCard(
 }
 
 @Composable
+internal fun MathCandidatesPickerRow(
+    candidates: List<MathRecognitionCandidate>,
+    activeLatex: String,
+    colorArgb: Int,
+    onSelectCandidate: (MathRecognitionCandidate) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "候選公式（點擊切換）",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            candidates.take(3).forEach { candidate ->
+                val isSelected = candidate.latex == activeLatex
+                val thumbBitmap = rememberPreviewLatexBitmap(
+                    latex = candidate.latex,
+                    colorArgb = colorArgb,
+                    enabled = true,
+                    textSizePx = 38f,
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(
+                        width = if (isSelected) 1.25.dp else 0.75.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        },
+                    ),
+                    modifier = Modifier.clickable { onSelectCandidate(candidate) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (thumbBitmap != null) {
+                            Image(
+                                bitmap = thumbBitmap.asImageBitmap(),
+                                contentDescription = candidate.latex,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.heightIn(min = 18.dp, max = 30.dp),
+                            )
+                        } else {
+                            Text(
+                                text = candidate.latex.take(24),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            text = "${(candidate.confidence * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun DetectedInkColorChipsRow(
     detectedColors: List<Int>,
     selectedColorArgb: Int,
@@ -534,14 +631,15 @@ private fun rememberPreviewLatexBitmap(
     latex: String,
     colorArgb: Int,
     enabled: Boolean,
+    textSizePx: Float = 68f,
 ): Bitmap? {
-    val bitmap = remember(latex, colorArgb, enabled) {
+    val bitmap = remember(latex, colorArgb, enabled, textSizePx) {
         if (!enabled || latex.isBlank()) {
             null
         } else {
             LatexDrawableRenderer.renderToBitmap(
                 latex = latex,
-                textSizePx = 68f,
+                textSizePx = textSizePx,
                 colorArgb = colorArgb,
                 paddingPx = 10,
                 backgroundColorArgb = android.graphics.Color.TRANSPARENT,

@@ -21,6 +21,7 @@ import com.example.mynotes.engine.ink.StrokeClipboardStore
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
+import com.example.mynotes.engine.ocr.MathRecognitionCandidate
 import com.example.mynotes.engine.ocr.TextRecognitionLanguage
 import kotlin.math.roundToInt
 
@@ -53,6 +54,7 @@ data class MathPreviewState(
     val hasInlineMultiColor: Boolean = false,
     val isLoading: Boolean = true,
     val rawLatex: String = "",
+    val candidates: List<MathRecognitionCandidate> = emptyList(),
     val confidence: Float? = null,
     val usedMockFallback: Boolean = false,
     val errorMessage: String? = null,

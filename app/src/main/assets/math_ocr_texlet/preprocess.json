@@ -1,0 +1,39 @@
+{
+  "PreProcess": {
+    "transform_ops": [
+      {
+        "UniMERNetImgDecode": {
+          "input_size": [
+            384,
+            384
+          ]
+        }
+      },
+      {
+        "UniMERNetTestTransform": null
+      },
+      {
+        "LatexImageFormat": null
+      },
+      {
+        "UniMERNetLabelEncode": {
+          "max_seq_len": 1024,
+          "rec_char_dict_path": "ppocr/utils/dict/unimernet_tokenizer"
+        }
+      },
+      {
+        "KeepKeys": {
+          "keep_keys": [
+            "image",
+            "label",
+            "attention_mask",
+            "filename"
+          ]
+        }
+      }
+    ]
+  },
+  "image_mean": 0.7931,
+  "image_std": 0.1738,
+  "pad_fill": 0
+}

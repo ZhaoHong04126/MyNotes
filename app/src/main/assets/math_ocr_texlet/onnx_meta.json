@@ -1,0 +1,44 @@
+{
+ "vocab_size": 732,
+ "bos": 0,
+ "eos": 2,
+ "pad": 1,
+ "layers": 2,
+ "heads": 16,
+ "head_dim": 24,
+ "encoder_seq": 144,
+ "max_positions": 1027,
+ "max_new_tokens": 1024,
+ "image_size": 384,
+ "inputs": {
+  "encoder": [
+   "pixel_values"
+  ],
+  "decoder": [
+   "input_ids",
+   "past_k_0",
+   "past_v_0",
+   "past_k_1",
+   "past_v_1",
+   "cross_k_0",
+   "cross_v_0",
+   "cross_k_1",
+   "cross_v_1"
+  ]
+ },
+ "outputs": {
+  "encoder": [
+   "cross_k_0",
+   "cross_v_0",
+   "cross_k_1",
+   "cross_v_1"
+  ],
+  "decoder": [
+   "logits",
+   "present_k_0",
+   "present_v_0",
+   "present_k_1",
+   "present_v_1"
+  ]
+ }
+}

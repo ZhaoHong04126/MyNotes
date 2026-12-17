@@ -45,6 +45,7 @@ import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 import com.example.mynotes.engine.ocr.HandwrittenTextRecognizer
 import com.example.mynotes.engine.ocr.LatexDrawableRenderer
+import com.example.mynotes.engine.ocr.MathRecognitionCandidate
 import com.example.mynotes.engine.ocr.OnnxMathRecognizer
 import com.example.mynotes.engine.ocr.StrokeBitmapRenderer
 import com.example.mynotes.engine.ocr.TextRecognitionLanguage
@@ -1430,6 +1431,7 @@ class EditorViewModel(
                 var finalConfidence = 0f
                 var finalUsedMock = false
                 var hasInlineMultiColor = false
+                var finalCandidates: List<MathRecognitionCandidate> = emptyList()
 
                 // If the formula has horizontally separable color runs (e.g. blue \int_a^b + black f(x,y)dy + blue dx),
                 // recognize each same-color cluster and emit exact \textcolor{#RRGGBB}{...} segments!
@@ -1500,6 +1502,7 @@ class EditorViewModel(
                         finalLatex = result.latex
                         finalConfidence = result.confidence
                         finalUsedMock = result.usedMockFallback
+                        finalCandidates = result.candidates
                     }
                 }
 
@@ -1526,6 +1529,7 @@ class EditorViewModel(
                         mathPreviewState = active.copy(
                             isLoading = false,
                             rawLatex = finalLatex,
+                            candidates = finalCandidates,
                             confidence = finalConfidence,
                             usedMockFallback = finalUsedMock,
                             hasInlineMultiColor = hasInlineMultiColor,
@@ -1560,6 +1564,19 @@ class EditorViewModel(
             state.copy(
                 mathPreviewState = preview.copy(
                     rawLatex = updatedLatex,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun selectMathPreviewCandidate(candidate: MathRecognitionCandidate) {
+        _uiState.update { state ->
+            val preview = state.mathPreviewState ?: return@update state
+            state.copy(
+                mathPreviewState = preview.copy(
+                    rawLatex = candidate.latex,
+                    confidence = candidate.confidence,
                     errorMessage = null,
                 ),
             )

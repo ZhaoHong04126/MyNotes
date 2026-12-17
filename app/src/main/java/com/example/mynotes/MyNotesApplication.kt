@@ -25,6 +25,7 @@ import com.example.mynotes.engine.ocr.DigitalInkTextRecognizer
 import com.example.mynotes.engine.ocr.HandwrittenTextRecognizer
 import com.example.mynotes.engine.ocr.OnnxMathRecognizer
 import com.example.mynotes.engine.ocr.Pix2TextOnnxMathRecognizer
+import com.example.mynotes.engine.ocr.TexletOnnxMathRecognizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,7 +68,10 @@ class MyNotesApplication : Application() {
     }
 
     val mathRecognizer: OnnxMathRecognizer by lazy {
-        Pix2TextOnnxMathRecognizer(context = this)
+        TexletOnnxMathRecognizer(
+            context = this,
+            fallbackRecognizer = Pix2TextOnnxMathRecognizer(context = this),
+        )
     }
 
     val textRecognizer: HandwrittenTextRecognizer by lazy {

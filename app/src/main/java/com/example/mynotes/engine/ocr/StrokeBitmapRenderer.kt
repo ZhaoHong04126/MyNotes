@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import androidx.core.graphics.withMatrix
 import androidx.ink.brush.Brush
+import androidx.ink.brush.StockBrushes
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import kotlin.math.max
@@ -25,21 +26,28 @@ data class RasterizedBitmapLayout(
 
 /**
  * Renders selected vector `androidx.ink.strokes.Stroke` objects onto a clean, high-contrast
- * black-on-white off-screen [Bitmap] tailored for offline Pix2Text Math OCR inference.
+ * black-on-white off-screen [Bitmap] tailored for offline handwritten Math OCR inference.
  */
 object StrokeBitmapRenderer {
-    const val DEFAULT_PADDING_PX = 24f
+    const val DEFAULT_PADDING_PX = 16f
     const val MIN_OUTPUT_HEIGHT_PX = 128
     const val MAX_OUTPUT_HEIGHT_PX = 256
     const val TARGET_OUTPUT_HEIGHT_PX = 192
     const val MAX_OUTPUT_WIDTH_PX = 1024
 
+    // Clamped rendered stroke thickness (in output bitmap pixels) so hairline pen tapers don't
+    // disappear on downsampling and thick brush/marker strokes don't fuse small characters.
+    const val MIN_RENDERED_STROKE_PX = 3.2f
+    const val MAX_RENDERED_STROKE_PX = 6.8f
+
     /**
      * Renders ONLY [selectedStrokes] onto an `ARGB_8888` [Bitmap]:
-     * - Computes the tight union [RectF] bounding box of [selectedStrokes]
-     * - Adds a generous `24px` white margin on all sides
+     * - Drops background highlighter strokes when pen strokes are also present
+     * - Computes the tight union [RectF] bounding box of the math strokes
+     * - Adds a clean white margin on all sides
      * - Scales proportionally so output height falls cleanly within `[128px, 256px]`
-     * - Forces all strokes to solid `Color.BLACK` over solid `Color.WHITE` regardless of ink color
+     * - Normalizes all strokes to solid `Color.BLACK` using uniform `StockBrushes.marker()`
+     *   with clamped thickness so pressure/calligraphy/pencil variations don't hurt OCR
      *
      * Returns `null` if [selectedStrokes] is empty or has no measurable bounds.
      */
@@ -49,7 +57,12 @@ object StrokeBitmapRenderer {
     ): Bitmap? {
         if (selectedStrokes.isEmpty()) return null
 
-        val bounds = computeUnionRectF(selectedStrokes) ?: return null
+        // Exclude translucent highlighters if regular pen strokes are present so highlighted
+        // formulas aren't obliterated into solid black bars.
+        val penStrokes = selectedStrokes.filterNot { it.brush.family == StockBrushes.highlighter() }
+        val strokesToRender = if (penStrokes.isNotEmpty()) penStrokes else selectedStrokes
+
+        val bounds = computeUnionRectF(strokesToRender) ?: return null
         val contentWidth = bounds.width().coerceAtLeast(1f)
         val contentHeight = bounds.height().coerceAtLeast(1f)
 
@@ -74,12 +87,17 @@ object StrokeBitmapRenderer {
         }
 
         val renderer = CanvasStrokeRenderer.create()
+        val markerFamily = StockBrushes.marker()
         canvas.withMatrix(strokeToBitmapMatrix) {
-            for (stroke in selectedStrokes) {
+            for (stroke in strokesToRender) {
+                val normalizedWorldSize = computeNormalizedStrokeWorldSize(
+                    originalWorldSize = stroke.brush.size,
+                    renderScale = layout.scale,
+                )
                 val highContrastBrush = Brush.createWithColorIntArgb(
-                    family = stroke.brush.family,
+                    family = markerFamily,
                     colorIntArgb = Color.BLACK,
-                    size = stroke.brush.size,
+                    size = normalizedWorldSize,
                     epsilon = stroke.brush.epsilon,
                 )
                 val blackStroke = Stroke(brush = highContrastBrush, inputs = stroke.inputs)
@@ -88,6 +106,20 @@ object StrokeBitmapRenderer {
         }
 
         return bitmap
+    }
+
+    /**
+     * Clamps a stroke's world width so its final pixel width on the rasterized OCR bitmap stays
+     * within `[MIN_RENDERED_STROKE_PX, MAX_RENDERED_STROKE_PX]`.
+     */
+    internal fun computeNormalizedStrokeWorldSize(
+        originalWorldSize: Float,
+        renderScale: Float,
+    ): Float {
+        val safeScale = renderScale.coerceAtLeast(0.05f)
+        val renderedPx = (originalWorldSize * safeScale)
+            .coerceIn(MIN_RENDERED_STROKE_PX, MAX_RENDERED_STROKE_PX)
+        return (renderedPx / safeScale).coerceAtLeast(0.5f)
     }
 
     /**

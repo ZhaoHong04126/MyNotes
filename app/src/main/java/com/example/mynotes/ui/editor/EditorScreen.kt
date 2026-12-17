@@ -409,6 +409,7 @@ fun EditorScreen(
                             previewState = mathPreview,
                             onLatexChange = viewModel::updateMathPreviewLatex,
                             onSelectColor = viewModel::updateMathPreviewColor,
+                            onSelectCandidate = viewModel::selectMathPreviewCandidate,
                             onReplace = viewModel::confirmMathPreviewReplace,
                             onKeepBoth = viewModel::confirmMathPreviewKeepBoth,
                             onCancel = viewModel::dismissMathPreview,

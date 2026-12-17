@@ -1,0 +1,78 @@
+{
+  "vocab_size": 732,
+  "bos_token_id": 0,
+  "pad_token_id": 1,
+  "eos_token_id": 2,
+  "unk_token_id": 3,
+  "d_model": 384,
+  "decoder_layers": 2,
+  "decoder_attention_heads": 16,
+  "decoder_ffn_dim": 1536,
+  "max_positions": 1027,
+  "scale_embedding": true,
+  "dropout": 0.1,
+  "attention_dropout": 0.0,
+  "activation_dropout": 0.0,
+  "use_parallel": false,
+  "parallel_step": 3,
+  "encoder_hidden_size": 2048,
+  "image_size": 384,
+  "hgnet": {
+    "stem_channels": [
+      3,
+      32,
+      48
+    ],
+    "stage_in_channels": [
+      48,
+      128,
+      512,
+      1024
+    ],
+    "stage_mid_channels": [
+      48,
+      96,
+      192,
+      384
+    ],
+    "stage_out_channels": [
+      128,
+      512,
+      1024,
+      2048
+    ],
+    "stage_num_blocks": [
+      1,
+      1,
+      3,
+      1
+    ],
+    "stage_downsample": [
+      false,
+      true,
+      true,
+      true
+    ],
+    "stage_light_block": [
+      false,
+      false,
+      true,
+      true
+    ],
+    "stage_kernel_size": [
+      3,
+      3,
+      5,
+      5
+    ],
+    "stage_numb_of_layers": [
+      6,
+      6,
+      6,
+      6
+    ],
+    "use_learnable_affine_block": false,
+    "hidden_act": "relu"
+  },
+  "max_new_tokens": 1024
+}
