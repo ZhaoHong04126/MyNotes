@@ -13,7 +13,7 @@
   - 嚴格過濾 `MotionEvent`：僅允許 `TOOL_TYPE_STYLUS`（與 `TOOL_TYPE_ERASER`）繪製／擦除／套索，`TOOL_TYPE_FINGER` 專責 2D 平移與以雙指中心點為錨點的縮放。
   - 按住 S Pen 側鍵（`BUTTON_STYLUS_PRIMARY`）即時切換為筆畫橡皮擦，放開自動復原原筆刷。
   - **S Pen 懸浮功能提示**：S Pen 筆尖移至標題列或書寫工具列任一按鈕上方時，即時於下方顯示中文功能名稱（亦支援手指長按顯示）。
-  - **沉浸式滿版書寫體驗（Immersive Sticky Mode）**：透過 `WindowInsetsControllerCompat` 自動隱藏底部 Android 系統導覽列與 Samsung One UI 工作列（由底緣上滑可短暫喚出），讓畫布與側邊欄完整延伸至螢幕最底端。
+  - **沉浸式滿版書寫、全螢幕檢視、閱讀模式與簡報雷射游標（`LaserPointerOverlay` & `LaserPointerPopover`）**：透過 `WindowInsetsControllerCompat` 自動隱藏底部導覽列與工作列；編輯器支援一鍵切換 **全螢幕** 與 **閱讀模式**（隱藏書寫工具列並鎖定畫布／公式／文字編輯防誤觸）。閱讀模式內建 Samsung Notes 風格 **雷射游標**，提供 **實心光束／中空光束／雷射光點** 與 **流動彩虹／6 色單色**（`SharedPreferences` 持久化），軌跡錨定文件世界座標並於提筆後平滑淡出，同時保留雙指縮放與防手掌誤觸。
 - **平板雙欄書架、第一頁即時預覽與巢狀資料夾／最愛／書籤／垃圾桶管理（`HomeScreen`）**
   - 採用 GoodNotes／Samsung Notes 風格可收合 `220.dp` 左側導覽側邊欄（`HomeNavigationSidebar`），整合「所有筆記」、「已加星號」、「書籤頁面」（跨筆記本一鍵跳轉至對應頁碼）、**支援巢狀子資料夾樹狀展開／收合**的自訂科目「資料夾分類」（含色標、遞迴計數、右欄麵包屑導覽與 `SubfolderGridCard`）及底部「最近刪除」軟刪除垃圾桶（支援還原、永久刪除與清空垃圾桶）。
   - **第一頁即時內容預覽（`NotebookThumbnailManager`）**：每張筆記本卡片直接呈現第 1 頁的乾淨紙張範本／PDF、手寫筆跡、LaTeX 公式與印刷體文字區塊預覽（`400 × 566 px` 磁碟 PNG 原子快取＋20 MB 記憶體快取，編輯返回即時更新，舊筆記本自動背景補產）。
@@ -67,19 +67,19 @@
 ```text
 app/src/main/java/com/example/mynotes/
 ├── data/
-│   ├── local/          # AppDatabase (Room v4)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)、TextBlockFileStorage (.text.json)、NotebookThumbnailManager、PenPreferences、StrokeThicknessPreferences、InkColorPalettePreferences、EraserPreferences、HighlighterPreferences
+│   ├── local/          # AppDatabase (Room v4)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)、TextBlockFileStorage (.text.json)、NotebookThumbnailManager、PenPreferences、StrokeThicknessPreferences、InkColorPalettePreferences、EraserPreferences、HighlighterPreferences、LaserPointerPreferences
 │   └── repository/     # NotebookRepositoryImpl（協調 Room 交易與檔案原子存取）
 ├── domain/
 │   └── model/          # 領域模型（Folder、Notebook、NotePage、BookmarkedPageSummary、PageTemplate、MathBlock、TextBlock / ColoredTextSpan、RichTextMathBlock / InlineMathContentParser、ToolType）
 ├── engine/
-│   ├── ink/            # InkToolManager、PenStyle、StrokeEraser、InkEraserEngine、StraightLineHighlighter、LassoSelectionManager、SelectionResizeTransform、StrokeColorAnalyzer、StrokeClipboard / BlockClipboardStore、PageStrokeClipper、UndoRedoManager、CanvasViewportTransform、DocumentLayout、PageTemplateRenderer、PageThumbnailRenderer / PageThumbnailCache
+│   ├── ink/            # InkToolManager、PenStyle、StrokeEraser、InkEraserEngine、StraightLineHighlighter、LaserPointer、LassoSelectionManager、SelectionResizeTransform、StrokeColorAnalyzer、StrokeClipboard / BlockClipboardStore、PageStrokeClipper、UndoRedoManager、CanvasViewportTransform、DocumentLayout、PageTemplateRenderer、PageThumbnailRenderer / PageThumbnailCache
 │   ├── ocr/            # StrokeBitmapRenderer、TexletOnnxMathRecognizer、TexletImagePreprocessor、TexletAtomTokenizer、MathImagePreprocessor、Pix2TextOnnxMathRecognizer、ByteLevelBpeTokenizer、MathLatexPostProcessor、LatexDrawableRenderer、MockMathRecognizer、DigitalInkTextRecognizer、MixedContentSegmenter
 │   └── pdf/            # PdfEngineContract（Phase 5 原生 PDF 匯入與匯出）
 └── ui/
     ├── theme/          # Material 3 色彩與字體主題
     ├── components/     # 共用視覺化元件（PageTemplatePickerDialog、PageTemplatePreviewStrip、PageTemplatePreviewCard）
     ├── home/           # 平板雙欄書架主畫面（HomeScreen、HomeNavigationSidebar、HomeViewModel）
-    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LassoStylePopover、BlockFloatingActionBar、SelectionCornerHandlesOverlay、MathConversionPreviewCard、TextConversionPreviewCard、MixedConversionPreviewCard、MathBlockOverlay、TextBlockOverlay、InlineMathTextView、TextBlockSizeEstimator）
+    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LaserPointerOverlay、LaserPointerPopover、LassoStylePopover、BlockFloatingActionBar、SelectionCornerHandlesOverlay、MathConversionPreviewCard、TextConversionPreviewCard、MixedConversionPreviewCard、MathBlockOverlay、TextBlockOverlay、InlineMathTextView、TextBlockSizeEstimator）
     └── MyNotesApp.kt   # Compose Navigation（Home <-> Editor）
 ```
 

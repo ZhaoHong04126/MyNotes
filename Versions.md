@@ -4,6 +4,25 @@
 
 ---
 
+## v0.27.0 — 2026-12-17 (`343bfc1`)
+**閱讀模式、全螢幕檢視與簡報雷射游標工具（三款發光樣式＋彩虹／單色模式）**
+
+### 新增
+- **閱讀模式（Reading Mode）與全螢幕模式（Fullscreen Mode）（`EditorScreen.kt`、`EditorUiState.kt`、`EditorViewModel.kt`）**：
+  - 於編輯器頂部標題列新增 **`開啟／關閉 [閱讀模式]`** 與 **`全螢幕`** 切換按鈕；全螢幕時自動隱藏標題列與系統狀態列／導覽列，並於右上角顯示懸浮控制（**離開全螢幕**，閱讀模式全螢幕下同步整合雷射游標切換），亦支援系統返回鍵一鍵退出全螢幕。
+  - 進入閱讀模式自動隱藏書寫工具列、清除現有選取並立即存檔，同時鎖定 `InkCanvasContainer`、`MathBlockOverlay` 與 `TextBlockOverlay` 的繪製與區塊編輯輸入（並停用 S Pen 側鍵暫時橡皮擦），讓閱讀、雙指縮放捲動與簡報零誤觸。
+- **簡報雷射游標引擎、動態發光圖層與設定視窗（`LaserPointer.kt`、`LaserPointerOverlay.kt`、`LaserPointerPopover.kt`、`LaserPointerPreferences.kt`）**：
+  - 閱讀模式中提供 `LaserPointerToolButton`（`LaserPointerToolbarIcon` 動態反映彩虹／單色配色；點擊啟用並開啟設定視窗、再次點擊關閉、長按開啟設定卡）。
+  - 支援 **三款光束樣式**（`實心光束`、`中空光束`（預設）、`雷射光點`）與 **兩種色彩模式**（流動霓虹 `彩虹`（預設）與 6 款 `單色` 預設：雷射紅／霓虹橘／螢光黃／雷射綠／冰藍／霓虹紫），透過 `SharedPreferencesLaserPointerSettingsStore` 跨重啟持久化。
+  - `LaserPointerOverlay` 將雷射軌跡錨定於文件世界座標（縮放與捲動時光束緊貼頁面內容），以 `withFrameNanos` 依需執行 60/120fps 淡出動畫（閒置時 0% CPU 耗用；光束提筆後維持 `4.6 s` 並於 `5 s` 內平滑淡出，光點於 `360 ms` 淡出）；支援 S Pen、滑鼠與單指雷射指示，同時保留防手掌誤觸與雙指縮放平移。
+- **單元測試擴充**：
+  - 新增 `LaserPointerTest`，驗證雷射游標預設設定、提筆延遲淡出曲線與過期裁剪、世界座標取樣間距、彩虹 HSV 配色數學與偏好持久化。
+
+### 變更
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.27.0`**。
+
+---
+
 ## v0.26.0 — 2026-12-17 (`17eb064`)
 **文字與混合公式區塊緊密尺寸估算器與即時實測邊界同步**
 
