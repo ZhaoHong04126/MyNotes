@@ -22,6 +22,7 @@ import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 import com.example.mynotes.engine.ocr.MathRecognitionCandidate
+import com.example.mynotes.engine.ocr.MixedSegmentKind
 import com.example.mynotes.engine.ocr.TextRecognitionLanguage
 import kotlin.math.roundToInt
 
@@ -80,6 +81,54 @@ data class TextPreviewState(
 )
 
 /**
+ * Single horizontally segmented cluster inside [MixedPreviewState], allowing one-tap toggle
+ * between [MixedSegmentKind.TEXT] and [MixedSegmentKind.MATH] directly in the preview card.
+ */
+data class MixedSegmentPreview(
+    val strokeIndices: List<Int>,
+    val kind: MixedSegmentKind,
+    val recognizedValue: String,
+    val colorArgb: Int,
+    val lineIndex: Int,
+    val gapBeforeWorld: Float,
+    val isReRecognizing: Boolean = false,
+)
+
+/**
+ * Transient non-destructive preview state shown beside lasso-selected mixed text + inline math
+ * strokes before the user confirms replacing the ink, keeping both, or cancelling.
+ */
+data class MixedPreviewState(
+    val pageId: String,
+    val selectedStrokeIndices: Set<Int>,
+    val targetBounds: WorldBounds,
+    val resolvedColorArgb: Int,
+    val detectedColors: List<Int> = emptyList(),
+    val colorSpans: List<ColoredTextSpan> = emptyList(),
+    val estimatedFontSize: Float,
+    val isLoading: Boolean = true,
+    val content: String = "",
+    val segments: List<MixedSegmentPreview> = emptyList(),
+    val language: TextRecognitionLanguage = TextRecognitionLanguage.AUTO,
+    val errorMessage: String? = null,
+)
+
+enum class SelectedBlockKind {
+    MATH,
+    TEXT,
+}
+
+/**
+ * Identifies a tapped/selected [MathBlock] or [TextBlock] currently showing its floating
+ * action bar (Cut, Copy, Paste, Edit, Style, Delete, More).
+ */
+data class SelectedBlockRef(
+    val pageId: String,
+    val blockId: String,
+    val kind: SelectedBlockKind,
+)
+
+/**
  * Immutable UI state for the continuous vertical multi-page note editor, collapsible 2-column
  * thumbnail sidebar, Lasso selection, offline Math OCR, and offline Handwritten Text Recognition.
  */
@@ -100,17 +149,22 @@ data class EditorUiState(
     val selectedPageIds: Set<String> = emptySet(),
     val isBookmarkFilterActive: Boolean = false,
 
-    // Lasso, Clipboard, Math OCR & Text OCR state (in page-local coordinates of selectionPageId)
+    // Lasso, Block Selection, Clipboard, Math OCR & Text OCR state (in page-local coordinates of selectionPageId)
     val selectionPageId: String? = null,
     val selectedStrokeIndices: Set<Int> = emptySet(),
+    val selectedMathBlockIds: Set<String> = emptySet(),
+    val selectedTextBlockIds: Set<String> = emptySet(),
     val selectionBoundsLocal: WorldBounds? = null,
-    val hasClipboardStrokes: Boolean = StrokeClipboardStore.hasContent,
+    val selectedBlock: SelectedBlockRef? = null,
+    val hasClipboardStrokes: Boolean = StrokeClipboardStore.hasAnyContent,
     val pasteAnchorPageId: String? = null,
     val pasteAnchorLocal: WorldPoint? = null,
     val isRecognizingMath: Boolean = false,
     val mathPreviewState: MathPreviewState? = null,
     val isRecognizingText: Boolean = false,
     val textPreviewState: TextPreviewState? = null,
+    val isRecognizingMixed: Boolean = false,
+    val mixedPreviewState: MixedPreviewState? = null,
     val textRecognitionLanguage: TextRecognitionLanguage = TextRecognitionLanguage.AUTO,
     val statusMessage: String? = null,
 
@@ -161,7 +215,62 @@ data class EditorUiState(
         get() = if (isTempEraserActive) ToolType.ERASER else selectedTool
 
     val hasSelection: Boolean
-        get() = selectionPageId != null && selectedStrokeIndices.isNotEmpty() && selectionBoundsLocal != null
+        get() = selectionPageId != null &&
+            selectionBoundsLocal != null &&
+            (selectedStrokeIndices.isNotEmpty() || selectedMathBlockIds.isNotEmpty() || selectedTextBlockIds.isNotEmpty())
+
+    val hasSelectedStrokes: Boolean
+        get() = selectedStrokeIndices.isNotEmpty()
+
+    val selectedMathBlocksInLasso: List<MathBlock>
+        get() {
+            val pageId = selectionPageId ?: return emptyList()
+            if (selectedMathBlockIds.isEmpty()) return emptyList()
+            return mathBlocksByPageId[pageId].orEmpty().filter { it.id in selectedMathBlockIds }
+        }
+
+    val selectedTextBlocksInLasso: List<TextBlock>
+        get() {
+            val pageId = selectionPageId ?: return emptyList()
+            if (selectedTextBlockIds.isEmpty()) return emptyList()
+            return textBlocksByPageId[pageId].orEmpty().filter { it.id in selectedTextBlockIds }
+        }
+
+    val singleLassoSelectedBlockRef: SelectedBlockRef?
+        get() {
+            val pageId = selectionPageId ?: return null
+            if (selectedStrokeIndices.isNotEmpty()) return null
+            return when {
+                selectedMathBlockIds.size == 1 && selectedTextBlockIds.isEmpty() -> SelectedBlockRef(
+                    pageId = pageId,
+                    blockId = selectedMathBlockIds.first(),
+                    kind = SelectedBlockKind.MATH,
+                )
+                selectedTextBlockIds.size == 1 && selectedMathBlockIds.isEmpty() -> SelectedBlockRef(
+                    pageId = pageId,
+                    blockId = selectedTextBlockIds.first(),
+                    kind = SelectedBlockKind.TEXT,
+                )
+                else -> null
+            }
+        }
+
+    val selectedMathBlock: MathBlock?
+        get() {
+            val ref = selectedBlock ?: return null
+            if (ref.kind != SelectedBlockKind.MATH) return null
+            return mathBlocksByPageId[ref.pageId]?.firstOrNull { it.id == ref.blockId }
+        }
+
+    val selectedTextBlock: TextBlock?
+        get() {
+            val ref = selectedBlock ?: return null
+            if (ref.kind != SelectedBlockKind.TEXT) return null
+            return textBlocksByPageId[ref.pageId]?.firstOrNull { it.id == ref.blockId }
+        }
+
+    val hasSelectedBlock: Boolean
+        get() = selectedMathBlock != null || selectedTextBlock != null
 
     val hasPasteAnchor: Boolean
         get() = hasClipboardStrokes && pasteAnchorPageId != null && pasteAnchorLocal != null
@@ -198,10 +307,10 @@ data class EditorUiState(
         }
 
     val isRecognizingAny: Boolean
-        get() = isRecognizingMath || isRecognizingText
+        get() = isRecognizingMath || isRecognizingText || isRecognizingMixed
 
     val hasConversionPreview: Boolean
-        get() = mathPreviewState != null || textPreviewState != null
+        get() = mathPreviewState != null || textPreviewState != null || mixedPreviewState != null
 
     val currentPageHasContent: Boolean
         get() {

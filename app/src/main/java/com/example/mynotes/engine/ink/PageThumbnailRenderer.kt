@@ -16,6 +16,8 @@ import android.util.LruCache
 import androidx.core.graphics.withMatrix
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.InlineContentSegment
+import com.example.mynotes.domain.model.InlineMathContentParser
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
@@ -167,21 +169,36 @@ class PageThumbnailCache(
                 canvas.restore()
             }
 
-            // 4. Printed TextBlocks rendered at relative page coordinates
+            // 4. Printed TextBlocks & Mixed RichTextMathBlocks rendered at relative page coordinates
             if (textBlocks.isNotEmpty()) {
                 val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     isSubpixelText = true
                 }
                 for (block in textBlocks) {
                     if (block.text.isBlank()) continue
-                    textPaint.color = block.color
-                    textPaint.textSize = (block.fontSize * scale).coerceAtLeast(6f)
+                    val scaledFontPx = (block.fontSize * scale).coerceAtLeast(6f)
                     val left = block.x * scale
                     val top = block.y * scale
                     val maxWidthPx = ((DocumentLayout.PAGE_WIDTH_WORLD - block.x)
                         .coerceAtLeast(block.width) * scale)
                         .toInt()
                         .coerceAtLeast(16)
+
+                    if (InlineMathContentParser.containsInlineMath(block.text)) {
+                        drawInlineMathTextBlockOnCanvas(
+                            canvas = canvas,
+                            block = block,
+                            left = left,
+                            top = top,
+                            maxWidthPx = maxWidthPx.toFloat(),
+                            fontSizePx = scaledFontPx,
+                            textPaint = textPaint,
+                        )
+                        continue
+                    }
+
+                    textPaint.color = block.color
+                    textPaint.textSize = scaledFontPx
                     val styledText: CharSequence = if (block.colorSpans.isEmpty()) {
                         block.text
                     } else {
@@ -214,6 +231,114 @@ class PageThumbnailCache(
             }
 
             return bitmap
+        }
+
+        private fun drawInlineMathTextBlockOnCanvas(
+            canvas: Canvas,
+            block: TextBlock,
+            left: Float,
+            top: Float,
+            maxWidthPx: Float,
+            fontSizePx: Float,
+            textPaint: TextPaint,
+        ) {
+            val lines = InlineMathContentParser.parseLines(block.text)
+            if (lines.isEmpty()) return
+
+            textPaint.textSize = fontSizePx
+            val fontMetrics = textPaint.fontMetrics
+            val textRowHeight = (fontMetrics.descent - fontMetrics.ascent).coerceAtLeast(fontSizePx)
+            val renderMathSizePx = (fontSizePx * 3f).coerceIn(48f, 128f)
+            val mathOpticalScale = (fontSizePx * 1.06f) / renderMathSizePx
+
+            var cursorY = top
+            for (lineSegments in lines) {
+                if (lineSegments.isEmpty()) {
+                    cursorY += textRowHeight * 1.2f
+                    continue
+                }
+                // Measure line items so text and inline LaTeX align cleanly on the vertical center
+                data class MeasuredItem(
+                    val segment: InlineContentSegment,
+                    val colorArgb: Int,
+                    val widthPx: Float,
+                    val heightPx: Float,
+                    val drawable: ru.noties.jlatexmath.JLatexMathDrawable? = null,
+                )
+
+                val measured = lineSegments.map { seg ->
+                    val segColor = InlineMathContentParser.resolveSegmentColorArgb(
+                        segment = seg,
+                        defaultColorArgb = block.color,
+                        colorSpans = block.colorSpans,
+                    )
+                    when (seg) {
+                        is InlineContentSegment.Text -> {
+                            val w = textPaint.measureText(seg.text)
+                            MeasuredItem(seg, segColor, w, textRowHeight)
+                        }
+                        is InlineContentSegment.Math -> {
+                            val d = LatexDrawableRenderer.createDrawable(
+                                latex = seg.latex,
+                                textSizePx = renderMathSizePx,
+                                colorArgb = segColor,
+                                paddingPx = 2,
+                                backgroundColorArgb = Color.TRANSPARENT,
+                            )
+                            if (d != null) {
+                                val w = d.intrinsicWidth.coerceAtLeast(1) * mathOpticalScale
+                                val h = d.intrinsicHeight.coerceAtLeast(1) * mathOpticalScale
+                                MeasuredItem(seg, segColor, w, h, d)
+                            } else {
+                                val fallback = "$${seg.latex}$"
+                                MeasuredItem(seg, segColor, textPaint.measureText(fallback), textRowHeight)
+                            }
+                        }
+                    }
+                }
+
+                val rowHeight = measured.maxOfOrNull { it.heightPx }?.coerceAtLeast(textRowHeight) ?: textRowHeight
+                var cursorX = left
+                val maxRight = left + maxWidthPx
+
+                for (item in measured) {
+                    if (cursorX > left && cursorX + item.widthPx > maxRight) {
+                        cursorY += rowHeight * 1.18f
+                        cursorX = left
+                    }
+                    when (val seg = item.segment) {
+                        is InlineContentSegment.Text -> {
+                            textPaint.color = item.colorArgb
+                            val baselineY = cursorY + (rowHeight - textRowHeight) * 0.5f - fontMetrics.ascent
+                            canvas.drawText(seg.text, cursorX, baselineY, textPaint)
+                        }
+                        is InlineContentSegment.Math -> {
+                            val drawable = item.drawable
+                            if (drawable != null) {
+                                val drawTop = cursorY + (rowHeight - item.heightPx) * 0.5f
+                                canvas.save()
+                                canvas.translate(cursorX, drawTop)
+                                canvas.scale(mathOpticalScale, mathOpticalScale)
+                                drawable.setBounds(
+                                    0,
+                                    0,
+                                    drawable.intrinsicWidth.coerceAtLeast(1),
+                                    drawable.intrinsicHeight.coerceAtLeast(1),
+                                )
+                                drawable.draw(canvas)
+                                canvas.restore()
+                            } else {
+                                textPaint.color = item.colorArgb
+                                val baselineY = cursorY + (rowHeight - textRowHeight) * 0.5f - fontMetrics.ascent
+                                canvas.drawText("$${seg.latex}$", cursorX, baselineY, textPaint)
+                            }
+                        }
+                    }
+                    cursorX += item.widthPx
+                }
+
+                cursorY += rowHeight * 1.18f
+            }
         }
     }
 }

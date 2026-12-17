@@ -45,6 +45,7 @@ import com.example.mynotes.engine.ink.PageStrokeClipper
 import com.example.mynotes.engine.ink.StraightLineHighlighter
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 import com.example.mynotes.engine.ink.PageTemplateRenderer.drawPageTemplate
+import com.example.mynotes.engine.ink.ResizePreviewTransform
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 import kotlin.math.hypot
@@ -65,6 +66,7 @@ fun InkCanvasContainer(
     selectionPageId: String?,
     selectedStrokeIndices: Set<Int>,
     selectionBoundsLocal: WorldBounds?,
+    selectionResizePreview: ResizePreviewTransform? = null,
     activeTool: ToolType,
     activeBrush: Brush,
     eraserRadiusWorld: Float,
@@ -81,6 +83,7 @@ fun InkCanvasContainer(
     onLassoCompleted: (pageId: String, List<WorldPoint>) -> Unit,
     onLassoEmptyTap: (pageId: String, WorldPoint) -> Unit,
     onClearSelection: () -> Unit,
+    onFingerTapPage: (pageId: String, WorldPoint) -> Unit = { _, _ -> },
     onSelectionDragPreview: (dxLocal: Float, dyLocal: Float) -> Unit,
     onMoveSelectedStrokes: (dxLocal: Float, dyLocal: Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -99,6 +102,7 @@ fun InkCanvasContainer(
     val latestOnLassoCompleted by rememberUpdatedState(onLassoCompleted)
     val latestOnLassoEmptyTap by rememberUpdatedState(onLassoEmptyTap)
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
+    val latestOnFingerTapPage by rememberUpdatedState(onFingerTapPage)
     val latestOnSelectionDragPreview by rememberUpdatedState(onSelectionDragPreview)
     val latestOnMoveSelected by rememberUpdatedState(onMoveSelectedStrokes)
     val hostViewRef = remember { arrayOfNulls<InkCanvasHostView>(1) }
@@ -187,7 +191,23 @@ fun InkCanvasContainer(
                                         latestOnSelectionDragPreview(0f, 0f)
                                     } else if (!sawMultiTouch && totalDragDist < touchSlop && downPos != null) {
                                         if (!downWasInsideSelection) {
-                                            latestOnClearSelection()
+                                            val vp = latestViewport
+                                            val worldTap = vp.screenToWorld(downPos.x, downPos.y)
+                                            val hitPageIdx = DocumentLayout.pageIndexForWorldY(
+                                                worldY = worldTap.y,
+                                                pageCount = latestPages.size,
+                                            )
+                                            val hitPage = latestPages.getOrNull(hitPageIdx)
+                                            if (hitPage != null) {
+                                                val localTap = DocumentLayout.worldToPageLocal(
+                                                    worldX = worldTap.x,
+                                                    worldY = worldTap.y,
+                                                    pageIndex = hitPageIdx,
+                                                )
+                                                latestOnFingerTapPage(hitPage.id, localTap)
+                                            } else {
+                                                latestOnClearSelection()
+                                            }
                                         }
                                     }
                                 }
@@ -293,6 +313,7 @@ fun InkCanvasContainer(
                     selectionPageId = selectionPageId,
                     selectedStrokeIndices = selectedStrokeIndices,
                     selectionBoundsLocal = selectionBoundsLocal,
+                    selectionResizePreview = selectionResizePreview,
                     selectedTool = activeTool,
                     brush = activeBrush,
                     eraserRadiusWorld = eraserRadiusWorld,
@@ -496,6 +517,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         selectionPageId: String?,
         selectedStrokeIndices: Set<Int>,
         selectionBoundsLocal: WorldBounds?,
+        selectionResizePreview: ResizePreviewTransform?,
         selectedTool: ToolType,
         brush: Brush,
         eraserRadiusWorld: Float,
@@ -512,6 +534,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         currentViewport = viewport
         currentSelectionPageId = selectionPageId
         currentSelectionBoundsLocal = selectionBoundsLocal
+        finishedStrokesView.updateSelectionResizePreview(selectionResizePreview)
 
         finishedStrokesView.setDocumentState(
             pages = pages,

@@ -4,6 +4,8 @@ import androidx.ink.brush.Brush
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
+import com.example.mynotes.domain.model.MathBlock
+import com.example.mynotes.domain.model.TextBlock
 import kotlin.math.max
 import kotlin.math.min
 
@@ -135,6 +137,195 @@ object LassoSelectionManager {
     }
 
     /**
+     * Returns the IDs of [mathBlocks] touched or enclosed by the closed [polygon] in page-local coordinates.
+     */
+    fun findSelectedMathBlockIds(
+        mathBlocks: List<MathBlock>,
+        polygon: List<WorldPoint>,
+    ): Set<String> {
+        if (mathBlocks.isEmpty() || polygon.size < 3) return emptySet()
+        val selected = LinkedHashSet<String>()
+        for (block in mathBlocks) {
+            val bounds = WorldBounds(
+                left = block.x,
+                top = block.y,
+                right = block.x + block.width.coerceAtLeast(1f),
+                bottom = block.y + block.height.coerceAtLeast(1f),
+            )
+            if (isBoundsInLasso(bounds, polygon)) {
+                selected.add(block.id)
+            }
+        }
+        return selected
+    }
+
+    /**
+     * Returns the IDs of [textBlocks] touched or enclosed by the closed [polygon] in page-local coordinates.
+     */
+    fun findSelectedTextBlockIds(
+        textBlocks: List<TextBlock>,
+        polygon: List<WorldPoint>,
+    ): Set<String> {
+        if (textBlocks.isEmpty() || polygon.size < 3) return emptySet()
+        val selected = LinkedHashSet<String>()
+        for (block in textBlocks) {
+            val bounds = WorldBounds(
+                left = block.x,
+                top = block.y,
+                right = block.x + block.width.coerceAtLeast(1f),
+                bottom = block.y + block.height.coerceAtLeast(1f),
+            )
+            if (isBoundsInLasso(bounds, polygon)) {
+                selected.add(block.id)
+            }
+        }
+        return selected
+    }
+
+    /**
+     * Computes the tight union [WorldBounds] covering all selected strokes, math blocks, and text blocks.
+     */
+    fun computeCombinedUnionBounds(
+        strokes: List<Stroke>,
+        selectedStrokeIndices: Set<Int>,
+        mathBlocks: List<MathBlock>,
+        selectedMathBlockIds: Set<String>,
+        textBlocks: List<TextBlock>,
+        selectedTextBlockIds: Set<String>,
+    ): WorldBounds? {
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        var foundAny = false
+
+        val strokeBounds = computeUnionBounds(strokes, selectedStrokeIndices)
+        if (strokeBounds != null) {
+            minX = min(minX, strokeBounds.left)
+            minY = min(minY, strokeBounds.top)
+            maxX = max(maxX, strokeBounds.right)
+            maxY = max(maxY, strokeBounds.bottom)
+            foundAny = true
+        }
+
+        if (selectedMathBlockIds.isNotEmpty()) {
+            for (block in mathBlocks) {
+                if (block.id !in selectedMathBlockIds) continue
+                minX = min(minX, block.x)
+                minY = min(minY, block.y)
+                maxX = max(maxX, block.x + block.width.coerceAtLeast(1f))
+                maxY = max(maxY, block.y + block.height.coerceAtLeast(1f))
+                foundAny = true
+            }
+        }
+
+        if (selectedTextBlockIds.isNotEmpty()) {
+            for (block in textBlocks) {
+                if (block.id !in selectedTextBlockIds) continue
+                minX = min(minX, block.x)
+                minY = min(minY, block.y)
+                maxX = max(maxX, block.x + block.width.coerceAtLeast(1f))
+                maxY = max(maxY, block.y + block.height.coerceAtLeast(1f))
+                foundAny = true
+            }
+        }
+
+        return if (foundAny) WorldBounds(minX, minY, maxX, maxY) else null
+    }
+
+    /**
+     * Returns true if [bounds] overlaps or is enclosed by the closed [polygon]:
+     * - Center, any corner, or any edge midpoint of [bounds] lies inside [polygon], OR
+     * - Any vertex of [polygon] lies inside [bounds], OR
+     * - Any edge of [polygon] intersects an edge of [bounds].
+     */
+    fun isBoundsInLasso(bounds: WorldBounds, polygon: List<WorldPoint>): Boolean {
+        if (polygon.size < 3) return false
+
+        var polyMinX = Float.POSITIVE_INFINITY
+        var polyMinY = Float.POSITIVE_INFINITY
+        var polyMaxX = Float.NEGATIVE_INFINITY
+        var polyMaxY = Float.NEGATIVE_INFINITY
+        for (p in polygon) {
+            polyMinX = min(polyMinX, p.x)
+            polyMinY = min(polyMinY, p.y)
+            polyMaxX = max(polyMaxX, p.x)
+            polyMaxY = max(polyMaxY, p.y)
+        }
+        if (bounds.right < polyMinX || bounds.left > polyMaxX || bounds.bottom < polyMinY || bounds.top > polyMaxY) {
+            return false
+        }
+
+        val cx = (bounds.left + bounds.right) * 0.5f
+        val cy = (bounds.top + bounds.bottom) * 0.5f
+        if (
+            isPointInPolygon(cx, cy, polygon) ||
+            isPointInPolygon(bounds.left, bounds.top, polygon) ||
+            isPointInPolygon(bounds.right, bounds.top, polygon) ||
+            isPointInPolygon(bounds.left, bounds.bottom, polygon) ||
+            isPointInPolygon(bounds.right, bounds.bottom, polygon) ||
+            isPointInPolygon(cx, bounds.top, polygon) ||
+            isPointInPolygon(cx, bounds.bottom, polygon) ||
+            isPointInPolygon(bounds.left, cy, polygon) ||
+            isPointInPolygon(bounds.right, cy, polygon)
+        ) {
+            return true
+        }
+
+        for (p in polygon) {
+            if (bounds.contains(p.x, p.y)) return true
+        }
+
+        var prev = polygon.last()
+        for (curr in polygon) {
+            if (segmentIntersectsRect(prev.x, prev.y, curr.x, curr.y, bounds)) {
+                return true
+            }
+            prev = curr
+        }
+        return false
+    }
+
+    private fun segmentIntersectsRect(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        rect: WorldBounds,
+    ): Boolean {
+        // Liang-Barsky segment-AABB clipping test
+        val dx = x2 - x1
+        val dy = y2 - y1
+        var tMin = 0f
+        var tMax = 1f
+
+        val p = floatArrayOf(-dx, dx, -dy, dy)
+        val q = floatArrayOf(
+            x1 - rect.left,
+            rect.right - x1,
+            y1 - rect.top,
+            rect.bottom - y1,
+        )
+        for (i in 0 until 4) {
+            val pi = p[i]
+            val qi = q[i]
+            if (pi == 0f) {
+                if (qi < 0f) return false
+            } else {
+                val t = qi / pi
+                if (pi < 0f) {
+                    if (t > tMax) return false
+                    if (t > tMin) tMin = t
+                } else {
+                    if (t < tMin) return false
+                    if (t < tMax) tMax = t
+                }
+            }
+        }
+        return tMin <= tMax
+    }
+
+    /**
      * Creates a new [Stroke] with all input coordinates shifted by `(dx, dy)` in world space,
      * preserving brush style, pressure, tilt, orientation, and timestamps.
      */
@@ -158,6 +349,49 @@ object LassoSelectionManager {
             )
         }
         return Stroke(brush = stroke.brush, inputs = mutable.toImmutable())
+    }
+
+    /**
+     * Scales all input coordinates of [stroke] uniformly around `(anchorX, anchorY)` by [scale],
+     * also scaling `brush.size` proportionally while preserving brush family, color, pressure,
+     * tilt, orientation, and timestamps.
+     */
+    fun scaleStroke(
+        stroke: Stroke,
+        anchorX: Float,
+        anchorY: Float,
+        scale: Float,
+    ): Stroke {
+        if (scale == 1f) return stroke
+        val source = stroke.inputs
+        val mutable = MutableStrokeInputBatch()
+        val scratch = StrokeInput()
+
+        for (i in 0 until source.size) {
+            source.populate(i, scratch)
+            mutable.add(
+                type = scratch.toolType,
+                x = anchorX + (scratch.x - anchorX) * scale,
+                y = anchorY + (scratch.y - anchorY) * scale,
+                elapsedTimeMillis = scratch.elapsedTimeMillis,
+                strokeUnitLengthCm = scratch.strokeUnitLengthCm,
+                pressure = scratch.pressure,
+                tiltRadians = scratch.tiltRadians,
+                orientationRadians = scratch.orientationRadians,
+            )
+        }
+        val originalBrush = stroke.brush
+        val scaledSize = (originalBrush.size * scale).coerceIn(
+            StrokeThicknessSlots.PEN_MIN_THICKNESS,
+            StrokeThicknessSlots.HIGHLIGHTER_MAX_THICKNESS,
+        )
+        val scaledBrush = Brush.createWithColorIntArgb(
+            family = originalBrush.family,
+            colorIntArgb = originalBrush.colorIntArgb,
+            size = scaledSize,
+            epsilon = originalBrush.epsilon.coerceAtLeast(0.01f),
+        )
+        return Stroke(brush = scaledBrush, inputs = mutable.toImmutable())
     }
 
     /**

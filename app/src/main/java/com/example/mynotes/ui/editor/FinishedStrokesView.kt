@@ -14,6 +14,7 @@ import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.DocumentLayout
+import com.example.mynotes.engine.ink.ResizePreviewTransform
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 
@@ -48,6 +49,7 @@ class FinishedStrokesView(context: Context) : View(context) {
     private var selectionBoundsLocal: WorldBounds? = null
     private var selectionDragOffsetLocalX: Float = 0f
     private var selectionDragOffsetLocalY: Float = 0f
+    private var selectionResizePreview: ResizePreviewTransform? = null
 
     private val lassoPath = Path()
     private val selectionRectF = RectF()
@@ -131,6 +133,13 @@ class FinishedStrokesView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun updateSelectionResizePreview(preview: ResizePreviewTransform?) {
+        if (selectionResizePreview != preview) {
+            selectionResizePreview = preview
+            invalidate()
+        }
+    }
+
     fun updateEraserCursor(visible: Boolean, viewX: Float = 0f, viewY: Float = 0f, radiusViewPx: Float = 18f) {
         showEraserCursor = visible
         eraserCursorX = viewX
@@ -168,12 +177,14 @@ class FinishedStrokesView(context: Context) : View(context) {
 
             val pageStrokes = strokesByPageId[page.id].orEmpty()
             val isSelectedPage = page.id == selectionPageId
+            val activeResize = if (isSelectedPage) selectionResizePreview else null
+            val hasSelectionTransform = hasSelectionDrag || activeResize != null
 
             // Draw non-dragged strokes strictly clipped to this page sheet's world bounds
             canvas.withMatrix(pageToViewMatrix) {
                 clipRect(0f, 0f, DocumentLayout.PAGE_WIDTH_WORLD, DocumentLayout.PAGE_HEIGHT_WORLD)
                 for (index in pageStrokes.indices) {
-                    if (isSelectedPage && hasSelectionDrag && index in selectedStrokeIndices) continue
+                    if (isSelectedPage && hasSelectionTransform && index in selectedStrokeIndices) continue
                     strokeRenderer.draw(this, pageStrokes[index], pageToViewMatrix)
                 }
                 if (pendingPageId == page.id) {
@@ -188,13 +199,31 @@ class FinishedStrokesView(context: Context) : View(context) {
                 }
             }
 
-            // Draw dragged selected strokes smoothly translated, still clipped to this page sheet
-            if (isSelectedPage && hasSelectionDrag && selectedStrokeIndices.isNotEmpty()) {
+            // Draw dragged or corner-resized selected strokes smoothly transformed, still clipped to this page sheet
+            if (isSelectedPage && hasSelectionTransform && selectedStrokeIndices.isNotEmpty()) {
                 translatedMatrix.set(pageToViewMatrix)
-                translatedMatrix.preTranslate(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
+                if (activeResize != null) {
+                    translatedMatrix.preScale(
+                        activeResize.scale,
+                        activeResize.scale,
+                        activeResize.anchorX,
+                        activeResize.anchorY,
+                    )
+                } else {
+                    translatedMatrix.preTranslate(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
+                }
                 canvas.withMatrix(pageToViewMatrix) {
                     clipRect(0f, 0f, DocumentLayout.PAGE_WIDTH_WORLD, DocumentLayout.PAGE_HEIGHT_WORLD)
-                    translate(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
+                    if (activeResize != null) {
+                        scale(
+                            activeResize.scale,
+                            activeResize.scale,
+                            activeResize.anchorX,
+                            activeResize.anchorY,
+                        )
+                    } else {
+                        translate(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
+                    }
                     for (index in selectedStrokeIndices) {
                         val stroke = pageStrokes.getOrNull(index) ?: continue
                         strokeRenderer.draw(this, stroke, translatedMatrix)
@@ -205,10 +234,10 @@ class FinishedStrokesView(context: Context) : View(context) {
             // Draw selection bounding box highlight for this page
             if (isSelectedPage) {
                 selectionBoundsLocal?.let { bounds ->
-                    val shifted = if (hasSelectionDrag) {
-                        bounds.offset(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
-                    } else {
-                        bounds
+                    val shifted = when {
+                        activeResize != null -> activeResize.resizedBounds
+                        hasSelectionDrag -> bounds.offset(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
+                        else -> bounds
                     }
                     selectionRectF.set(shifted.left, shifted.top, shifted.right, shifted.bottom)
                     pageToViewMatrix.mapRect(selectionRectF)

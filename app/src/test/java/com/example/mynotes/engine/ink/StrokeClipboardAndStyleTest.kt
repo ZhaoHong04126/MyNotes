@@ -1,6 +1,10 @@
 package com.example.mynotes.engine.ink
 
+import com.example.mynotes.domain.model.MathBlock
+import com.example.mynotes.domain.model.TextBlock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -110,5 +114,54 @@ class StrokeClipboardAndStyleTest {
         val placedOther = bounds.offset(otherPage.x, otherPage.y)
         assertEquals(500f, (placedOther.left + placedOther.right) * 0.5f, 1e-3f)
         assertEquals(700f, (placedOther.top + placedOther.bottom) * 0.5f, 1e-3f)
+    }
+
+    @Test
+    fun blockClipboardStoreTracksMathAndTextPayloadsAndActiveKind() {
+        StrokeClipboardStore.clear()
+        BlockClipboardStore.clear()
+        assertFalse(StrokeClipboardStore.hasAnyContent)
+        assertNull(StrokeClipboardStore.resolvedActiveKind())
+
+        val math = MathBlock(
+            id = "m-1",
+            pageId = "page-1",
+            latex = """\int_a^b f(x)dx""",
+            x = 120f,
+            y = 180f,
+            width = 240f,
+            height = 90f,
+        )
+        BlockClipboardStore.putMath(block = math, sourcePageId = "page-1", wasCut = false)
+        assertTrue(BlockClipboardStore.hasContent)
+        assertTrue(StrokeClipboardStore.hasAnyContent)
+        assertEquals(ClipboardContentKind.MATH_BLOCK, StrokeClipboardStore.resolvedActiveKind())
+        val mathPayload = BlockClipboardStore.current as CopiedBlockPayload.Math
+        assertEquals(120f, mathPayload.boundsLocal.left, 1e-3f)
+        assertEquals(360f, mathPayload.boundsLocal.right, 1e-3f)
+        assertEquals(0, mathPayload.pasteCount)
+
+        BlockClipboardStore.incrementPasteCount()
+        assertEquals(1, BlockClipboardStore.current?.pasteCount)
+
+        val text = TextBlock(
+            id = "t-1",
+            pageId = "page-2",
+            text = "Sum",
+            x = 200f,
+            y = 400f,
+            width = 160f,
+            height = 60f,
+        )
+        BlockClipboardStore.putText(block = text, sourcePageId = "page-2", wasCut = true)
+        assertEquals(ClipboardContentKind.TEXT_BLOCK, StrokeClipboardStore.resolvedActiveKind())
+        val textPayload = BlockClipboardStore.current as CopiedBlockPayload.Text
+        assertTrue(textPayload.wasCut)
+        assertEquals("Sum", textPayload.block.text)
+        assertEquals(0, textPayload.pasteCount)
+
+        BlockClipboardStore.clear()
+        assertFalse(BlockClipboardStore.hasContent)
+        assertNull(StrokeClipboardStore.resolvedActiveKind())
     }
 }

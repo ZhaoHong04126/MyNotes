@@ -1,6 +1,9 @@
 package com.example.mynotes.ui.editor
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Palette
@@ -83,6 +87,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +96,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -104,7 +110,9 @@ import com.example.mynotes.engine.ink.EraserMode
 import com.example.mynotes.engine.ink.EraserSizePreset
 import com.example.mynotes.engine.ink.InkColorPalette
 import com.example.mynotes.engine.ink.PenStyle
+import com.example.mynotes.engine.ink.ResizePreviewTransform
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
+import com.example.mynotes.engine.ink.WorldBounds
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -243,13 +251,26 @@ fun EditorScreen(
                     .clipToBounds(),
             ) {
                 val density = LocalDensity.current
+                val context = LocalContext.current
                 val viewportWidthPx = constraints.maxWidth.toFloat()
                 val viewportHeightPx = constraints.maxHeight.toFloat()
                 val topPaddingPx = with(density) { 24.dp.toPx() }
                 var liveSelectionDragOffsetLocal by remember { mutableStateOf(Offset.Zero) }
+                var liveBlockDragOffsetLocal by remember { mutableStateOf(Offset.Zero) }
+                var liveBlockResizePreview by remember { mutableStateOf<ResizePreviewTransform?>(null) }
+                var liveLassoResizePreview by remember { mutableStateOf<ResizePreviewTransform?>(null) }
+                var isEditingSelectedBlock by remember { mutableStateOf(false) }
 
                 LaunchedEffect(uiState.selectionPageId, uiState.selectionBoundsLocal) {
                     liveSelectionDragOffsetLocal = Offset.Zero
+                    liveLassoResizePreview = null
+                }
+                LaunchedEffect(uiState.selectedBlock) {
+                    liveBlockDragOffsetLocal = Offset.Zero
+                    liveBlockResizePreview = null
+                    if (uiState.selectedBlock == null) {
+                        isEditingSelectedBlock = false
+                    }
                 }
 
                 // React immediately whenever the right-pane width changes (e.g., sidebar opens/closes)
@@ -265,6 +286,7 @@ fun EditorScreen(
                     selectionPageId = uiState.selectionPageId,
                     selectedStrokeIndices = uiState.selectedStrokeIndices,
                     selectionBoundsLocal = uiState.selectionBoundsLocal,
+                    selectionResizePreview = liveLassoResizePreview,
                     activeTool = uiState.selectedTool,
                     activeBrush = uiState.activeBrush,
                     eraserRadiusWorld = uiState.eraserSettings.radiusWorld,
@@ -281,6 +303,7 @@ fun EditorScreen(
                     onLassoCompleted = viewModel::onLassoCompleted,
                     onLassoEmptyTap = viewModel::onLassoEmptyTap,
                     onClearSelection = viewModel::clearSelection,
+                    onFingerTapPage = viewModel::onFingerTapPage,
                     onSelectionDragPreview = { dxLocal, dyLocal ->
                         liveSelectionDragOffsetLocal = Offset(dxLocal, dyLocal)
                     },
@@ -292,9 +315,18 @@ fun EditorScreen(
                 MathBlockOverlayLayer(
                     pages = uiState.pages,
                     mathBlocksByPageId = uiState.mathBlocksByPageId,
+                    selectedBlock = uiState.selectedBlock,
+                    activeTool = uiState.effectiveTool,
+                    lassoSelectionPageId = uiState.selectionPageId,
+                    lassoSelectedBlockIds = uiState.selectedMathBlockIds,
+                    liveSelectionDragOffsetLocal = liveSelectionDragOffsetLocal,
+                    liveSingleBlockResize = liveBlockResizePreview,
+                    liveLassoResize = liveLassoResizePreview,
                     viewport = uiState.viewport,
                     viewportHeightPx = viewportHeightPx,
+                    onSelectMathBlock = viewModel::selectMathBlock,
                     onMoveMathBlock = viewModel::moveMathBlock,
+                    onLiveDragOffsetLocal = { liveBlockDragOffsetLocal = it },
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -302,11 +334,159 @@ fun EditorScreen(
                 TextBlockOverlayLayer(
                     pages = uiState.pages,
                     textBlocksByPageId = uiState.textBlocksByPageId,
+                    selectedBlock = uiState.selectedBlock,
+                    activeTool = uiState.effectiveTool,
+                    lassoSelectionPageId = uiState.selectionPageId,
+                    lassoSelectedBlockIds = uiState.selectedTextBlockIds,
+                    liveSelectionDragOffsetLocal = liveSelectionDragOffsetLocal,
+                    liveSingleBlockResize = liveBlockResizePreview,
+                    liveLassoResize = liveLassoResizePreview,
                     viewport = uiState.viewport,
                     viewportHeightPx = viewportHeightPx,
+                    onSelectTextBlock = viewModel::selectTextBlock,
                     onMoveTextBlock = viewModel::moveTextBlock,
+                    onLiveDragOffsetLocal = { liveBlockDragOffsetLocal = it },
                     modifier = Modifier.fillMaxSize(),
                 )
+
+                // Floating Contextual Action Bar for any tapped/selected MathBlock or TextBlock
+                val activeBlockRef = uiState.selectedBlock
+                val activeMathBlock = uiState.selectedMathBlock
+                val activeTextBlock = uiState.selectedTextBlock
+                if (activeBlockRef != null && !uiState.hasConversionPreview && (activeMathBlock != null || activeTextBlock != null)) {
+                    val blockPageIndex = uiState.pages.indexOfFirst { it.id == activeBlockRef.pageId }
+                    if (blockPageIndex >= 0) {
+                        val blockLeft = activeMathBlock?.x ?: activeTextBlock!!.x
+                        val blockTop = activeMathBlock?.y ?: activeTextBlock!!.y
+                        val blockWidth = activeMathBlock?.width ?: activeTextBlock!!.width
+                        val blockHeight = activeMathBlock?.height ?: activeTextBlock!!.height
+                        val blockColor = activeMathBlock?.textColorArgb ?: activeTextBlock!!.color
+
+                        var blockMenuSize by remember { mutableStateOf(IntSize.Zero) }
+                        val menuWidthPx = if (blockMenuSize.width > 0) {
+                            blockMenuSize.width.toFloat()
+                        } else {
+                            with(density) { 228.dp.toPx() }
+                        }
+                        val menuHeightPx = if (blockMenuSize.height > 0) {
+                            blockMenuSize.height.toFloat()
+                        } else {
+                            with(density) { 48.dp.toPx() }
+                        }
+                        val marginPx = with(density) { 12.dp.toPx() }
+
+                        val blockBoundsLocal = WorldBounds(
+                            left = blockLeft,
+                            top = blockTop,
+                            right = blockLeft + blockWidth,
+                            bottom = blockTop + blockHeight,
+                        )
+                        SelectionCornerHandlesOverlay(
+                            boundsLocal = blockBoundsLocal,
+                            pageIndex = blockPageIndex,
+                            viewport = uiState.viewport,
+                            liveDragOffsetLocal = liveBlockDragOffsetLocal,
+                            liveResizePreview = liveBlockResizePreview,
+                            boxOutsetPx = 0f,
+                            minWidthLocal = 48f,
+                            minHeightLocal = if (activeBlockRef.kind == SelectedBlockKind.MATH) 32f else 28f,
+                            onResizePreview = { liveBlockResizePreview = it },
+                            onResizeCommit = { transform ->
+                                viewModel.resizeSelectedBlock(
+                                    anchorX = transform.anchorX,
+                                    anchorY = transform.anchorY,
+                                    scale = transform.scale,
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+
+                        BlockFloatingActionBar(
+                            kind = activeBlockRef.kind,
+                            hasClipboardContent = uiState.hasClipboardStrokes,
+                            onCut = {
+                                val copied = viewModel.cutSelectedBlock()
+                                if (copied != null) {
+                                    copyTextToSystemClipboard(
+                                        context = context,
+                                        label = if (activeBlockRef.kind == SelectedBlockKind.MATH) "LaTeX" else "Text",
+                                        text = copied,
+                                    )
+                                }
+                            },
+                            onCopy = {
+                                val copied = viewModel.copySelectedBlock()
+                                if (copied != null) {
+                                    copyTextToSystemClipboard(
+                                        context = context,
+                                        label = if (activeBlockRef.kind == SelectedBlockKind.MATH) "LaTeX" else "Text",
+                                        text = copied,
+                                    )
+                                }
+                            },
+                            onPaste = { viewModel.pasteClipboardStrokes() },
+                            onEdit = { isEditingSelectedBlock = true },
+                            onDelete = viewModel::deleteSelectedBlock,
+                            modifier = Modifier
+                                .offset {
+                                    val effectiveBounds = liveBlockResizePreview?.resizedBounds
+                                        ?: WorldBounds(
+                                            left = blockLeft + liveBlockDragOffsetLocal.x,
+                                            top = blockTop + liveBlockDragOffsetLocal.y,
+                                            right = blockLeft + liveBlockDragOffsetLocal.x + blockWidth,
+                                            bottom = blockTop + liveBlockDragOffsetLocal.y + blockHeight,
+                                        )
+                                    val worldTopCenter = DocumentLayout.pageLocalToWorld(
+                                        localX = (effectiveBounds.left + effectiveBounds.right) * 0.5f,
+                                        localY = effectiveBounds.top,
+                                        pageIndex = blockPageIndex,
+                                    )
+                                    val worldBottomCenter = DocumentLayout.pageLocalToWorld(
+                                        localX = (effectiveBounds.left + effectiveBounds.right) * 0.5f,
+                                        localY = effectiveBounds.bottom,
+                                        pageIndex = blockPageIndex,
+                                    )
+                                    val screenTop = uiState.viewport.worldToScreen(worldTopCenter.x, worldTopCenter.y)
+                                    val screenBottom = uiState.viewport.worldToScreen(worldBottomCenter.x, worldBottomCenter.y)
+
+                                    val clampedX = (screenTop.x - menuWidthPx * 0.5f)
+                                        .coerceIn(
+                                            marginPx,
+                                            (viewportWidthPx - menuWidthPx - marginPx).coerceAtLeast(marginPx),
+                                        )
+                                    val aboveY = screenTop.y - menuHeightPx - marginPx
+                                    val desiredY = if (aboveY >= marginPx) {
+                                        aboveY
+                                    } else {
+                                        screenBottom.y + marginPx
+                                    }
+                                    val clampedY = desiredY.coerceIn(
+                                        marginPx,
+                                        (viewportHeightPx - menuHeightPx - marginPx).coerceAtLeast(marginPx),
+                                    )
+                                    IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+                                }
+                                .onSizeChanged { blockMenuSize = it },
+                        )
+
+                        if (isEditingSelectedBlock) {
+                            BlockEditDialog(
+                                kind = activeBlockRef.kind,
+                                initialContent = activeMathBlock?.latex ?: activeTextBlock?.text.orEmpty(),
+                                colorArgb = blockColor,
+                                onDismiss = { isEditingSelectedBlock = false },
+                                onConfirm = { updatedText ->
+                                    if (activeBlockRef.kind == SelectedBlockKind.MATH) {
+                                        viewModel.updateSelectedMathBlock(latex = updatedText)
+                                    } else {
+                                        viewModel.updateSelectedTextBlock(text = updatedText)
+                                    }
+                                    isEditingSelectedBlock = false
+                                },
+                            )
+                        }
+                    }
+                }
 
                 // Floating Lasso Selection Action Bar above selected strokes (hidden while Math/Text preview card is open)
                 val selPageId = uiState.selectionPageId
@@ -327,10 +507,34 @@ fun EditorScreen(
                         }
                         val marginPx = with(density) { 12.dp.toPx() }
 
+                        SelectionCornerHandlesOverlay(
+                            boundsLocal = selBounds,
+                            pageIndex = selPageIndex,
+                            viewport = uiState.viewport,
+                            liveDragOffsetLocal = liveSelectionDragOffsetLocal,
+                            liveResizePreview = liveLassoResizePreview,
+                            boxOutsetPx = 8f,
+                            minWidthLocal = 40f,
+                            minHeightLocal = 28f,
+                            onResizePreview = { liveLassoResizePreview = it },
+                            onResizeCommit = { transform ->
+                                viewModel.scaleSelectedLassoItems(
+                                    anchorX = transform.anchorX,
+                                    anchorY = transform.anchorY,
+                                    scale = transform.scale,
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+
                         val isAllHighlighters = uiState.selectionIsAllHighlighters
+                        val singleBlockInLasso = uiState.singleLassoSelectedBlockRef
                         LassoActionBar(
+                            hasSelectedStrokes = uiState.hasSelectedStrokes,
+                            singleSelectedBlockKind = singleBlockInLasso?.kind,
                             isRecognizingMath = uiState.isRecognizingMath,
                             isRecognizingText = uiState.isRecognizingText,
+                            isRecognizingMixed = uiState.isRecognizingMixed,
                             hasClipboardStrokes = uiState.hasClipboardStrokes,
                             selectionColorArgb = uiState.selectionPrimaryColorArgb,
                             selectionThicknessWorld = uiState.selectionAverageThicknessWorld,
@@ -348,6 +552,21 @@ fun EditorScreen(
                             onCut = viewModel::cutSelectedStrokes,
                             onCopy = viewModel::copySelectedStrokes,
                             onPaste = { viewModel.pasteClipboardStrokes() },
+                            onEditSingleBlock = {
+                                if (singleBlockInLasso != null) {
+                                    when (singleBlockInLasso.kind) {
+                                        SelectedBlockKind.MATH -> viewModel.selectMathBlock(
+                                            singleBlockInLasso.pageId,
+                                            singleBlockInLasso.blockId,
+                                        )
+                                        SelectedBlockKind.TEXT -> viewModel.selectTextBlock(
+                                            singleBlockInLasso.pageId,
+                                            singleBlockInLasso.blockId,
+                                        )
+                                    }
+                                    isEditingSelectedBlock = true
+                                }
+                            },
                             onBeginStyleEdit = viewModel::beginSelectionStyleEdit,
                             onPreviewStyleColor = viewModel::previewSelectionColor,
                             onPreviewStyleThickness = viewModel::previewSelectionThickness,
@@ -355,11 +574,15 @@ fun EditorScreen(
                             onCommitStyleEdit = viewModel::commitSelectionStyleEdit,
                             onConvertToMath = viewModel::convertSelectedStrokesToMath,
                             onConvertToText = { viewModel.convertSelectedStrokesToText() },
+                            onConvertToMixed = viewModel::convertSelectedStrokesToMixed,
                             onDelete = viewModel::deleteSelectedStrokes,
                             modifier = Modifier
                                 .offset {
-                                    val dragOffset = liveSelectionDragOffsetLocal
-                                    val previewBounds = selBounds.offset(dragOffset.x, dragOffset.y)
+                                    val previewBounds = liveLassoResizePreview?.resizedBounds
+                                        ?: selBounds.offset(
+                                            liveSelectionDragOffsetLocal.x,
+                                            liveSelectionDragOffsetLocal.y,
+                                        )
                                     val worldAnchor = DocumentLayout.pageLocalToWorld(
                                         localX = (previewBounds.left + previewBounds.right) * 0.5f,
                                         localY = previewBounds.top,
@@ -523,6 +746,76 @@ fun EditorScreen(
                                     IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
                                 }
                                 .onSizeChanged { textPreviewCardSize = it },
+                        )
+                    }
+                }
+
+                // Side-by-Side Non-Destructive Hybrid Mixed Text + Inline Math ("T+Σ") Preview Popover
+                val mixedPreview = uiState.mixedPreviewState
+                if (mixedPreview != null) {
+                    val previewPageIndex = uiState.pages.indexOfFirst { it.id == mixedPreview.pageId }
+                    if (previewPageIndex >= 0) {
+                        var mixedPreviewCardSize by remember { mutableStateOf(IntSize.Zero) }
+                        val cardWidthPx = if (mixedPreviewCardSize.width > 0) {
+                            mixedPreviewCardSize.width.toFloat()
+                        } else {
+                            with(density) { 344.dp.toPx() }
+                        }
+                        val cardHeightPx = if (mixedPreviewCardSize.height > 0) {
+                            mixedPreviewCardSize.height.toFloat()
+                        } else {
+                            with(density) { 236.dp.toPx() }
+                        }
+                        val gapPx = with(density) { 16.dp.toPx() }
+                        val marginPx = with(density) { 12.dp.toPx() }
+
+                        MixedConversionPreviewCard(
+                            previewState = mixedPreview,
+                            onContentChange = viewModel::updateMixedPreviewContent,
+                            onToggleSegmentKind = viewModel::toggleMixedSegmentKind,
+                            onReplace = viewModel::confirmMixedPreviewReplace,
+                            onKeepBoth = viewModel::confirmMixedPreviewKeepBoth,
+                            onCancel = viewModel::dismissMixedPreview,
+                            modifier = Modifier
+                                .offset {
+                                    val dragOffset = liveSelectionDragOffsetLocal
+                                    val shiftedBounds = mixedPreview.targetBounds.offset(
+                                        dragOffset.x,
+                                        dragOffset.y,
+                                    )
+                                    val worldTopLeft = DocumentLayout.pageLocalToWorld(
+                                        localX = shiftedBounds.left,
+                                        localY = shiftedBounds.top,
+                                        pageIndex = previewPageIndex,
+                                    )
+                                    val worldBottomRight = DocumentLayout.pageLocalToWorld(
+                                        localX = shiftedBounds.right,
+                                        localY = shiftedBounds.bottom,
+                                        pageIndex = previewPageIndex,
+                                    )
+                                    val screenTopLeft = uiState.viewport.worldToScreen(
+                                        worldTopLeft.x,
+                                        worldTopLeft.y,
+                                    )
+                                    val screenBottomRight = uiState.viewport.worldToScreen(
+                                        worldBottomRight.x,
+                                        worldBottomRight.y,
+                                    )
+                                    val pos = MathPreviewPositioning.computeCardScreenPosition(
+                                        selLeftPx = screenTopLeft.x,
+                                        selTopPx = screenTopLeft.y,
+                                        selRightPx = screenBottomRight.x,
+                                        selBottomPx = screenBottomRight.y,
+                                        cardWidthPx = cardWidthPx,
+                                        cardHeightPx = cardHeightPx,
+                                        viewportWidthPx = viewportWidthPx,
+                                        viewportHeightPx = viewportHeightPx,
+                                        gapPx = gapPx,
+                                        marginPx = marginPx,
+                                    )
+                                    IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+                                }
+                                .onSizeChanged { mixedPreviewCardSize = it },
                         )
                     }
                 }
@@ -853,7 +1146,7 @@ private fun EditorWritingToolbarRow(
                 onClick = { onSelectTool(ToolType.LASSO) },
             )
             if (uiState.hasClipboardStrokes) {
-                ToolbarHoverTooltip(label = "貼上筆畫") {
+                ToolbarHoverTooltip(label = "貼上") {
                     IconButton(
                         onClick = onPasteClipboard,
                         modifier = Modifier.size(38.dp),
@@ -863,7 +1156,7 @@ private fun EditorWritingToolbarRow(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentPaste,
-                            contentDescription = "貼上筆畫",
+                            contentDescription = "貼上",
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -1007,8 +1300,11 @@ private fun EditorWritingToolbarRow(
 
 @Composable
 private fun LassoActionBar(
+    hasSelectedStrokes: Boolean,
+    singleSelectedBlockKind: SelectedBlockKind?,
     isRecognizingMath: Boolean,
     isRecognizingText: Boolean,
+    isRecognizingMixed: Boolean,
     hasClipboardStrokes: Boolean,
     selectionColorArgb: Int,
     selectionThicknessWorld: Float,
@@ -1018,6 +1314,7 @@ private fun LassoActionBar(
     onCut: () -> Unit,
     onCopy: () -> Unit,
     onPaste: () -> Unit,
+    onEditSingleBlock: () -> Unit,
     onBeginStyleEdit: () -> Unit,
     onPreviewStyleColor: (Int) -> Unit,
     onPreviewStyleThickness: (Float) -> Unit,
@@ -1025,12 +1322,14 @@ private fun LassoActionBar(
     onCommitStyleEdit: () -> Unit,
     onConvertToMath: () -> Unit,
     onConvertToText: () -> Unit,
+    onConvertToMixed: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isBusy = isRecognizingMath || isRecognizingText
+    val isBusy = isRecognizingMath || isRecognizingText || isRecognizingMixed
     val mathLabel = if (isRecognizingMath) "辨識公式…" else "公式 (Math)"
     val textLabel = if (isRecognizingText) "辨識文字…" else "文字 (Text)"
+    val mixedLabel = if (isRecognizingMixed) "辨識混合內容…" else "混合文字與公式 (T+Σ)"
     var isStylePopoverOpen by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
@@ -1124,11 +1423,85 @@ private fun LassoActionBar(
                 }
             }
 
-            // Change Style (Color & Thickness) with live preview popover
-            Box {
+            // Change Style & OCR actions are shown when handwritten strokes are part of the selection
+            if (hasSelectedStrokes) {
+                // Change Style (Color & Thickness) with live preview popover
+                Box {
+                    ToolbarHoverTooltip(
+                        label = "變更模式 (粗細與顏色)",
+                        hoverEnabled = !isStylePopoverOpen,
+                        showAbove = true,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (isStylePopoverOpen) {
+                                    isStylePopoverOpen = false
+                                    onCommitStyleEdit()
+                                } else {
+                                    onBeginStyleEdit()
+                                    isStylePopoverOpen = true
+                                }
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isStylePopoverOpen) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                ),
+                            colors = IconButtonDefaults.iconButtonColors(
+                                contentColor = if (isStylePopoverOpen) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Palette,
+                                contentDescription = "變更模式 (粗細與顏色)",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = isStylePopoverOpen,
+                        onDismissRequest = {
+                            isStylePopoverOpen = false
+                            onCommitStyleEdit()
+                        },
+                        offset = DpOffset(x = (-108).dp, y = 8.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        ),
+                    ) {
+                        LassoStylePopoverContent(
+                            currentColorArgb = selectionColorArgb,
+                            currentThicknessWorld = selectionThicknessWorld,
+                            isAllHighlighters = selectionIsAllHighlighters,
+                            paletteColors = stylePaletteColors,
+                            thicknessSlots = styleThicknessSlots,
+                            onSelectColor = onPreviewStyleColor,
+                            onChangeThickness = onPreviewStyleThickness,
+                            onResetStyle = onResetStylePreview,
+                        )
+                    }
+                }
+
+                ToolbarDivider()
+
                 ToolbarHoverTooltip(
-                    label = "變更模式 (粗細與顏色)",
-                    hoverEnabled = !isStylePopoverOpen,
+                    label = mathLabel,
                     showAbove = true,
                 ) {
                     IconButton(
@@ -1136,130 +1509,120 @@ private fun LassoActionBar(
                             if (isStylePopoverOpen) {
                                 isStylePopoverOpen = false
                                 onCommitStyleEdit()
-                            } else {
-                                onBeginStyleEdit()
-                                isStylePopoverOpen = true
                             }
+                            onConvertToMath()
                         },
                         enabled = !isBusy,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isStylePopoverOpen) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    Color.Transparent
-                                },
-                            ),
+                        modifier = Modifier.size(38.dp),
                         colors = IconButtonDefaults.iconButtonColors(
-                            contentColor = if (isStylePopoverOpen) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        if (isRecognizingMath) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Functions,
+                                contentDescription = mathLabel,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+
+                ToolbarHoverTooltip(
+                    label = textLabel,
+                    showAbove = true,
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (isStylePopoverOpen) {
+                                isStylePopoverOpen = false
+                                onCommitStyleEdit()
+                            }
+                            onConvertToText()
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.size(38.dp),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        if (isRecognizingText) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Title,
+                                contentDescription = textLabel,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Hybrid Mixed Text + Inline Math ("T+Σ") button
+                ToolbarHoverTooltip(
+                    label = mixedLabel,
+                    showAbove = true,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isBusy) {
+                                if (isStylePopoverOpen) {
+                                    isStylePopoverOpen = false
+                                    onCommitStyleEdit()
+                                }
+                                onConvertToMixed()
+                            }
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isRecognizingMixed) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Text(
+                                text = "T+Σ",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (!isBusy) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            } else if (singleSelectedBlockKind != null) {
+                val editLabel = if (singleSelectedBlockKind == SelectedBlockKind.MATH) "編輯公式語法" else "編輯文字"
+                ToolbarDivider()
+                ToolbarHoverTooltip(
+                    label = editLabel,
+                    showAbove = true,
+                ) {
+                    IconButton(
+                        onClick = onEditSingleBlock,
+                        modifier = Modifier.size(38.dp),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary,
                         ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Palette,
-                            contentDescription = "變更模式 (粗細與顏色)",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-
-                DropdownMenu(
-                    expanded = isStylePopoverOpen,
-                    onDismissRequest = {
-                        isStylePopoverOpen = false
-                        onCommitStyleEdit()
-                    },
-                    offset = DpOffset(x = (-108).dp, y = 8.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 6.dp,
-                    shadowElevation = 10.dp,
-                    border = BorderStroke(
-                        width = 0.75.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                    ),
-                ) {
-                    LassoStylePopoverContent(
-                        currentColorArgb = selectionColorArgb,
-                        currentThicknessWorld = selectionThicknessWorld,
-                        isAllHighlighters = selectionIsAllHighlighters,
-                        paletteColors = stylePaletteColors,
-                        thicknessSlots = styleThicknessSlots,
-                        onSelectColor = onPreviewStyleColor,
-                        onChangeThickness = onPreviewStyleThickness,
-                        onResetStyle = onResetStylePreview,
-                    )
-                }
-            }
-
-            ToolbarDivider()
-
-            ToolbarHoverTooltip(
-                label = mathLabel,
-                showAbove = true,
-            ) {
-                IconButton(
-                    onClick = {
-                        if (isStylePopoverOpen) {
-                            isStylePopoverOpen = false
-                            onCommitStyleEdit()
-                        }
-                        onConvertToMath()
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier.size(38.dp),
-                    colors = IconButtonDefaults.iconButtonColors(
-                        contentColor = MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    if (isRecognizingMath) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Functions,
-                            contentDescription = mathLabel,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-
-            ToolbarHoverTooltip(
-                label = textLabel,
-                showAbove = true,
-            ) {
-                IconButton(
-                    onClick = {
-                        if (isStylePopoverOpen) {
-                            isStylePopoverOpen = false
-                            onCommitStyleEdit()
-                        }
-                        onConvertToText()
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier.size(38.dp),
-                    colors = IconButtonDefaults.iconButtonColors(
-                        contentColor = MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    if (isRecognizingText) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Title,
-                            contentDescription = textLabel,
-                            modifier = Modifier.size(20.dp),
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = editLabel,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
@@ -1268,7 +1631,7 @@ private fun LassoActionBar(
             ToolbarDivider()
 
             ToolbarHoverTooltip(
-                label = "刪除選取筆畫",
+                label = "刪除選取內容",
                 showAbove = true,
             ) {
                 IconButton(
@@ -1287,7 +1650,7 @@ private fun LassoActionBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "刪除選取筆畫",
+                        contentDescription = "刪除選取內容",
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -1465,4 +1828,13 @@ private fun ToolbarDivider() {
             .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
     )
     Spacer(modifier = Modifier.width(2.dp))
+}
+
+private fun copyTextToSystemClipboard(
+    context: Context,
+    label: String,
+    text: String,
+) {
+    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    manager.setPrimaryClip(ClipData.newPlainText(label, text))
 }

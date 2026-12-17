@@ -5,6 +5,8 @@ import com.example.mynotes.data.local.TextBlockJsonCodec
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.engine.ink.LassoSelectionManager
+import com.example.mynotes.engine.ink.ResizeCorner
+import com.example.mynotes.engine.ink.SelectionResizeTransform
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
 import org.junit.Assert.assertEquals
@@ -114,5 +116,131 @@ class Phase4LassoAndMathTest {
         val encoded = TextBlockJsonCodec.encode(original)
         val decoded = TextBlockJsonCodec.decode(encoded, fallbackPageId = "page-42")
         assertEquals(original, decoded)
+    }
+
+    @Test
+    fun lassoSelectsMathAndTextBlocksWhenEnclosedTouchedOrContainingLoop() {
+        val mathInside = MathBlock(
+            id = "m-in",
+            pageId = "p1",
+            latex = """\int_a^b f(x)dx""",
+            x = 120f,
+            y = 120f,
+            width = 160f,
+            height = 80f,
+        )
+        val mathOutside = MathBlock(
+            id = "m-out",
+            pageId = "p1",
+            latex = "x+1",
+            x = 600f,
+            y = 600f,
+            width = 80f,
+            height = 40f,
+        )
+        val textCrossed = TextBlock(
+            id = "t-cross",
+            pageId = "p1",
+            text = "Henry",
+            x = 260f,
+            y = 260f,
+            width = 140f,
+            height = 50f,
+        )
+        val textOutside = TextBlock(
+            id = "t-out",
+            pageId = "p1",
+            text = "Far",
+            x = 700f,
+            y = 100f,
+            width = 80f,
+            height = 40f,
+        )
+
+        val lassoPoly = listOf(
+            WorldPoint(100f, 100f),
+            WorldPoint(320f, 100f),
+            WorldPoint(320f, 300f),
+            WorldPoint(100f, 300f),
+        )
+
+        val hitMaths = LassoSelectionManager.findSelectedMathBlockIds(
+            listOf(mathInside, mathOutside),
+            lassoPoly,
+        )
+        val hitTexts = LassoSelectionManager.findSelectedTextBlockIds(
+            listOf(textCrossed, textOutside),
+            lassoPoly,
+        )
+
+        assertEquals(setOf("m-in"), hitMaths)
+        assertEquals(setOf("t-cross"), hitTexts)
+
+        // Small lasso drawn entirely inside mathInside should also select mathInside
+        val tinyInnerLoop = listOf(
+            WorldPoint(150f, 140f),
+            WorldPoint(180f, 140f),
+            WorldPoint(180f, 160f),
+            WorldPoint(150f, 160f),
+        )
+        assertEquals(
+            setOf("m-in"),
+            LassoSelectionManager.findSelectedMathBlockIds(listOf(mathInside, mathOutside), tinyInnerLoop),
+        )
+
+        // Combined union bounds span both selected blocks accurately
+        val union = LassoSelectionManager.computeCombinedUnionBounds(
+            strokes = emptyList(),
+            selectedStrokeIndices = emptySet(),
+            mathBlocks = listOf(mathInside, mathOutside),
+            selectedMathBlockIds = hitMaths,
+            textBlocks = listOf(textCrossed, textOutside),
+            selectedTextBlockIds = hitTexts,
+        )
+        assertEquals(WorldBounds(120f, 120f, 400f, 310f), union)
+    }
+
+    @Test
+    fun cornerResizeScalesProportionallyAroundOppositeAnchorAndClampsCleanly() {
+        val initial = WorldBounds(left = 200f, top = 200f, right = 400f, bottom = 300f)
+
+        // Drag bottom-right corner diagonally by (+200, +100) => 2.0x scale, top-left stays anchored at (200, 200)
+        val growBr = SelectionResizeTransform.computeResize(
+            initialBounds = initial,
+            corner = ResizeCorner.BOTTOM_RIGHT,
+            dragDeltaLocalX = 200f,
+            dragDeltaLocalY = 100f,
+        )
+        assertEquals(2.0f, growBr.scale, 1e-3f)
+        assertEquals(200f, growBr.resizedBounds.left, 1e-3f)
+        assertEquals(200f, growBr.resizedBounds.top, 1e-3f)
+        assertEquals(600f, growBr.resizedBounds.right, 1e-3f)
+        assertEquals(400f, growBr.resizedBounds.bottom, 1e-3f)
+
+        // Drag top-left corner inward by (+100, +50) => 0.5x scale, bottom-right stays anchored at (400, 300)
+        val shrinkTl = SelectionResizeTransform.computeResize(
+            initialBounds = initial,
+            corner = ResizeCorner.TOP_LEFT,
+            dragDeltaLocalX = 100f,
+            dragDeltaLocalY = 50f,
+        )
+        assertEquals(0.5f, shrinkTl.scale, 1e-3f)
+        assertEquals(300f, shrinkTl.resizedBounds.left, 1e-3f)
+        assertEquals(250f, shrinkTl.resizedBounds.top, 1e-3f)
+        assertEquals(400f, shrinkTl.resizedBounds.right, 1e-3f)
+        assertEquals(300f, shrinkTl.resizedBounds.bottom, 1e-3f)
+
+        // Extreme shrink clamps to minimum box dimensions rather than inverting
+        val extremeShrink = SelectionResizeTransform.computeResize(
+            initialBounds = initial,
+            corner = ResizeCorner.BOTTOM_RIGHT,
+            dragDeltaLocalX = -500f,
+            dragDeltaLocalY = -500f,
+            minWidth = 48f,
+            minHeight = 32f,
+        )
+        assertTrue(extremeShrink.resizedBounds.width >= 47.9f)
+        assertTrue(extremeShrink.resizedBounds.height >= 31.9f)
+        assertTrue(extremeShrink.scale > 0f)
     }
 }

@@ -22,9 +22,13 @@ import com.example.mynotes.data.local.StrokeThicknessStore
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
+import com.example.mynotes.domain.model.RichTextMathBlock
 import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.domain.model.ToolType
+import com.example.mynotes.engine.ink.BlockClipboardStore
 import com.example.mynotes.engine.ink.CanvasViewportTransform
+import com.example.mynotes.engine.ink.ClipboardContentKind
+import com.example.mynotes.engine.ink.CopiedBlockPayload
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.EraserMode
 import com.example.mynotes.engine.ink.EraserSizePreset
@@ -46,6 +50,9 @@ import com.example.mynotes.engine.ink.WorldPoint
 import com.example.mynotes.engine.ocr.HandwrittenTextRecognizer
 import com.example.mynotes.engine.ocr.LatexDrawableRenderer
 import com.example.mynotes.engine.ocr.MathRecognitionCandidate
+import com.example.mynotes.engine.ocr.MixedContentSegmenter
+import com.example.mynotes.engine.ocr.MixedRecognizedPiece
+import com.example.mynotes.engine.ocr.MixedSegmentKind
 import com.example.mynotes.engine.ocr.OnnxMathRecognizer
 import com.example.mynotes.engine.ocr.StrokeBitmapRenderer
 import com.example.mynotes.engine.ocr.TextRecognitionLanguage
@@ -61,6 +68,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -102,6 +110,7 @@ class EditorViewModel(
     private var preStyleEditSnapshot: PageContentSnapshot? = null
     private var mathPreviewJob: Job? = null
     private var textPreviewJob: Job? = null
+    private var mixedPreviewJob: Job? = null
     private var debouncedSaveJob: Job? = null
 
     private var viewportWidthPx: Float = 0f
@@ -145,16 +154,20 @@ class EditorViewModel(
         }
 
         viewModelScope.launch {
-            StrokeClipboardStore.payload.collect { payload ->
-                val hasStrokes = payload?.strokes?.isNotEmpty() == true
+            combine(
+                StrokeClipboardStore.payload,
+                BlockClipboardStore.payload,
+            ) { strokesPayload, blockPayload ->
+                (strokesPayload?.isNotEmpty == true) || (blockPayload != null)
+            }.collect { hasAnyClipboard ->
                 _uiState.update { state ->
-                    if (state.hasClipboardStrokes == hasStrokes && (hasStrokes || !state.hasPasteAnchor)) {
+                    if (state.hasClipboardStrokes == hasAnyClipboard && (hasAnyClipboard || !state.hasPasteAnchor)) {
                         state
                     } else {
                         state.copy(
-                            hasClipboardStrokes = hasStrokes,
-                            pasteAnchorPageId = if (hasStrokes) state.pasteAnchorPageId else null,
-                            pasteAnchorLocal = if (hasStrokes) state.pasteAnchorLocal else null,
+                            hasClipboardStrokes = hasAnyClipboard,
+                            pasteAnchorPageId = if (hasAnyClipboard) state.pasteAnchorPageId else null,
+                            pasteAnchorLocal = if (hasAnyClipboard) state.pasteAnchorLocal else null,
                         )
                     }
                 }
@@ -571,6 +584,8 @@ class EditorViewModel(
                 isRecognizingMath = if (clearSel) false else state.isRecognizingMath,
                 textPreviewState = if (clearSel) null else state.textPreviewState,
                 isRecognizingText = if (clearSel) false else state.isRecognizingText,
+                mixedPreviewState = if (clearSel) null else state.mixedPreviewState,
+                isRecognizingMixed = if (clearSel) false else state.isRecognizingMixed,
                 pasteAnchorPageId = null,
                 pasteAnchorLocal = null,
             )
@@ -1003,18 +1018,37 @@ class EditorViewModel(
     fun onLassoCompleted(pageId: String, polygonLocal: List<WorldPoint>) {
         commitSelectionStyleEdit()
         cancelConversionPreviewsInternal()
-        val strokes = getOrCreateHistory(pageId).currentState.strokes
-        val selected = LassoSelectionManager.findSelectedStrokeIndices(strokes, polygonLocal)
-        val bounds = LassoSelectionManager.computeUnionBounds(strokes, selected)
+        val snapshot = getOrCreateHistory(pageId).currentState
+        val selectedStrokes = LassoSelectionManager.findSelectedStrokeIndices(snapshot.strokes, polygonLocal)
+        val selectedMathIds = LassoSelectionManager.findSelectedMathBlockIds(snapshot.mathBlocks, polygonLocal)
+        val selectedTextIds = LassoSelectionManager.findSelectedTextBlockIds(snapshot.textBlocks, polygonLocal)
+        val hasAny = selectedStrokes.isNotEmpty() || selectedMathIds.isNotEmpty() || selectedTextIds.isNotEmpty()
+        val bounds = if (hasAny) {
+            LassoSelectionManager.computeCombinedUnionBounds(
+                strokes = snapshot.strokes,
+                selectedStrokeIndices = selectedStrokes,
+                mathBlocks = snapshot.mathBlocks,
+                selectedMathBlockIds = selectedMathIds,
+                textBlocks = snapshot.textBlocks,
+                selectedTextBlockIds = selectedTextIds,
+            )
+        } else {
+            null
+        }
         _uiState.update {
             it.copy(
-                selectionPageId = if (selected.isNotEmpty() && bounds != null) pageId else null,
-                selectedStrokeIndices = selected,
+                selectionPageId = if (hasAny && bounds != null) pageId else null,
+                selectedStrokeIndices = selectedStrokes,
+                selectedMathBlockIds = selectedMathIds,
+                selectedTextBlockIds = selectedTextIds,
                 selectionBoundsLocal = bounds,
+                selectedBlock = null,
                 mathPreviewState = null,
                 isRecognizingMath = false,
                 textPreviewState = null,
                 isRecognizingText = false,
+                mixedPreviewState = null,
+                isRecognizingMixed = false,
                 pasteAnchorPageId = null,
                 pasteAnchorLocal = null,
             )
@@ -1027,17 +1061,64 @@ class EditorViewModel(
         when {
             state.mathPreviewState != null -> dismissMathPreview()
             state.textPreviewState != null -> dismissTextPreview()
+            state.mixedPreviewState != null -> dismissMixedPreview()
+            state.hasSelectedBlock -> clearSelection()
             state.hasSelection -> clearSelection()
             state.hasPasteAnchor -> dismissPasteAnchor()
-            state.hasClipboardStrokes && pageId.isNotEmpty() -> {
-                _uiState.update {
-                    it.copy(
-                        pasteAnchorPageId = pageId,
-                        pasteAnchorLocal = tapLocal,
-                    )
+            pageId.isNotEmpty() -> {
+                // Allow S Pen tap in Lasso mode to directly select a tapped TextBlock or MathBlock
+                val hitText = state.textBlocksByPageId[pageId].orEmpty().lastOrNull { b ->
+                    tapLocal.x in b.x..(b.x + b.width.coerceAtLeast(48f)) &&
+                        tapLocal.y in b.y..(b.y + b.height.coerceAtLeast(32f))
+                }
+                if (hitText != null) {
+                    selectTextBlock(pageId, hitText.id)
+                    return
+                }
+                val hitMath = state.mathBlocksByPageId[pageId].orEmpty().lastOrNull { b ->
+                    tapLocal.x in b.x..(b.x + b.width.coerceAtLeast(48f)) &&
+                        tapLocal.y in b.y..(b.y + b.height.coerceAtLeast(32f))
+                }
+                if (hitMath != null) {
+                    selectMathBlock(pageId, hitMath.id)
+                    return
+                }
+                if (state.hasClipboardStrokes) {
+                    _uiState.update {
+                        it.copy(
+                            pasteAnchorPageId = pageId,
+                            pasteAnchorLocal = tapLocal,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    fun onFingerTapPage(pageId: String, tapLocal: WorldPoint) {
+        val state = _uiState.value
+        // When in Lasso mode, block overlays pass pointer input through so S Pen can lasso over
+        // them cleanly; handle direct finger taps on blocks here so tapping a formula/text still
+        // selects it immediately.
+        if (state.effectiveTool == ToolType.LASSO && pageId.isNotEmpty() && !state.hasConversionPreview) {
+            val hitText = state.textBlocksByPageId[pageId].orEmpty().lastOrNull { b ->
+                tapLocal.x in b.x..(b.x + b.width.coerceAtLeast(48f)) &&
+                    tapLocal.y in b.y..(b.y + b.height.coerceAtLeast(32f))
+            }
+            if (hitText != null) {
+                selectTextBlock(pageId, hitText.id)
+                return
+            }
+            val hitMath = state.mathBlocksByPageId[pageId].orEmpty().lastOrNull { b ->
+                tapLocal.x in b.x..(b.x + b.width.coerceAtLeast(48f)) &&
+                    tapLocal.y in b.y..(b.y + b.height.coerceAtLeast(32f))
+            }
+            if (hitMath != null) {
+                selectMathBlock(pageId, hitMath.id)
+                return
+            }
+        }
+        clearSelection()
     }
 
     fun dismissPasteAnchor() {
@@ -1057,20 +1138,29 @@ class EditorViewModel(
             if (
                 it.selectionPageId == null &&
                 it.selectedStrokeIndices.isEmpty() &&
+                it.selectedMathBlockIds.isEmpty() &&
+                it.selectedTextBlockIds.isEmpty() &&
+                it.selectedBlock == null &&
                 it.pasteAnchorPageId == null &&
                 it.mathPreviewState == null &&
-                it.textPreviewState == null
+                it.textPreviewState == null &&
+                it.mixedPreviewState == null
             ) {
                 it
             } else {
                 it.copy(
                     selectionPageId = null,
                     selectedStrokeIndices = emptySet(),
+                    selectedMathBlockIds = emptySet(),
+                    selectedTextBlockIds = emptySet(),
                     selectionBoundsLocal = null,
+                    selectedBlock = null,
                     mathPreviewState = null,
                     isRecognizingMath = false,
                     textPreviewState = null,
                     isRecognizingText = false,
+                    mixedPreviewState = null,
+                    isRecognizingMixed = false,
                     pasteAnchorPageId = null,
                     pasteAnchorLocal = null,
                 )
@@ -1084,7 +1174,9 @@ class EditorViewModel(
         val state = _uiState.value
         val pageId = state.selectionPageId ?: return
         val selected = state.selectedStrokeIndices
-        if (selected.isEmpty()) return
+        val selectedMathIds = state.selectedMathBlockIds
+        val selectedTextIds = state.selectedTextBlockIds
+        if (selected.isEmpty() && selectedMathIds.isEmpty() && selectedTextIds.isEmpty()) return
 
         val history = getOrCreateHistory(pageId)
         val current = history.currentState
@@ -1105,14 +1197,176 @@ class EditorViewModel(
             }
         }
 
-        val updatedBounds = LassoSelectionManager.computeUnionBounds(newStrokes, newSelectedIndices)
-        val updated = history.commit(current.copy(strokes = newStrokes))
-        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = newSelectedIndices.isEmpty())
-        if (newSelectedIndices.isNotEmpty() && updatedBounds != null) {
+        val maxPageX = (DocumentLayout.PAGE_WIDTH_WORLD - 32f).coerceAtLeast(0f)
+        val maxPageY = (DocumentLayout.PAGE_HEIGHT_WORLD - 32f).coerceAtLeast(0f)
+        val newMathBlocks = if (selectedMathIds.isEmpty()) {
+            current.mathBlocks
+        } else {
+            current.mathBlocks.map { block ->
+                if (block.id in selectedMathIds) {
+                    block.copy(
+                        x = (block.x + dxLocal).coerceIn(0f, maxPageX),
+                        y = (block.y + dyLocal).coerceIn(0f, maxPageY),
+                    )
+                } else {
+                    block
+                }
+            }
+        }
+        val newTextBlocks = if (selectedTextIds.isEmpty()) {
+            current.textBlocks
+        } else {
+            current.textBlocks.map { block ->
+                if (block.id in selectedTextIds) {
+                    block.copy(
+                        x = (block.x + dxLocal).coerceIn(0f, maxPageX),
+                        y = (block.y + dyLocal).coerceIn(0f, maxPageY),
+                    )
+                } else {
+                    block
+                }
+            }
+        }
+
+        val hasRemaining = newSelectedIndices.isNotEmpty() || selectedMathIds.isNotEmpty() || selectedTextIds.isNotEmpty()
+        val updatedBounds = if (hasRemaining) {
+            LassoSelectionManager.computeCombinedUnionBounds(
+                strokes = newStrokes,
+                selectedStrokeIndices = newSelectedIndices,
+                mathBlocks = newMathBlocks,
+                selectedMathBlockIds = selectedMathIds,
+                textBlocks = newTextBlocks,
+                selectedTextBlockIds = selectedTextIds,
+            )
+        } else {
+            null
+        }
+        val updated = history.commit(
+            current.copy(
+                strokes = newStrokes,
+                mathBlocks = newMathBlocks,
+                textBlocks = newTextBlocks,
+            ),
+        )
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = !hasRemaining)
+        if (hasRemaining && updatedBounds != null) {
             _uiState.update {
                 it.copy(
                     selectionPageId = pageId,
                     selectedStrokeIndices = newSelectedIndices,
+                    selectedMathBlockIds = selectedMathIds,
+                    selectedTextBlockIds = selectedTextIds,
+                    selectionBoundsLocal = updatedBounds,
+                )
+            }
+        }
+    }
+
+    fun scaleSelectedLassoItems(anchorX: Float, anchorY: Float, scale: Float) {
+        if (kotlin.math.abs(scale - 1f) < 0.005f) return
+        commitSelectionStyleEdit()
+        cancelConversionPreviewsInternal()
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        val selected = state.selectedStrokeIndices
+        val selectedMathIds = state.selectedMathBlockIds
+        val selectedTextIds = state.selectedTextBlockIds
+        if (selected.isEmpty() && selectedMathIds.isEmpty() && selectedTextIds.isEmpty()) return
+
+        val history = getOrCreateHistory(pageId)
+        val current = history.currentState
+        val newStrokes = ArrayList<Stroke>(current.strokes.size)
+        val newSelectedIndices = LinkedHashSet<Int>()
+
+        current.strokes.forEachIndexed { idx, stroke ->
+            if (idx in selected) {
+                val scaled = LassoSelectionManager.scaleStroke(stroke, anchorX, anchorY, scale)
+                val trimmedPieces = PageStrokeClipper.trimStrokeToPage(scaled)
+                for (piece in trimmedPieces) {
+                    newSelectedIndices.add(newStrokes.size)
+                    newStrokes.add(piece)
+                }
+            } else {
+                newStrokes.add(stroke)
+            }
+        }
+
+        val newMathBlocks = if (selectedMathIds.isEmpty()) {
+            current.mathBlocks
+        } else {
+            current.mathBlocks.map { block ->
+                if (block.id in selectedMathIds) {
+                    val newW = (block.width * scale).coerceIn(48f, DocumentLayout.PAGE_WIDTH_WORLD - 16f)
+                    val newH = (block.height * scale).coerceIn(32f, DocumentLayout.PAGE_HEIGHT_WORLD - 16f)
+                    val newX = (anchorX + (block.x - anchorX) * scale)
+                        .coerceIn(0f, (DocumentLayout.PAGE_WIDTH_WORLD - newW).coerceAtLeast(0f))
+                    val newY = (anchorY + (block.y - anchorY) * scale)
+                        .coerceIn(0f, (DocumentLayout.PAGE_HEIGHT_WORLD - newH).coerceAtLeast(0f))
+                    block.copy(
+                        x = newX,
+                        y = newY,
+                        width = newW,
+                        height = newH,
+                        fontSize = (block.fontSize * scale).coerceIn(24f, 200f),
+                    )
+                } else {
+                    block
+                }
+            }
+        }
+
+        val newTextBlocks = if (selectedTextIds.isEmpty()) {
+            current.textBlocks
+        } else {
+            current.textBlocks.map { block ->
+                if (block.id in selectedTextIds) {
+                    val newW = (block.width * scale).coerceIn(48f, DocumentLayout.PAGE_WIDTH_WORLD - 16f)
+                    val newH = (block.height * scale).coerceIn(28f, DocumentLayout.PAGE_HEIGHT_WORLD - 16f)
+                    val newX = (anchorX + (block.x - anchorX) * scale)
+                        .coerceIn(0f, (DocumentLayout.PAGE_WIDTH_WORLD - newW).coerceAtLeast(0f))
+                    val newY = (anchorY + (block.y - anchorY) * scale)
+                        .coerceIn(0f, (DocumentLayout.PAGE_HEIGHT_WORLD - newH).coerceAtLeast(0f))
+                    block.copy(
+                        x = newX,
+                        y = newY,
+                        width = newW,
+                        height = newH,
+                        fontSize = (block.fontSize * scale).coerceIn(16f, 180f),
+                    )
+                } else {
+                    block
+                }
+            }
+        }
+
+        val hasRemaining = newSelectedIndices.isNotEmpty() || selectedMathIds.isNotEmpty() || selectedTextIds.isNotEmpty()
+        val updatedBounds = if (hasRemaining) {
+            LassoSelectionManager.computeCombinedUnionBounds(
+                strokes = newStrokes,
+                selectedStrokeIndices = newSelectedIndices,
+                mathBlocks = newMathBlocks,
+                selectedMathBlockIds = selectedMathIds,
+                textBlocks = newTextBlocks,
+                selectedTextBlockIds = selectedTextIds,
+            )
+        } else {
+            null
+        }
+        val updated = history.commit(
+            current.copy(
+                strokes = newStrokes,
+                mathBlocks = newMathBlocks,
+                textBlocks = newTextBlocks,
+            ),
+        )
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = !hasRemaining)
+        if (hasRemaining && updatedBounds != null) {
+            _uiState.update {
+                it.copy(
+                    selectionPageId = pageId,
+                    selectedStrokeIndices = newSelectedIndices,
+                    selectedMathBlockIds = selectedMathIds,
+                    selectedTextBlockIds = selectedTextIds,
                     selectionBoundsLocal = updatedBounds,
                 )
             }
@@ -1125,20 +1379,24 @@ class EditorViewModel(
         val pageId = state.selectionPageId ?: return
         val bounds = state.selectionBoundsLocal ?: return
         val selectedStrokes = state.selectedStrokes
-        if (selectedStrokes.isEmpty()) return
+        val selectedMaths = state.selectedMathBlocksInLasso
+        val selectedTexts = state.selectedTextBlocksInLasso
+        if (selectedStrokes.isEmpty() && selectedMaths.isEmpty() && selectedTexts.isEmpty()) return
 
         StrokeClipboardStore.put(
             strokes = selectedStrokes,
             boundsLocal = bounds,
             sourcePageId = pageId,
             wasCut = false,
+            mathBlocks = selectedMaths,
+            textBlocks = selectedTexts,
         )
         _uiState.update {
             it.copy(
                 hasClipboardStrokes = true,
                 pasteAnchorPageId = null,
                 pasteAnchorLocal = null,
-                statusMessage = "已複製選取筆畫",
+                statusMessage = "已複製選取內容",
             )
         }
     }
@@ -1151,25 +1409,47 @@ class EditorViewModel(
         val bounds = state.selectionBoundsLocal ?: return
         val selected = state.selectedStrokeIndices
         val selectedStrokes = state.selectedStrokes
-        if (selected.isEmpty() || selectedStrokes.isEmpty()) return
+        val selectedMathIds = state.selectedMathBlockIds
+        val selectedTextIds = state.selectedTextBlockIds
+        val selectedMaths = state.selectedMathBlocksInLasso
+        val selectedTexts = state.selectedTextBlocksInLasso
+        if (selectedStrokes.isEmpty() && selectedMaths.isEmpty() && selectedTexts.isEmpty()) return
 
         StrokeClipboardStore.put(
             strokes = selectedStrokes,
             boundsLocal = bounds,
             sourcePageId = pageId,
             wasCut = true,
+            mathBlocks = selectedMaths,
+            textBlocks = selectedTexts,
         )
         val history = getOrCreateHistory(pageId)
         val current = history.currentState
-        val remaining = current.strokes.filterIndexed { index, _ -> index !in selected }
-        val updated = history.commit(current.copy(strokes = remaining))
+        val remainingStrokes = current.strokes.filterIndexed { index, _ -> index !in selected }
+        val remainingMaths = if (selectedMathIds.isEmpty()) {
+            current.mathBlocks
+        } else {
+            current.mathBlocks.filterNot { it.id in selectedMathIds }
+        }
+        val remainingTexts = if (selectedTextIds.isEmpty()) {
+            current.textBlocks
+        } else {
+            current.textBlocks.filterNot { it.id in selectedTextIds }
+        }
+        val updated = history.commit(
+            current.copy(
+                strokes = remainingStrokes,
+                mathBlocks = remainingMaths,
+                textBlocks = remainingTexts,
+            ),
+        )
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
         _uiState.update {
             it.copy(
                 hasClipboardStrokes = true,
                 pasteAnchorPageId = null,
                 pasteAnchorLocal = null,
-                statusMessage = "已剪下選取筆畫",
+                statusMessage = "已剪下選取內容",
             )
         }
     }
@@ -1179,8 +1459,21 @@ class EditorViewModel(
         targetCenterLocal: WorldPoint? = null,
     ) {
         commitSelectionStyleEdit()
+        when (StrokeClipboardStore.resolvedActiveKind()) {
+            ClipboardContentKind.MATH_BLOCK,
+            ClipboardContentKind.TEXT_BLOCK,
+            -> {
+                pasteClipboardBlock(
+                    targetPageId = targetPageId,
+                    targetCenterLocal = targetCenterLocal,
+                )
+                return
+            }
+            ClipboardContentKind.STROKES -> Unit
+            null -> return
+        }
         val payload = StrokeClipboardStore.current ?: return
-        if (payload.strokes.isEmpty()) return
+        if (!payload.isNotEmpty) return
 
         val state = _uiState.value
         val resolvedPageId = when {
@@ -1231,11 +1524,62 @@ class EditorViewModel(
                 newStrokes.add(piece)
             }
         }
-        if (pastedIndices.isEmpty()) return
+
+        val margin = StrokePastePlacement.PAGE_MARGIN_WORLD
+        val newMathBlocks = ArrayList<MathBlock>(current.mathBlocks.size + payload.mathBlocks.size)
+        newMathBlocks.addAll(current.mathBlocks)
+        val pastedMathIds = LinkedHashSet<String>()
+        for (srcMath in payload.mathBlocks) {
+            val newId = UUID.randomUUID().toString()
+            val maxX = (DocumentLayout.PAGE_WIDTH_WORLD - margin - srcMath.width).coerceAtLeast(margin)
+            val maxY = (DocumentLayout.PAGE_HEIGHT_WORLD - margin - srcMath.height).coerceAtLeast(margin)
+            newMathBlocks.add(
+                srcMath.copy(
+                    id = newId,
+                    pageId = resolvedPageId,
+                    x = (srcMath.x + translation.x).coerceIn(margin, maxX),
+                    y = (srcMath.y + translation.y).coerceIn(margin, maxY),
+                ),
+            )
+            pastedMathIds.add(newId)
+        }
+
+        val newTextBlocks = ArrayList<TextBlock>(current.textBlocks.size + payload.textBlocks.size)
+        newTextBlocks.addAll(current.textBlocks)
+        val pastedTextIds = LinkedHashSet<String>()
+        for (srcText in payload.textBlocks) {
+            val newId = UUID.randomUUID().toString()
+            val maxX = (DocumentLayout.PAGE_WIDTH_WORLD - margin - srcText.width).coerceAtLeast(margin)
+            val maxY = (DocumentLayout.PAGE_HEIGHT_WORLD - margin - srcText.height).coerceAtLeast(margin)
+            newTextBlocks.add(
+                srcText.copy(
+                    id = newId,
+                    pageId = resolvedPageId,
+                    x = (srcText.x + translation.x).coerceIn(margin, maxX),
+                    y = (srcText.y + translation.y).coerceIn(margin, maxY),
+                ),
+            )
+            pastedTextIds.add(newId)
+        }
+
+        if (pastedIndices.isEmpty() && pastedMathIds.isEmpty() && pastedTextIds.isEmpty()) return
 
         StrokeClipboardStore.incrementPasteCount()
-        val pastedBounds = LassoSelectionManager.computeUnionBounds(newStrokes, pastedIndices)
-        val updated = history.commit(current.copy(strokes = newStrokes))
+        val pastedBounds = LassoSelectionManager.computeCombinedUnionBounds(
+            strokes = newStrokes,
+            selectedStrokeIndices = pastedIndices,
+            mathBlocks = newMathBlocks,
+            selectedMathBlockIds = pastedMathIds,
+            textBlocks = newTextBlocks,
+            selectedTextBlockIds = pastedTextIds,
+        )
+        val updated = history.commit(
+            current.copy(
+                strokes = newStrokes,
+                mathBlocks = newMathBlocks,
+                textBlocks = newTextBlocks,
+            ),
+        )
         applyPageSnapshot(resolvedPageId, updated, markDirty = true, clearSelection = false)
 
         _uiState.update {
@@ -1243,7 +1587,10 @@ class EditorViewModel(
                 selectedTool = ToolType.LASSO,
                 selectionPageId = resolvedPageId,
                 selectedStrokeIndices = pastedIndices,
+                selectedMathBlockIds = pastedMathIds,
+                selectedTextBlockIds = pastedTextIds,
                 selectionBoundsLocal = pastedBounds,
+                selectedBlock = null,
                 pasteAnchorPageId = null,
                 pasteAnchorLocal = null,
             )
@@ -1380,12 +1727,30 @@ class EditorViewModel(
         val state = _uiState.value
         val pageId = state.selectionPageId ?: return
         val selected = state.selectedStrokeIndices
-        if (selected.isEmpty()) return
+        val selectedMathIds = state.selectedMathBlockIds
+        val selectedTextIds = state.selectedTextBlockIds
+        if (selected.isEmpty() && selectedMathIds.isEmpty() && selectedTextIds.isEmpty()) return
 
         val history = getOrCreateHistory(pageId)
         val current = history.currentState
-        val remaining = current.strokes.filterIndexed { index, _ -> index !in selected }
-        val updated = history.commit(current.copy(strokes = remaining))
+        val remainingStrokes = current.strokes.filterIndexed { index, _ -> index !in selected }
+        val remainingMaths = if (selectedMathIds.isEmpty()) {
+            current.mathBlocks
+        } else {
+            current.mathBlocks.filterNot { it.id in selectedMathIds }
+        }
+        val remainingTexts = if (selectedTextIds.isEmpty()) {
+            current.textBlocks
+        } else {
+            current.textBlocks.filterNot { it.id in selectedTextIds }
+        }
+        val updated = history.commit(
+            current.copy(
+                strokes = remainingStrokes,
+                mathBlocks = remainingMaths,
+                textBlocks = remainingTexts,
+            ),
+        )
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
     }
 
@@ -1419,6 +1784,8 @@ class EditorViewModel(
                 mathPreviewState = initialPreview,
                 isRecognizingText = false,
                 textPreviewState = null,
+                isRecognizingMixed = false,
+                mixedPreviewState = null,
             )
         }
 
@@ -1700,9 +2067,15 @@ class EditorViewModel(
         textPreviewJob = null
     }
 
+    private fun cancelMixedPreviewInternal() {
+        mixedPreviewJob?.cancel()
+        mixedPreviewJob = null
+    }
+
     private fun cancelConversionPreviewsInternal() {
         cancelMathPreviewInternal()
         cancelTextPreviewInternal()
+        cancelMixedPreviewInternal()
     }
 
     fun convertSelectedStrokesToText(languageOverride: TextRecognitionLanguage? = null) {
@@ -1750,6 +2123,8 @@ class EditorViewModel(
                 textPreviewState = initialPreview,
                 isRecognizingMath = false,
                 mathPreviewState = null,
+                isRecognizingMixed = false,
+                mixedPreviewState = null,
             )
         }
 
@@ -2023,6 +2398,426 @@ class EditorViewModel(
         }
     }
 
+    // --- Hybrid Mixed Text + Inline Math ("T+Σ") Recognition ---
+
+    fun convertSelectedStrokesToMixed() {
+        commitSelectionStyleEdit()
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        val selectedIndices = state.selectedStrokeIndices
+        val bounds = state.selectionBoundsLocal ?: return
+        if (selectedIndices.isEmpty() || state.isRecognizingAny) return
+
+        val history = getOrCreateHistory(pageId)
+        val currentSnapshot = history.currentState
+        val selectedStrokes = selectedIndices.sorted().mapNotNull { currentSnapshot.strokes.getOrNull(it) }
+        if (selectedStrokes.isEmpty()) return
+
+        val targetLanguage = state.textRecognitionLanguage
+        val colorAnalysis = StrokeColorAnalyzer.analyzeStrokes(selectedStrokes)
+        val resolvedColor = colorAnalysis.dominantColorArgb
+        val initialFontSize = estimateTextBlockFontSize(
+            selectedStrokes = selectedStrokes,
+            blockHeight = bounds.height.coerceAtLeast(48f),
+            lineCount = 1,
+        )
+
+        cancelConversionPreviewsInternal()
+        val initialPreview = MixedPreviewState(
+            pageId = pageId,
+            selectedStrokeIndices = selectedIndices,
+            targetBounds = bounds,
+            resolvedColorArgb = resolvedColor,
+            detectedColors = colorAnalysis.detectedColors,
+            colorSpans = emptyList(),
+            estimatedFontSize = initialFontSize,
+            isLoading = true,
+            language = targetLanguage,
+        )
+        _uiState.update {
+            it.copy(
+                isRecognizingMixed = true,
+                mixedPreviewState = initialPreview,
+                isRecognizingMath = false,
+                mathPreviewState = null,
+                isRecognizingText = false,
+                textPreviewState = null,
+            )
+        }
+
+        mixedPreviewJob = viewModelScope.launch {
+            try {
+                val clusters = withContext(Dispatchers.Default) {
+                    MixedContentSegmenter.segmentAndClassify(selectedStrokes)
+                }
+                if (clusters.isEmpty()) {
+                    _uiState.update { current ->
+                        val preview = current.mixedPreviewState
+                            ?: return@update current.copy(isRecognizingMixed = false)
+                        current.copy(
+                            isRecognizingMixed = false,
+                            mixedPreviewState = preview.copy(
+                                isLoading = false,
+                                errorMessage = "無法分段辨識選取的筆跡，請重新圈選清晰筆跡。",
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+
+                // Recognize each horizontal cluster in parallel with the appropriate offline engine
+                val recognizedSegments = coroutineScope {
+                    clusters.map { cluster ->
+                        async {
+                            val clusterStrokes = cluster.strokeIndices.mapNotNull {
+                                selectedStrokes.getOrNull(it)
+                            }
+                            val recognized = recognizeSingleMixedCluster(
+                                strokes = clusterStrokes,
+                                kind = cluster.kind,
+                                language = targetLanguage,
+                            )
+                            MixedSegmentPreview(
+                                strokeIndices = cluster.strokeIndices,
+                                kind = cluster.kind,
+                                recognizedValue = recognized,
+                                colorArgb = cluster.colorArgb,
+                                lineIndex = cluster.lineIndex,
+                                gapBeforeWorld = cluster.gapBeforeWorld,
+                            )
+                        }
+                    }.awaitAll()
+                }
+
+                val assembly = MixedContentSegmenter.assembleMixedContent(
+                    recognizedSegments.map { seg ->
+                        MixedRecognizedPiece(
+                            kind = seg.kind,
+                            value = seg.recognizedValue,
+                            colorArgb = seg.colorArgb,
+                            lineIndex = seg.lineIndex,
+                            gapBeforeWorld = seg.gapBeforeWorld,
+                        )
+                    },
+                )
+
+                if (assembly.content.isBlank()) {
+                    _uiState.update { current ->
+                        val preview = current.mixedPreviewState
+                            ?: return@update current.copy(isRecognizingMixed = false)
+                        current.copy(
+                            isRecognizingMixed = false,
+                            mixedPreviewState = preview.copy(
+                                isLoading = false,
+                                content = "",
+                                segments = recognizedSegments,
+                                errorMessage = "無法辨識混合內容，請重新圈選清晰筆跡或點擊「編輯語法」手動輸入。",
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+
+                val lineCount = assembly.content.lines().count { it.isNotBlank() }.coerceAtLeast(1)
+                val refinedFontSize = estimateTextBlockFontSize(
+                    selectedStrokes = selectedStrokes,
+                    blockHeight = bounds.height.coerceAtLeast(48f),
+                    lineCount = lineCount,
+                )
+                val finalSpans = if (colorAnalysis.isMultiColor) assembly.colorSpans else emptyList()
+
+                _uiState.update { current ->
+                    val preview = current.mixedPreviewState
+                        ?: return@update current.copy(isRecognizingMixed = false)
+                    current.copy(
+                        isRecognizingMixed = false,
+                        mixedPreviewState = preview.copy(
+                            isLoading = false,
+                            content = assembly.content,
+                            segments = recognizedSegments,
+                            colorSpans = finalSpans,
+                            estimatedFontSize = refinedFontSize,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e("EditorViewModel", "Mixed OCR conversion failed", t)
+                _uiState.update { current ->
+                    val preview = current.mixedPreviewState
+                        ?: return@update current.copy(isRecognizingMixed = false)
+                    current.copy(
+                        isRecognizingMixed = false,
+                        mixedPreviewState = preview.copy(
+                            isLoading = false,
+                            errorMessage = t.message ?: "混合內容辨識失敗，請稍後再試。",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Flips segment [segmentIndex] between [MixedSegmentKind.TEXT] and [MixedSegmentKind.MATH]
+     * inside the active [MixedPreviewState] and immediately re-recognizes just that segment.
+     */
+    fun toggleMixedSegmentKind(segmentIndex: Int) {
+        val preview = _uiState.value.mixedPreviewState ?: return
+        if (preview.isLoading || segmentIndex !in preview.segments.indices) return
+        val targetSegment = preview.segments[segmentIndex]
+        if (targetSegment.isReRecognizing) return
+
+        val history = getOrCreateHistory(preview.pageId)
+        val currentSnapshot = history.currentState
+        val selectedStrokes = preview.selectedStrokeIndices.sorted().mapNotNull {
+            currentSnapshot.strokes.getOrNull(it)
+        }
+        val clusterStrokes = targetSegment.strokeIndices.mapNotNull { selectedStrokes.getOrNull(it) }
+        if (clusterStrokes.isEmpty()) return
+
+        val nextKind = if (targetSegment.kind == MixedSegmentKind.MATH) {
+            MixedSegmentKind.TEXT
+        } else {
+            MixedSegmentKind.MATH
+        }
+
+        _uiState.update { state ->
+            val active = state.mixedPreviewState ?: return@update state
+            val updatedSegments = active.segments.mapIndexed { idx, seg ->
+                if (idx == segmentIndex) seg.copy(kind = nextKind, isReRecognizing = true) else seg
+            }
+            state.copy(mixedPreviewState = active.copy(segments = updatedSegments, errorMessage = null))
+        }
+
+        viewModelScope.launch {
+            try {
+                val reRecognized = recognizeSingleMixedCluster(
+                    strokes = clusterStrokes,
+                    kind = nextKind,
+                    language = preview.language,
+                )
+                _uiState.update { state ->
+                    val active = state.mixedPreviewState ?: return@update state
+                    if (segmentIndex !in active.segments.indices) return@update state
+                    val updatedSegments = active.segments.mapIndexed { idx, seg ->
+                        if (idx == segmentIndex) {
+                            seg.copy(
+                                kind = nextKind,
+                                recognizedValue = reRecognized,
+                                isReRecognizing = false,
+                            )
+                        } else {
+                            seg
+                        }
+                    }
+                    val assembly = MixedContentSegmenter.assembleMixedContent(
+                        updatedSegments.map { seg ->
+                            MixedRecognizedPiece(
+                                kind = seg.kind,
+                                value = seg.recognizedValue,
+                                colorArgb = seg.colorArgb,
+                                lineIndex = seg.lineIndex,
+                                gapBeforeWorld = seg.gapBeforeWorld,
+                            )
+                        },
+                    )
+                    val spans = if (active.detectedColors.size > 1) assembly.colorSpans else emptyList()
+                    state.copy(
+                        mixedPreviewState = active.copy(
+                            segments = updatedSegments,
+                            content = assembly.content,
+                            colorSpans = spans,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _uiState.update { state ->
+                    val active = state.mixedPreviewState ?: return@update state
+                    val restored = active.segments.mapIndexed { idx, seg ->
+                        if (idx == segmentIndex) seg.copy(isReRecognizing = false) else seg
+                    }
+                    state.copy(
+                        mixedPreviewState = active.copy(
+                            segments = restored,
+                            errorMessage = t.message ?: "重新辨識分段失敗。",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateMixedPreviewContent(updatedContent: String) {
+        _uiState.update { state ->
+            val preview = state.mixedPreviewState ?: return@update state
+            val remappedSpans = if (preview.colorSpans.isEmpty()) {
+                emptyList()
+            } else {
+                StrokeColorAnalyzer.remapSpansOnEdit(
+                    oldText = preview.content,
+                    oldSpans = preview.colorSpans,
+                    newText = updatedContent,
+                    fallbackColorArgb = preview.resolvedColorArgb,
+                )
+            }
+            state.copy(
+                mixedPreviewState = preview.copy(
+                    content = updatedContent,
+                    colorSpans = remappedSpans,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun confirmMixedPreviewReplace() {
+        val preview = _uiState.value.mixedPreviewState ?: return
+        val cleanContent = preview.content.trim()
+        if (preview.isLoading || preview.segments.any { it.isReRecognizing } || cleanContent.isEmpty()) return
+
+        cancelMixedPreviewInternal()
+        val history = getOrCreateHistory(preview.pageId)
+        val currentSnapshot = history.currentState
+        val remainingStrokes = currentSnapshot.strokes.filterIndexed { index, _ ->
+            index !in preview.selectedStrokeIndices
+        }
+        val bounds = preview.targetBounds
+        val finalSpans = if (preview.colorSpans.isEmpty()) {
+            emptyList()
+        } else {
+            StrokeColorAnalyzer.remapSpansOnEdit(
+                oldText = preview.content,
+                oldSpans = preview.colorSpans,
+                newText = cleanContent,
+                fallbackColorArgb = preview.resolvedColorArgb,
+            )
+        }
+        val richBlock = RichTextMathBlock(
+            id = UUID.randomUUID().toString(),
+            pageId = preview.pageId,
+            content = cleanContent,
+            x = bounds.left,
+            y = bounds.top,
+            width = bounds.width.coerceAtLeast(120f),
+            height = bounds.height.coerceAtLeast(48f),
+            fontSize = preview.estimatedFontSize,
+            colorArgb = preview.resolvedColorArgb,
+            colorSpans = finalSpans,
+        )
+
+        val updatedSnapshot = history.commit(
+            currentSnapshot.copy(
+                strokes = remainingStrokes,
+                textBlocks = currentSnapshot.textBlocks + richBlock.toTextBlock(),
+            ),
+        )
+        applyPageSnapshot(preview.pageId, updatedSnapshot, markDirty = true, clearSelection = true)
+        _uiState.update {
+            it.copy(
+                isRecognizingMixed = false,
+                mixedPreviewState = null,
+                statusMessage = "已將手寫筆跡替換為混合文字與公式。",
+            )
+        }
+    }
+
+    fun confirmMixedPreviewKeepBoth() {
+        val preview = _uiState.value.mixedPreviewState ?: return
+        val cleanContent = preview.content.trim()
+        if (preview.isLoading || preview.segments.any { it.isReRecognizing } || cleanContent.isEmpty()) return
+
+        cancelMixedPreviewInternal()
+        val history = getOrCreateHistory(preview.pageId)
+        val currentSnapshot = history.currentState
+        val bounds = preview.targetBounds
+        val blockWidth = bounds.width.coerceAtLeast(120f)
+        val blockHeight = bounds.height.coerceAtLeast(48f)
+        val placementOrigin = MathPreviewPositioning.computeKeepBothBlockOrigin(
+            selectionBounds = bounds,
+            blockWidth = blockWidth,
+            blockHeight = blockHeight,
+        )
+        val finalSpans = if (preview.colorSpans.isEmpty()) {
+            emptyList()
+        } else {
+            StrokeColorAnalyzer.remapSpansOnEdit(
+                oldText = preview.content,
+                oldSpans = preview.colorSpans,
+                newText = cleanContent,
+                fallbackColorArgb = preview.resolvedColorArgb,
+            )
+        }
+        val richBlock = RichTextMathBlock(
+            id = UUID.randomUUID().toString(),
+            pageId = preview.pageId,
+            content = cleanContent,
+            x = placementOrigin.x,
+            y = placementOrigin.y,
+            width = blockWidth,
+            height = blockHeight,
+            fontSize = preview.estimatedFontSize,
+            colorArgb = preview.resolvedColorArgb,
+            colorSpans = finalSpans,
+        )
+
+        val updatedSnapshot = history.commit(
+            currentSnapshot.copy(
+                textBlocks = currentSnapshot.textBlocks + richBlock.toTextBlock(),
+            ),
+        )
+        applyPageSnapshot(preview.pageId, updatedSnapshot, markDirty = true, clearSelection = true)
+        _uiState.update {
+            it.copy(
+                isRecognizingMixed = false,
+                mixedPreviewState = null,
+                statusMessage = "已保留原手寫筆跡，並於旁邊插入混合文字與公式。",
+            )
+        }
+    }
+
+    fun dismissMixedPreview() {
+        cancelMixedPreviewInternal()
+        _uiState.update { state ->
+            if (state.mixedPreviewState == null && !state.isRecognizingMixed) {
+                state
+            } else {
+                state.copy(
+                    isRecognizingMixed = false,
+                    mixedPreviewState = null,
+                )
+            }
+        }
+    }
+
+    private suspend fun recognizeSingleMixedCluster(
+        strokes: List<Stroke>,
+        kind: MixedSegmentKind,
+        language: TextRecognitionLanguage,
+    ): String {
+        if (strokes.isEmpty()) return ""
+        return when (kind) {
+            MixedSegmentKind.MATH -> withContext(Dispatchers.Default) {
+                val bitmap = StrokeBitmapRenderer.renderToOcrBitmap(strokes)
+                    ?: return@withContext ""
+                try {
+                    mathRecognizer.recognize(bitmap).latex.trim()
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            MixedSegmentKind.TEXT -> {
+                val recognizer = textRecognizer ?: return ""
+                recognizer.recognize(strokes = strokes, language = language).text.trim()
+            }
+        }
+    }
+
     private fun estimateTextBlockFontSize(
         selectedStrokes: List<Stroke>,
         blockHeight: Float,
@@ -2069,6 +2864,437 @@ class EditorViewModel(
         }
         val updated = history.commit(current.copy(mathBlocks = updatedBlocks))
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
+    }
+
+    // --- Unified Block Selection & Actions (Cut / Copy / Paste / Duplicate / Edit / Style / Delete) ---
+
+    fun selectMathBlock(pageId: String, blockId: String) {
+        val exists = _uiState.value.mathBlocksByPageId[pageId]?.any { it.id == blockId } == true
+        if (!exists) return
+        commitSelectionStyleEdit()
+        cancelConversionPreviewsInternal()
+        _uiState.update { state ->
+            state.copy(
+                selectionPageId = null,
+                selectedStrokeIndices = emptySet(),
+                selectionBoundsLocal = null,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
+                selectedBlock = SelectedBlockRef(
+                    pageId = pageId,
+                    blockId = blockId,
+                    kind = SelectedBlockKind.MATH,
+                ),
+            )
+        }
+    }
+
+    fun selectTextBlock(pageId: String, blockId: String) {
+        val exists = _uiState.value.textBlocksByPageId[pageId]?.any { it.id == blockId } == true
+        if (!exists) return
+        commitSelectionStyleEdit()
+        cancelConversionPreviewsInternal()
+        _uiState.update { state ->
+            state.copy(
+                selectionPageId = null,
+                selectedStrokeIndices = emptySet(),
+                selectionBoundsLocal = null,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
+                selectedBlock = SelectedBlockRef(
+                    pageId = pageId,
+                    blockId = blockId,
+                    kind = SelectedBlockKind.TEXT,
+                ),
+            )
+        }
+    }
+
+    fun clearSelectedBlock() {
+        _uiState.update { state ->
+            if (state.selectedBlock == null) state else state.copy(selectedBlock = null)
+        }
+    }
+
+    fun copySelectedBlock(): String? {
+        val state = _uiState.value
+        val ref = state.selectedBlock ?: return null
+        return when (ref.kind) {
+            SelectedBlockKind.MATH -> {
+                val block = state.selectedMathBlock ?: return null
+                BlockClipboardStore.putMath(block = block, sourcePageId = ref.pageId, wasCut = false)
+                _uiState.update {
+                    it.copy(
+                        hasClipboardStrokes = true,
+                        pasteAnchorPageId = null,
+                        pasteAnchorLocal = null,
+                        statusMessage = "已複製公式",
+                    )
+                }
+                block.latex
+            }
+            SelectedBlockKind.TEXT -> {
+                val block = state.selectedTextBlock ?: return null
+                BlockClipboardStore.putText(block = block, sourcePageId = ref.pageId, wasCut = false)
+                _uiState.update {
+                    it.copy(
+                        hasClipboardStrokes = true,
+                        pasteAnchorPageId = null,
+                        pasteAnchorLocal = null,
+                        statusMessage = "已複製文字",
+                    )
+                }
+                block.text
+            }
+        }
+    }
+
+    fun cutSelectedBlock(): String? {
+        val state = _uiState.value
+        val ref = state.selectedBlock ?: return null
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+
+        return when (ref.kind) {
+            SelectedBlockKind.MATH -> {
+                val block = current.mathBlocks.firstOrNull { it.id == ref.blockId } ?: return null
+                BlockClipboardStore.putMath(block = block, sourcePageId = ref.pageId, wasCut = true)
+                val updated = history.commit(
+                    current.copy(mathBlocks = current.mathBlocks.filterNot { it.id == ref.blockId }),
+                )
+                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+                _uiState.update {
+                    it.copy(
+                        selectedBlock = null,
+                        hasClipboardStrokes = true,
+                        pasteAnchorPageId = null,
+                        pasteAnchorLocal = null,
+                        statusMessage = "已剪下公式",
+                    )
+                }
+                block.latex
+            }
+            SelectedBlockKind.TEXT -> {
+                val block = current.textBlocks.firstOrNull { it.id == ref.blockId } ?: return null
+                BlockClipboardStore.putText(block = block, sourcePageId = ref.pageId, wasCut = true)
+                val updated = history.commit(
+                    current.copy(textBlocks = current.textBlocks.filterNot { it.id == ref.blockId }),
+                )
+                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+                _uiState.update {
+                    it.copy(
+                        selectedBlock = null,
+                        hasClipboardStrokes = true,
+                        pasteAnchorPageId = null,
+                        pasteAnchorLocal = null,
+                        statusMessage = "已剪下文字",
+                    )
+                }
+                block.text
+            }
+        }
+    }
+
+    fun duplicateSelectedBlock() {
+        val state = _uiState.value
+        val ref = state.selectedBlock ?: return
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+        val offset = StrokePastePlacement.CASCADE_OFFSET_WORLD
+        val margin = StrokePastePlacement.PAGE_MARGIN_WORLD
+
+        when (ref.kind) {
+            SelectedBlockKind.MATH -> {
+                val block = current.mathBlocks.firstOrNull { it.id == ref.blockId } ?: return
+                val maxX = (DocumentLayout.PAGE_WIDTH_WORLD - margin - block.width).coerceAtLeast(margin)
+                val maxY = (DocumentLayout.PAGE_HEIGHT_WORLD - margin - block.height).coerceAtLeast(margin)
+                val cloned = block.copy(
+                    id = UUID.randomUUID().toString(),
+                    x = (block.x + offset).coerceIn(margin, maxX),
+                    y = (block.y + offset).coerceIn(margin, maxY),
+                )
+                val updated = history.commit(current.copy(mathBlocks = current.mathBlocks + cloned))
+                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+                _uiState.update {
+                    it.copy(
+                        selectedBlock = SelectedBlockRef(
+                            pageId = ref.pageId,
+                            blockId = cloned.id,
+                            kind = SelectedBlockKind.MATH,
+                        ),
+                        statusMessage = "已複製一份公式",
+                    )
+                }
+            }
+            SelectedBlockKind.TEXT -> {
+                val block = current.textBlocks.firstOrNull { it.id == ref.blockId } ?: return
+                val maxX = (DocumentLayout.PAGE_WIDTH_WORLD - margin - block.width).coerceAtLeast(margin)
+                val maxY = (DocumentLayout.PAGE_HEIGHT_WORLD - margin - block.height).coerceAtLeast(margin)
+                val cloned = block.copy(
+                    id = UUID.randomUUID().toString(),
+                    x = (block.x + offset).coerceIn(margin, maxX),
+                    y = (block.y + offset).coerceIn(margin, maxY),
+                )
+                val updated = history.commit(current.copy(textBlocks = current.textBlocks + cloned))
+                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+                _uiState.update {
+                    it.copy(
+                        selectedBlock = SelectedBlockRef(
+                            pageId = ref.pageId,
+                            blockId = cloned.id,
+                            kind = SelectedBlockKind.TEXT,
+                        ),
+                        statusMessage = "已複製一份文字",
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteSelectedBlock() {
+        val state = _uiState.value
+        val ref = state.selectedBlock ?: return
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+
+        when (ref.kind) {
+            SelectedBlockKind.MATH -> {
+                if (current.mathBlocks.none { it.id == ref.blockId }) return
+                val updated = history.commit(
+                    current.copy(mathBlocks = current.mathBlocks.filterNot { it.id == ref.blockId }),
+                )
+                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+                _uiState.update {
+                    it.copy(selectedBlock = null, statusMessage = "已刪除公式")
+                }
+            }
+            SelectedBlockKind.TEXT -> {
+                if (current.textBlocks.none { it.id == ref.blockId }) return
+                val updated = history.commit(
+                    current.copy(textBlocks = current.textBlocks.filterNot { it.id == ref.blockId }),
+                )
+                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+                _uiState.update {
+                    it.copy(selectedBlock = null, statusMessage = "已刪除文字")
+                }
+            }
+        }
+    }
+
+    fun resizeSelectedBlock(anchorX: Float, anchorY: Float, scale: Float) {
+        if (kotlin.math.abs(scale - 1f) < 0.005f) return
+        val ref = _uiState.value.selectedBlock ?: return
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+
+        when (ref.kind) {
+            SelectedBlockKind.MATH -> {
+                val existing = current.mathBlocks.firstOrNull { it.id == ref.blockId } ?: return
+                val newW = (existing.width * scale).coerceIn(48f, DocumentLayout.PAGE_WIDTH_WORLD - 16f)
+                val newH = (existing.height * scale).coerceIn(32f, DocumentLayout.PAGE_HEIGHT_WORLD - 16f)
+                val newX = (anchorX + (existing.x - anchorX) * scale)
+                    .coerceIn(0f, (DocumentLayout.PAGE_WIDTH_WORLD - newW).coerceAtLeast(0f))
+                val newY = (anchorY + (existing.y - anchorY) * scale)
+                    .coerceIn(0f, (DocumentLayout.PAGE_HEIGHT_WORLD - newH).coerceAtLeast(0f))
+                val resized = existing.copy(
+                    x = newX,
+                    y = newY,
+                    width = newW,
+                    height = newH,
+                    fontSize = (existing.fontSize * scale).coerceIn(24f, 200f),
+                )
+                val updated = history.commit(
+                    current.copy(mathBlocks = current.mathBlocks.map { if (it.id == ref.blockId) resized else it }),
+                )
+                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+            }
+            SelectedBlockKind.TEXT -> {
+                val existing = current.textBlocks.firstOrNull { it.id == ref.blockId } ?: return
+                val newW = (existing.width * scale).coerceIn(48f, DocumentLayout.PAGE_WIDTH_WORLD - 16f)
+                val newH = (existing.height * scale).coerceIn(28f, DocumentLayout.PAGE_HEIGHT_WORLD - 16f)
+                val newX = (anchorX + (existing.x - anchorX) * scale)
+                    .coerceIn(0f, (DocumentLayout.PAGE_WIDTH_WORLD - newW).coerceAtLeast(0f))
+                val newY = (anchorY + (existing.y - anchorY) * scale)
+                    .coerceIn(0f, (DocumentLayout.PAGE_HEIGHT_WORLD - newH).coerceAtLeast(0f))
+                val resized = existing.copy(
+                    x = newX,
+                    y = newY,
+                    width = newW,
+                    height = newH,
+                    fontSize = (existing.fontSize * scale).coerceIn(16f, 180f),
+                )
+                val updated = history.commit(
+                    current.copy(textBlocks = current.textBlocks.map { if (it.id == ref.blockId) resized else it }),
+                )
+                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+            }
+        }
+    }
+
+    fun updateSelectedMathBlock(
+        latex: String? = null,
+        colorArgb: Int? = null,
+        fontSize: Float? = null,
+    ) {
+        val ref = _uiState.value.selectedBlock ?: return
+        if (ref.kind != SelectedBlockKind.MATH) return
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+        val existing = current.mathBlocks.firstOrNull { it.id == ref.blockId } ?: return
+
+        val newLatex = latex?.trim()?.takeIf { it.isNotEmpty() } ?: existing.latex
+        val newColor = colorArgb?.let { InkColorPalette.toOpaqueArgb(it) } ?: existing.textColorArgb
+        val newFontSize = fontSize?.coerceIn(32f, 140f) ?: existing.fontSize
+        val sizeRatio = if (existing.fontSize > 0f) newFontSize / existing.fontSize else 1f
+        val updatedBlock = existing.copy(
+            latex = newLatex,
+            textColorArgb = newColor,
+            fontSize = newFontSize,
+            width = (existing.width * sizeRatio).coerceIn(64f, DocumentLayout.PAGE_WIDTH_WORLD - 32f),
+            height = (existing.height * sizeRatio).coerceIn(40f, DocumentLayout.PAGE_HEIGHT_WORLD - 32f),
+        )
+        if (updatedBlock == existing) return
+
+        val updatedBlocks = current.mathBlocks.map { if (it.id == ref.blockId) updatedBlock else it }
+        val updated = history.commit(current.copy(mathBlocks = updatedBlocks))
+        applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+    }
+
+    fun updateSelectedTextBlock(
+        text: String? = null,
+        colorArgb: Int? = null,
+        fontSize: Float? = null,
+    ) {
+        val ref = _uiState.value.selectedBlock ?: return
+        if (ref.kind != SelectedBlockKind.TEXT) return
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+        val existing = current.textBlocks.firstOrNull { it.id == ref.blockId } ?: return
+
+        val textChanged = text != null && text.trim() != existing.text
+        val colorChanged = colorArgb != null && InkColorPalette.toOpaqueArgb(colorArgb) != existing.color
+        val newText = text?.trim()?.takeIf { it.isNotEmpty() } ?: existing.text
+        val newColor = colorArgb?.let { InkColorPalette.toOpaqueArgb(it) } ?: existing.color
+        val newFontSize = fontSize?.coerceIn(20f, 120f) ?: existing.fontSize
+        val updatedBlock = existing.copy(
+            text = newText,
+            color = newColor,
+            // Clear stale per-word spans if text or unified color was explicitly updated
+            colorSpans = if (textChanged || colorChanged) emptyList() else existing.colorSpans,
+            fontSize = newFontSize,
+        )
+        if (updatedBlock == existing) return
+
+        val updatedBlocks = current.textBlocks.map { if (it.id == ref.blockId) updatedBlock else it }
+        val updated = history.commit(current.copy(textBlocks = updatedBlocks))
+        applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+    }
+
+    private fun pasteClipboardBlock(
+        targetPageId: String? = null,
+        targetCenterLocal: WorldPoint? = null,
+    ) {
+        val payload = BlockClipboardStore.current ?: return
+        val state = _uiState.value
+        val resolvedPageId = when {
+            !targetPageId.isNullOrEmpty() && state.pages.any { it.id == targetPageId } -> targetPageId
+            state.selectedBlock != null && state.pages.any { it.id == state.selectedBlock.pageId } -> state.selectedBlock.pageId
+            state.currentPageId.isNotEmpty() -> state.currentPageId
+            else -> return
+        }
+        val targetPageIndex = state.pages.indexOfFirst { it.id == resolvedPageId }
+        if (targetPageIndex < 0) return
+
+        val translation = if (targetCenterLocal != null) {
+            StrokePastePlacement.computeTranslationToCenter(
+                sourceBounds = payload.boundsLocal,
+                targetCenterLocal = targetCenterLocal,
+            )
+        } else {
+            val samePage = resolvedPageId == payload.sourcePageId
+            val samePageVisible = samePage && isLocalBoundsVisibleOnScreen(
+                pageIndex = targetPageIndex,
+                boundsLocal = payload.boundsLocal,
+                viewport = state.viewport,
+            )
+            val fallbackCenterLocal = computeViewportCenterLocalForPage(
+                pageIndex = targetPageIndex,
+                viewport = state.viewport,
+            )
+            StrokePastePlacement.computeAutoPasteTranslation(
+                sourceBounds = payload.boundsLocal,
+                samePageVisible = samePageVisible,
+                wasCut = payload.wasCut,
+                pasteCount = payload.pasteCount,
+                fallbackCenterLocal = fallbackCenterLocal,
+            )
+        }
+
+        val history = getOrCreateHistory(resolvedPageId)
+        val current = history.currentState
+        val newId = UUID.randomUUID().toString()
+        val margin = StrokePastePlacement.PAGE_MARGIN_WORLD
+
+        when (payload) {
+            is CopiedBlockPayload.Math -> {
+                val src = payload.block
+                val maxX = (DocumentLayout.PAGE_WIDTH_WORLD - margin - src.width).coerceAtLeast(margin)
+                val maxY = (DocumentLayout.PAGE_HEIGHT_WORLD - margin - src.height).coerceAtLeast(margin)
+                val pasted = src.copy(
+                    id = newId,
+                    pageId = resolvedPageId,
+                    x = (src.x + translation.x).coerceIn(margin, maxX),
+                    y = (src.y + translation.y).coerceIn(margin, maxY),
+                )
+                BlockClipboardStore.incrementPasteCount()
+                val updated = history.commit(current.copy(mathBlocks = current.mathBlocks + pasted))
+                applyPageSnapshot(resolvedPageId, updated, markDirty = true, clearSelection = false)
+                _uiState.update {
+                    it.copy(
+                        selectedBlock = SelectedBlockRef(
+                            pageId = resolvedPageId,
+                            blockId = newId,
+                            kind = SelectedBlockKind.MATH,
+                        ),
+                        selectionPageId = null,
+                        selectedStrokeIndices = emptySet(),
+                        selectionBoundsLocal = null,
+                        pasteAnchorPageId = null,
+                        pasteAnchorLocal = null,
+                        statusMessage = "已貼上公式",
+                    )
+                }
+            }
+            is CopiedBlockPayload.Text -> {
+                val src = payload.block
+                val maxX = (DocumentLayout.PAGE_WIDTH_WORLD - margin - src.width).coerceAtLeast(margin)
+                val maxY = (DocumentLayout.PAGE_HEIGHT_WORLD - margin - src.height).coerceAtLeast(margin)
+                val pasted = src.copy(
+                    id = newId,
+                    pageId = resolvedPageId,
+                    x = (src.x + translation.x).coerceIn(margin, maxX),
+                    y = (src.y + translation.y).coerceIn(margin, maxY),
+                )
+                BlockClipboardStore.incrementPasteCount()
+                val updated = history.commit(current.copy(textBlocks = current.textBlocks + pasted))
+                applyPageSnapshot(resolvedPageId, updated, markDirty = true, clearSelection = false)
+                _uiState.update {
+                    it.copy(
+                        selectedBlock = SelectedBlockRef(
+                            pageId = resolvedPageId,
+                            blockId = newId,
+                            kind = SelectedBlockKind.TEXT,
+                        ),
+                        selectionPageId = null,
+                        selectedStrokeIndices = emptySet(),
+                        selectionBoundsLocal = null,
+                        pasteAnchorPageId = null,
+                        pasteAnchorLocal = null,
+                        statusMessage = "已貼上文字",
+                    )
+                }
+            }
+        }
     }
 
     fun showStatusMessage(message: String) {
@@ -2195,6 +3421,17 @@ class EditorViewModel(
 
         _uiState.update { state ->
             val nextRev = (state.thumbnailRevisions[pageId] ?: 0L) + if (markDirty) 1L else 0L
+            val nextSelectedBlock = when {
+                clearSelection -> null
+                state.selectedBlock?.pageId == pageId -> {
+                    val stillExists = when (state.selectedBlock.kind) {
+                        SelectedBlockKind.MATH -> snapshot.mathBlocks.any { it.id == state.selectedBlock.blockId }
+                        SelectedBlockKind.TEXT -> snapshot.textBlocks.any { it.id == state.selectedBlock.blockId }
+                    }
+                    if (stillExists) state.selectedBlock else null
+                }
+                else -> state.selectedBlock
+            }
             state.copy(
                 strokesByPageId = state.strokesByPageId + (pageId to snapshot.strokes),
                 mathBlocksByPageId = state.mathBlocksByPageId + (pageId to snapshot.mathBlocks),
@@ -2206,11 +3443,16 @@ class EditorViewModel(
                 },
                 selectionPageId = if (clearSelection) null else state.selectionPageId,
                 selectedStrokeIndices = if (clearSelection) emptySet() else state.selectedStrokeIndices,
+                selectedMathBlockIds = if (clearSelection) emptySet() else state.selectedMathBlockIds,
+                selectedTextBlockIds = if (clearSelection) emptySet() else state.selectedTextBlockIds,
                 selectionBoundsLocal = if (clearSelection) null else state.selectionBoundsLocal,
+                selectedBlock = nextSelectedBlock,
                 mathPreviewState = if (clearSelection) null else state.mathPreviewState,
                 isRecognizingMath = if (clearSelection) false else state.isRecognizingMath,
                 textPreviewState = if (clearSelection) null else state.textPreviewState,
                 isRecognizingText = if (clearSelection) false else state.isRecognizingText,
+                mixedPreviewState = if (clearSelection) null else state.mixedPreviewState,
+                isRecognizingMixed = if (clearSelection) false else state.isRecognizingMixed,
                 pasteAnchorPageId = if (clearSelection) null else state.pasteAnchorPageId,
                 pasteAnchorLocal = if (clearSelection) null else state.pasteAnchorLocal,
                 canUndo = activeHistory?.canUndo ?: false,
