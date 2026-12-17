@@ -33,8 +33,8 @@
   - **套索選取、向量剪貼簿與即時樣式修改（`LassoSelectionManager`、`StrokeClipboard` & `LassoStylePopover`）**：
     - 浮動操作列採精簡純符號設計（S Pen 懸停顯示功能名稱），提供 **剪下**、**複製**、**貼上**（跨頁／跨筆記本共用，亦支援頂部工具列一鍵貼上與空白處輕點就地貼上）、**變更模式（即時預覽修改選取筆畫顏色與粗細，保留原筆刷與透明度並單步 Undo）**、**`Σ` 公式**、**`T` 文字** 與 **刪除**。
     - 支援點擊選取框外任意處（S Pen 或手指）立即取消選取；於虛線框內以 S Pen 或單指拖曳即可零延遲同步平移筆跡、選取框與浮動操作列，放開時寫入單一 Undo 紀錄並觸發自動存檔。
-  - **離線數學公式辨識**：內建 **Pix2Text MFR 1.5**（DeiT Encoder + TrOCR Decoder）ONNX 模型，將選取筆跡轉為高對比黑字白底 Bitmap 後於本機執行自回歸解碼與 ByteLevel BPE 轉譯（無模型檔時自動降級至 `MockMathRecognizer`），並以 `ru.noties:jlatexmath-android`（`JLatexMathDrawable`）無框融合渲染至筆記紙面（支援拖曳、點擊編輯／複製 LaTeX 及 Undo 還原）。
-  - **離線中英自動手寫轉文字（`DigitalInkTextRecognizer`）**：整合 Google ML Kit Digital Ink Recognition `19.0.0`（支援 16 KB ELF 對齊），採自由畫布向量辨識（`(x, y, t)` 單調時間戳正規化並自動過濾螢光筆）與 **`中英自動`（`AUTO`）雙模型辨識**（並行結合 `zh-Hani-TW` 與 `en-US`，並支援手動切換繁體中文／英文與一鍵切換候選詞），轉換為可拖曳、可編輯內容、可調字級與可複製的 `TextBlock` 印刷文字區塊（同樣支援 Undo 還原回手寫筆跡）。
+  - **離線數學公式辨識與非破壞性公式預覽卡（`MathConversionPreviewCard`）**：內建 **Pix2Text MFR 1.5**（DeiT Encoder + TrOCR Decoder）ONNX 模型，將選取筆跡轉為高對比黑字白底 Bitmap 後於本機執行自回歸解碼與 ByteLevel BPE 轉譯（無模型檔時自動降級至 `MockMathRecognizer`）。辨識完成先於選取框旁彈出懸浮預覽卡（顯示 `JLatexMathDrawable` 即時渲染、信心度、展開編輯 LaTeX 語法），確認後可選擇 **替換**、**保留兩者** 或 **取消**；並結合 `StrokeColorAnalyzer` 與 `LatexDrawableRenderer.normalizeColorMacros` 保留原手寫色彩，無框融合渲染至筆記紙面（支援拖曳移位與 Undo 還原）。
+  - **離線中英自動手寫轉文字與多色保留預覽卡（`DigitalInkTextRecognizer` & `TextConversionPreviewCard`）**：整合 Google ML Kit Digital Ink Recognition `19.0.0`（支援 16 KB ELF 對齊），採自由畫布向量辨識（`(x, y, t)` 單調時間戳正規化並自動過濾螢光筆）與 **`中英自動`（`AUTO`）雙模型辨識**（並行結合 `zh-Hani-TW` 與 `en-US`）。辨識結果先以懸浮預覽卡並列對照（支援即時編輯文字、切換語系／候選詞及選擇 **替換**／**保留兩者**／**取消**），並透過 `StrokeColorAnalyzer` 與 `ColoredTextSpan` 在畫布與縮圖中完整保留多色手寫的原始字色（同樣支援拖曳移位與 Undo 還原回手寫筆跡）。
 - **本機原子持久化與 PDF 規劃**
   - 使用 **Room（SQLite + KSP，v4 含 `MIGRATION_1_2`、`MIGRATION_3_4`）** 管理巢狀資料夾、筆記本（最愛、歸屬資料夾、軟刪除狀態）、12 款頁面範本、排序與書籤狀態。
   - 每頁筆跡以 `androidx.ink:ink-storage` 編碼保存於 `context.filesDir/strokes/{pageId}.ink`，公式區塊與印刷文字區塊分別保存於 `{pageId}.math.json` 與 `{pageId}.text.json`，第一頁縮圖快取於 `context.filesDir/thumbnails/notebook_{notebookId}.png`，皆採 `.tmp` + `fd.sync()` + 原子重新命名寫入，並支援 500ms 防抖、切頁、返回與 `ON_PAUSE` 自動存檔。
@@ -66,16 +66,16 @@ app/src/main/java/com/example/mynotes/
 │   ├── local/          # AppDatabase (Room v4)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)、TextBlockFileStorage (.text.json)、NotebookThumbnailManager、PenPreferences、StrokeThicknessPreferences、InkColorPalettePreferences、EraserPreferences、HighlighterPreferences
 │   └── repository/     # NotebookRepositoryImpl（協調 Room 交易與檔案原子存取）
 ├── domain/
-│   └── model/          # 領域模型（Folder、Notebook、NotePage、BookmarkedPageSummary、PageTemplate、MathBlock、TextBlock、ToolType）
+│   └── model/          # 領域模型（Folder、Notebook、NotePage、BookmarkedPageSummary、PageTemplate、MathBlock、TextBlock / ColoredTextSpan、ToolType）
 ├── engine/
-│   ├── ink/            # InkToolManager、PenStyle、StrokeEraser、InkEraserEngine、StraightLineHighlighter、LassoSelectionManager、StrokeClipboard、PageStrokeClipper、UndoRedoManager、CanvasViewportTransform、DocumentLayout、PageTemplateRenderer、PageThumbnailCache
+│   ├── ink/            # InkToolManager、PenStyle、StrokeEraser、InkEraserEngine、StraightLineHighlighter、LassoSelectionManager、StrokeColorAnalyzer、StrokeClipboard、PageStrokeClipper、UndoRedoManager、CanvasViewportTransform、DocumentLayout、PageTemplateRenderer、PageThumbnailCache
 │   ├── ocr/            # StrokeBitmapRenderer、MathImagePreprocessor、Pix2TextOnnxMathRecognizer、ByteLevelBpeTokenizer、MathLatexPostProcessor、LatexDrawableRenderer、MockMathRecognizer、DigitalInkTextRecognizer
 │   └── pdf/            # PdfEngineContract（Phase 5 原生 PDF 匯入與匯出）
 └── ui/
     ├── theme/          # Material 3 色彩與字體主題
     ├── components/     # 共用視覺化元件（PageTemplatePickerDialog、PageTemplatePreviewStrip、PageTemplatePreviewCard）
     ├── home/           # 平板雙欄書架主畫面（HomeScreen、HomeNavigationSidebar、HomeViewModel）
-    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LassoStylePopover、MathBlockOverlay、TextBlockOverlay）
+    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LassoStylePopover、MathConversionPreviewCard、TextConversionPreviewCard、MathBlockOverlay、TextBlockOverlay）
     └── MyNotesApp.kt   # Compose Navigation（Home <-> Editor）
 ```
 

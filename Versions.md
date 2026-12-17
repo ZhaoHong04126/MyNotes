@@ -4,6 +4,28 @@
 
 ---
 
+## v0.23.0 — 2026-12-17 (`cb22979`)
+**非破壞性公式／文字懸浮轉換預覽卡片（替換／保留兩者／取消）與手寫多色原色保留引擎**
+
+### 新增
+- **非破壞性懸浮轉換預覽卡片（`MathConversionPreviewCard.kt` & `TextConversionPreviewCard.kt`）**：
+  - 套索點擊 **`Σ 公式`** 或 **`T 文字`** 後改採非破壞性預覽流程，透過 `MathPreviewPositioning` 自動於虛線選取框旁智慧定位（依序優先右側 → 下方 → 上方 → 左側並限縮於視窗內），方便與原始手寫並列對照後再決定 **`替換`**、**`保留兩者`**（自動避開原筆跡放置）或 **`取消`**。
+  - **公式預覽卡（`MathConversionPreviewCard`）**：即時以 `JLatexMathDrawable` 渲染辨識結果、顯示信心度徽章（或離線範例標籤），並支援展開「編輯語法」即時修改 LaTeX 與多色切換。
+  - **文字預覽卡（`TextConversionPreviewCard`）**：即時顯示保留多色分段的辨識文字，內建語系切換（`中英自動`／`繁體中文`／`英文`）、候選詞一鍵切換與「編輯文字」即時微調。
+- **手寫原色偵測與多色分段保留引擎（`StrokeColorAnalyzer.kt`）**：
+  - 依筆畫弧長與點數加權計算選取區主色（自動排除螢光筆），並以空間同色聚類（`ColorStrokeCluster`、`MathColorSegmentation`）將多色手寫分段辨識與組裝，使轉換後的公式與印刷文字皆能精準還原原始墨水色彩。
+  - **多色文字分段持久化與渲染**：於 `TextBlock.kt` 新增 `ColoredTextSpan` 與 `colorSpans` 欄位並擴充 `TextBlockFileStorage` JSON 編解碼；同步更新 `TextBlockOverlay`（`buildColoredAnnotatedString`）與 `PageThumbnailRenderer`（`ForegroundColorSpan`），於畫布及縮圖完整還原多色文字。
+  - **LaTeX 色彩巨集正規化（`LatexDrawableRenderer.normalizeColorMacros`）**：統一將 `\textcolor[HTML]{...}`、`\textcolor[RGB]{...}` 與 `\textcolor{#RRGGBB}` 正規化供 `JLatexMathDrawable` 原生解析，並於 `MathBlockFileStorage` 相容讀取 `colorArgb`。
+- **單元測試擴充**：
+  - 新增 `StrokeColorAnalyzerTest`（主色偵測、多色空間聚類與文字區段色彩組裝）與 `MathPreviewPositioningTest`（預覽卡片多方向邊界定位與保留兩者位置計算）。
+
+### 變更
+- **精簡畫布公式／文字區塊互動（`MathBlockOverlay.kt`、`TextBlockOverlay.kt` & `EditorUiState.kt`）**：
+  - 移除點擊已轉換區塊時彈出的舊版獨立編輯對話框與 `editingMathBlock`／`editingTextBlock` 狀態，將語法、文字、語系與候選詞調整統一收斂至懸浮預覽卡片，畫布區塊維持無框融合呈現與流暢拖曳移位。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.23.0`**。
+
+---
+
 ## v0.22.1 — 2026-12-17 (`6cdc050`)
 **套索浮動操作列全面升級（剪下／複製／貼上／變更模式、純符號懸停提示、外部點擊取消與流暢同步拖曳）與中英雙模型自動手寫轉文字修復**
 
