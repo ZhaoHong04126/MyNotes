@@ -4,6 +4,67 @@
 
 ---
 
+## v0.26.0 — 2026-12-17 (`17eb064`)
+**文字與混合公式區塊緊密尺寸估算器與即時實測邊界同步**
+
+### 新增
+- **文字／混合公式區塊緊密尺寸估算器（`TextBlockSizeEstimator.kt`）**：
+  - 依據字級（`16f..180f`）、Android `TextPaint`（中英文／CJK 寬度）與 `LatexDrawableRenderer` 行內公式實測尺寸（並內建純 Kotlin 備援估算供 JVM 單元測試使用），自動計算純文字或 `$ ... $` 混合文字區塊在 A4 世界座標中緊貼排版的自然寬高（`EstimatedBlockSize`）。
+  - 套索轉換文字（`T`）與混合內容（`T+Σ`）在執行 **替換**、**保留兩者** 或編輯更新內容時皆即時重算緊密尺寸，解決新建區塊沿用過大手寫外框造成留白過多的問題。
+- **單元測試擴充**：
+  - 新增 `TextBlockSizeEstimatorTest`，驗證空白字串、CJK 與拉丁字元寬度估算、長字串自動換行、行內 `$ ... $` 公式與分數／積分高符號高度估算及 `maxWidthWorld` 邊界限制。
+
+### 變更與修正
+- **Compose 實測邊界自動同步（`TextBlockOverlay.kt`、`EditorViewModel.kt` & `InlineMathTextView.kt`）**：
+  - `TextBlockOverlayLayer` 透過 `.onSizeChanged` 偵測實際渲染像素並換算為頁面世界座標，搭配 `EditorViewModel.syncTextBlockMeasuredSize`（超出 `3f` 世界單位容差時靜默同步，不產生多餘 Undo 紀錄），讓選取外框、四角縮放控制點、點擊命中範圍與頁面縮圖始終緊密貼合實際字形。
+  - 統一文字區塊世界座標內距常數（`TEXT_BLOCK_PAD_H_WORLD = 8f`、`TEXT_BLOCK_PAD_V_WORLD = 4f`）並依縮放比例動態換算 dp 內距。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.26.0`**。
+
+---
+
+## v0.25.0 — 2026-12-17 (`dd24ecc`)
+**中英＋行內公式混合手寫辨識（`T+Σ`）、四角等比縮放控制點與公式／文字區塊選取操作列**
+
+### 新增
+- **混合內容（文字＋行內公式）離線辨識與基線對齊渲染（`MixedContentSegmenter.kt`、`RichTextMathBlock.kt`、`InlineMathTextView.kt`、`MixedConversionPreviewCard.kt`）**：
+  - 套索浮動操作列新增 **`T+Σ`（混合文字與公式）** 按鈕：`MixedContentSegmenter` 將選取筆跡依水平間距由左至右分群並啟發式分類為 `TEXT`（中英文）或 `MATH`（積分 `∫`、總和 `∑`、根號 `√`、分數線、上下標及相鄰數學變數），並行分派至 `DigitalInkTextRecognizer` 與 `OnnxMathRecognizer`，自動組裝 `$ ... $` 行內公式語法並保留原手寫多色分段（`ColoredTextSpan`）。
+  - 新增 `RichTextMathBlock` 與純 Kotlin `$ ... $` 語法解析器 `InlineMathContentParser`，直接相容既有 `TextBlock`（`{pageId}.text.json`）持久化、Undo/Redo、套索選取與縮圖快取管線。
+  - 新增 `InlineMathTextView` 並擴充 `PageThumbnailRenderer`，在即時畫布與左側／首頁縮圖中將印刷文字與 `JLatexMathDrawable` 行內公式基線對齊無縫渲染。
+  - 新增非破壞性懸浮預覽卡 `MixedConversionPreviewCard`：支援逐段點擊切換「文字／公式」即時重辨識、展開「編輯語法」直接微調 `$ ... $` 原碼，再選擇 **替換**、**保留兩者** 或 **取消**。
+- **四角等比縮放控制點（`SelectionCornerHandlesOverlay.kt` & `SelectionResizeTransform.kt`）**：
+  - 選取公式區塊、文字區塊或套索筆跡時，於選取框四角顯示圓形縮放控制點，支援 S Pen 或手指拖曳繞對角錨點即時等比縮放（`0.25x`～`4.0x` 並自動限制於 A4 紙面邊界內），放開後整併為單步 Undo 紀錄。
+- **統一區塊選取、浮動操作列與跨元素剪貼簿（`BlockFloatingActionBar.kt`、`StrokeClipboard.kt`、`LassoSelectionManager.kt`）**：
+  - 點擊或套索框選公式／文字區塊即可高亮選取並顯示 `BlockFloatingActionBar`（**剪下**、**複製**、**貼上**、**編輯公式語法／編輯文字**、**刪除**），同時支援套索一次框選、同步平移與等比縮放混合的筆跡、公式與文字區塊。
+  - 擴充 `StrokeClipboard.kt` 新增 `BlockClipboardStore` 與 `CopiedBlockPayload`（`Math`／`Text`），與筆跡剪貼簿協調最近複製項目，支援跨頁／跨筆記本剪下、複製與智慧貼上公式與文字區塊。
+- **單元測試擴充**：
+  - 新增 `MixedContentAndInlineMathTest`（`$ ... $` 解析、混合手寫幾何分群與組裝），並擴充 `Phase4LassoAndMathTest` 與 `StrokeClipboardAndStyleTest` 涵蓋區塊套索選取、四角等比縮放與區塊剪貼簿邏輯。
+
+### 變更
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.25.0`**。
+
+---
+
+## v0.24.1 — 2026-12-17 (`b05e54f`)
+**TeXlet INT8 手寫優先輕量數學 OCR 引擎、KV-Cache Beam Search 與多候選公式切換**
+
+### 新增
+- **TeXlet QAT INT8 離線數學 OCR 引擎（`TexletOnnxMathRecognizer.kt`、`TexletImagePreprocessor.kt`、`TexletAtomTokenizer.kt`）**：
+  - 導入專為手寫數學公式微調之 **TeXlet** 模型（`PP-FormulaNet_plus-S` 蒸餾至 732 個完整 LaTeX 原子詞表，經 UniMER-1M + HME100K 微調，INT8 量化總大小約 `21.6 MB`，存放於 `app/src/main/assets/math_ocr_texlet/`），作為主要離線數學辨識引擎（缺檔或初始化失敗時自動依序降級至 `Pix2TextOnnxMathRecognizer` → `MockMathRecognizer`）。
+  - 實作 `TexletImagePreprocessor`（Rec.601 灰階、`crop_margin` 去白邊、保持長寬比無變形縮放至 `384 × 384` 黑底置中與 `mean = 0.7931 / std = 0.1738` 正規化）與 `TexletAtomTokenizer`（732 個完整 LaTeX 原子詞彙，避免 BPE 拼接殘缺指令）。
+  - 實作批次 KV-Cache **Beam Search**（`beamWidth = 4`，`MathBeamSearchUtils` 採 Google NMT 長度懲罰評分、去重並優先保留可通過 `JLatexMathDrawable` 渲染檢查之候選），同時回傳最佳公式與最多 3 個候選結果。
+- **公式預覽卡多候選切換（`MathConversionPreviewCard.kt` & `MathCandidatesPickerRow`）**：
+  - 於 `MathConversionPreviewCard` 新增候選公式選擇列，可一鍵切換 Beam Search 產生的其他候選 LaTeX 公式並即時預覽。
+- **單元測試擴充**：
+  - 於 `MathOcrPipelineTest` 新增 `TexletAtomTokenizer`、`TexletImagePreprocessor`、`MathBeamSearchUtils` 與新後處理規則單元測試。
+
+### 變更與修正
+- **移除舊版大型 Pix2Text ONNX 權重檔**：自 `app/src/main/assets/math_ocr/` 移除約 `119.5 MB` 的 `encoder_model.onnx` 與 `decoder_model.onnx`，大幅縮減 APK 體積（保留 `Pix2TextOnnxMathRecognizer` 程式碼作為備援）。
+- **強化前處理與 LaTeX 後處理（`MathLatexPostProcessor.kt`、`MathImagePreprocessor.kt`、`StrokeBitmapRenderer.kt`）**：
+  - 修正手寫常見誤辨（如草寫 `x` 誤辨為 `\varkappa`、`\sin`／`\lim` 等函式幻覺出孤立 `^{-}`），並將 `JLatexMath` 不支援之排版巨集（`\operatorname`、`\leqslant`、`\geqslant`、`\varnothing`、`\lVert`/`\rVert`、`\displaystyle` 等）正規化為相容指令；同步最佳化去白邊與極端長寬比保護。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.24.1`**。
+
+---
+
 ## v0.23.0 — 2026-12-17 (`cb22979`)
 **非破壞性公式／文字懸浮轉換預覽卡片（替換／保留兩者／取消）與手寫多色原色保留引擎**
 
