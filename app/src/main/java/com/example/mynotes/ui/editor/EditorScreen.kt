@@ -346,6 +346,7 @@ fun EditorScreen(
                     onSelectTextBlock = viewModel::selectTextBlock,
                     onMoveTextBlock = viewModel::moveTextBlock,
                     onLiveDragOffsetLocal = { liveBlockDragOffsetLocal = it },
+                    onMeasuredSizeLocal = viewModel::syncTextBlockMeasuredSize,
                     modifier = Modifier.fillMaxSize(),
                 )
 

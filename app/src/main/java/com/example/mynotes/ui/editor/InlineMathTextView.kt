@@ -197,12 +197,15 @@ private fun RenderInlineSegment(
                 val displayHeightDp = with(density) {
                     (bitmap.height * opticalScale).coerceAtLeast(10f).toDp()
                 }
+                val mathHorizontalPadDp = with(density) {
+                    (fontSizePx * 0.05f).coerceIn(1f, 6f).toDp()
+                }
                 Image(
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = "LaTeX: ${segment.latex}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .padding(horizontal = 1.dp)
+                        .padding(horizontal = mathHorizontalPadDp)
                         .width(displayWidthDp)
                         .height(displayHeightDp),
                 )

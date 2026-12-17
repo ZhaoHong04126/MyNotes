@@ -2305,14 +2305,19 @@ class EditorViewModel(
             newText = cleanText,
             fallbackColorArgb = preview.resolvedColorArgb,
         )
+        val estimatedSize = TextBlockSizeEstimator.estimateWorldSize(
+            content = cleanText,
+            fontSizeWorld = preview.estimatedFontSize,
+            maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - bounds.left).coerceAtLeast(64f),
+        )
         val newTextBlock = TextBlock(
             id = UUID.randomUUID().toString(),
             pageId = preview.pageId,
             text = cleanText,
             x = bounds.left,
             y = bounds.top,
-            width = bounds.width.coerceAtLeast(100f),
-            height = bounds.height.coerceAtLeast(44f),
+            width = estimatedSize.widthWorld,
+            height = estimatedSize.heightWorld,
             fontSize = preview.estimatedFontSize,
             color = preview.resolvedColorArgb,
             colorSpans = finalSpans,
@@ -2343,8 +2348,13 @@ class EditorViewModel(
         val history = getOrCreateHistory(preview.pageId)
         val currentSnapshot = history.currentState
         val bounds = preview.targetBounds
-        val blockWidth = bounds.width.coerceAtLeast(100f)
-        val blockHeight = bounds.height.coerceAtLeast(44f)
+        val estimatedSize = TextBlockSizeEstimator.estimateWorldSize(
+            content = cleanText,
+            fontSizeWorld = preview.estimatedFontSize,
+            maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - 32f),
+        )
+        val blockWidth = estimatedSize.widthWorld
+        val blockHeight = estimatedSize.heightWorld
         val placementOrigin = MathPreviewPositioning.computeKeepBothBlockOrigin(
             selectionBounds = bounds,
             blockWidth = blockWidth,
@@ -2698,14 +2708,19 @@ class EditorViewModel(
                 fallbackColorArgb = preview.resolvedColorArgb,
             )
         }
+        val estimatedSize = TextBlockSizeEstimator.estimateWorldSize(
+            content = cleanContent,
+            fontSizeWorld = preview.estimatedFontSize,
+            maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - bounds.left).coerceAtLeast(64f),
+        )
         val richBlock = RichTextMathBlock(
             id = UUID.randomUUID().toString(),
             pageId = preview.pageId,
             content = cleanContent,
             x = bounds.left,
             y = bounds.top,
-            width = bounds.width.coerceAtLeast(120f),
-            height = bounds.height.coerceAtLeast(48f),
+            width = estimatedSize.widthWorld,
+            height = estimatedSize.heightWorld,
             fontSize = preview.estimatedFontSize,
             colorArgb = preview.resolvedColorArgb,
             colorSpans = finalSpans,
@@ -2736,8 +2751,13 @@ class EditorViewModel(
         val history = getOrCreateHistory(preview.pageId)
         val currentSnapshot = history.currentState
         val bounds = preview.targetBounds
-        val blockWidth = bounds.width.coerceAtLeast(120f)
-        val blockHeight = bounds.height.coerceAtLeast(48f)
+        val estimatedSize = TextBlockSizeEstimator.estimateWorldSize(
+            content = cleanContent,
+            fontSizeWorld = preview.estimatedFontSize,
+            maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - 32f),
+        )
+        val blockWidth = estimatedSize.widthWorld
+        val blockHeight = estimatedSize.heightWorld
         val placementOrigin = MathPreviewPositioning.computeKeepBothBlockOrigin(
             selectionBounds = bounds,
             blockWidth = blockWidth,
@@ -2852,6 +2872,55 @@ class EditorViewModel(
         }
         val updated = history.commit(current.copy(textBlocks = updatedBlocks))
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
+    }
+
+    /**
+     * Synchronizes a [TextBlock]'s stored world-coordinate width/height to its actual Compose-measured
+     * rendered content bounds without recording an extra undo entry, keeping selection boxes,
+     * resize corner handles, hit-testing, and saved thumbnails tightly fitted to the content.
+     */
+    fun syncTextBlockMeasuredSize(
+        pageId: String,
+        blockId: String,
+        measuredWidthLocal: Float,
+        measuredHeightLocal: Float,
+    ) {
+        val history = historiesByPageId[pageId] ?: return
+        val current = history.currentState
+        val existing = current.textBlocks.firstOrNull { it.id == blockId } ?: return
+        val clampedW = measuredWidthLocal.coerceIn(24f, DocumentLayout.PAGE_WIDTH_WORLD)
+        val clampedH = measuredHeightLocal.coerceIn(20f, DocumentLayout.PAGE_HEIGHT_WORLD)
+        if (kotlin.math.abs(clampedW - existing.width) <= MEASURED_SIZE_SYNC_EPSILON_WORLD &&
+            kotlin.math.abs(clampedH - existing.height) <= MEASURED_SIZE_SYNC_EPSILON_WORLD
+        ) {
+            return
+        }
+
+        val updatedBlocks = current.textBlocks.map { block ->
+            if (block.id == blockId) {
+                block.copy(width = clampedW, height = clampedH)
+            } else {
+                block
+            }
+        }
+        val updated = history.updateTransient(current.copy(textBlocks = updatedBlocks))
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
+
+        // If this block is currently part of an active lasso selection, refresh the dashed selection bounds
+        val state = _uiState.value
+        if (state.selectionPageId == pageId && blockId in state.selectedTextBlockIds) {
+            val refreshedBounds = LassoSelectionManager.computeCombinedUnionBounds(
+                strokes = updated.strokes,
+                selectedStrokeIndices = state.selectedStrokeIndices,
+                mathBlocks = updated.mathBlocks,
+                selectedMathBlockIds = state.selectedMathBlockIds,
+                textBlocks = updated.textBlocks,
+                selectedTextBlockIds = state.selectedTextBlockIds,
+            )
+            if (refreshedBounds != null) {
+                _uiState.update { it.copy(selectionBoundsLocal = refreshedBounds) }
+            }
+        }
     }
 
     // --- MathBlock Interactions ---
@@ -3176,12 +3245,24 @@ class EditorViewModel(
         val newText = text?.trim()?.takeIf { it.isNotEmpty() } ?: existing.text
         val newColor = colorArgb?.let { InkColorPalette.toOpaqueArgb(it) } ?: existing.color
         val newFontSize = fontSize?.coerceIn(20f, 120f) ?: existing.fontSize
+        val sizeNeedsUpdate = textChanged || newFontSize != existing.fontSize
+        val estimatedSize = if (sizeNeedsUpdate) {
+            TextBlockSizeEstimator.estimateWorldSize(
+                content = newText,
+                fontSizeWorld = newFontSize,
+                maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - existing.x).coerceAtLeast(64f),
+            )
+        } else {
+            null
+        }
         val updatedBlock = existing.copy(
             text = newText,
             color = newColor,
             // Clear stale per-word spans if text or unified color was explicitly updated
             colorSpans = if (textChanged || colorChanged) emptyList() else existing.colorSpans,
             fontSize = newFontSize,
+            width = estimatedSize?.widthWorld ?: existing.width,
+            height = estimatedSize?.heightWorld ?: existing.height,
         )
         if (updatedBlock == existing) return
 

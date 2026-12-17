@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.mynotes.domain.model.ColoredTextSpan
 import com.example.mynotes.domain.model.NotePage
@@ -41,6 +44,7 @@ import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.ResizePreviewTransform
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -65,6 +69,7 @@ fun TextBlockOverlayLayer(
     onSelectTextBlock: (pageId: String, blockId: String) -> Unit,
     onMoveTextBlock: (pageId: String, blockId: String, newLocalX: Float, newLocalY: Float) -> Unit,
     onLiveDragOffsetLocal: (Offset) -> Unit = {},
+    onMeasuredSizeLocal: (pageId: String, blockId: String, widthLocal: Float, heightLocal: Float) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -92,6 +97,7 @@ fun TextBlockOverlayLayer(
                     mutableStateOf(Offset.Zero)
                 }
                 var isDragging by remember(block.id) { mutableStateOf(false) }
+                var lastMeasuredPx by remember(block.id) { mutableStateOf(IntSize.Zero) }
 
                 val activeResize = when {
                     isSingleSelected && liveSingleBlockResize != null -> liveSingleBlockResize
@@ -109,9 +115,7 @@ fun TextBlockOverlayLayer(
                     else -> block.y
                 }
                 val resizeScale = activeResize?.scale ?: 1f
-                val displayWidthLocal = block.width * resizeScale
-                val displayHeightLocal = block.height * resizeScale
-                val displayFontSizeLocal = (block.fontSize * resizeScale).coerceIn(14f, 200f)
+                val displayFontSizeLocal = (block.fontSize * resizeScale).coerceIn(16f, 180f)
 
                 val worldOrigin = DocumentLayout.pageLocalToWorld(
                     localX = displayLocalX,
@@ -122,14 +126,41 @@ fun TextBlockOverlayLayer(
                 val screenX = screenOrigin.x + liveDragDeltaPx.x
                 val screenY = screenOrigin.y + liveDragDeltaPx.y
 
-                val minWidthDp = with(density) { (displayWidthLocal * zoomScale).coerceAtLeast(32f).toDp() }
-                val maxWidthDp = with(density) {
-                    ((DocumentLayout.PAGE_WIDTH_WORLD - displayLocalX).coerceAtLeast(displayWidthLocal) * zoomScale)
-                        .coerceAtLeast(64f)
-                        .toDp()
-                }
-                val minHeightDp = with(density) { (displayHeightLocal * zoomScale).coerceAtLeast(24f).toDp() }
+                val maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - displayLocalX).coerceAtLeast(64f)
+                val maxWidthDp = with(density) { (maxWidthWorld * zoomScale).coerceAtLeast(64f).toDp() }
+                val minWidthDp = with(density) { (24f * zoomScale).coerceAtLeast(16f).toDp() }
+                val minHeightDp = with(density) { (20f * zoomScale).coerceAtLeast(16f).toDp() }
+                val padHorizontalDp = with(density) { (TEXT_BLOCK_PAD_H_WORLD * zoomScale).coerceAtLeast(2f).toDp() }
+                val padVerticalDp = with(density) { (TEXT_BLOCK_PAD_V_WORLD * zoomScale).coerceAtLeast(1f).toDp() }
                 val scaledFontSizePx = (displayFontSizeLocal * zoomScale).coerceAtLeast(10f)
+
+                LaunchedEffect(
+                    page.id,
+                    block.id,
+                    lastMeasuredPx,
+                    zoomScale,
+                    isDragging,
+                    activeResize == null,
+                ) {
+                    if (!isDragging && activeResize == null && zoomScale >= 0.1f &&
+                        lastMeasuredPx.width > 0 && lastMeasuredPx.height > 0
+                    ) {
+                        val measuredWidthLocal = (lastMeasuredPx.width / zoomScale)
+                            .coerceIn(24f, DocumentLayout.PAGE_WIDTH_WORLD)
+                        val measuredHeightLocal = (lastMeasuredPx.height / zoomScale)
+                            .coerceIn(20f, DocumentLayout.PAGE_HEIGHT_WORLD)
+                        if (abs(measuredWidthLocal - block.width) > MEASURED_SIZE_SYNC_EPSILON_WORLD ||
+                            abs(measuredHeightLocal - block.height) > MEASURED_SIZE_SYNC_EPSILON_WORLD
+                        ) {
+                            onMeasuredSizeLocal(
+                                page.id,
+                                block.id,
+                                measuredWidthLocal,
+                                measuredHeightLocal,
+                            )
+                        }
+                    }
+                }
 
                 val pointerModifier = if (allowDirectPointerInput) {
                     Modifier.pointerInput(block.id, zoomScale, block.x, block.y) {
@@ -198,6 +229,9 @@ fun TextBlockOverlayLayer(
                         .offset { IntOffset(screenX.roundToInt(), screenY.roundToInt()) }
                         .widthIn(min = minWidthDp, max = maxWidthDp)
                         .heightIn(min = minHeightDp)
+                        .onSizeChanged { measuredPx ->
+                            lastMeasuredPx = measuredPx
+                        }
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             when {
@@ -218,7 +252,7 @@ fun TextBlockOverlayLayer(
                             },
                         )
                         .then(pointerModifier)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = padHorizontalDp, vertical = padVerticalDp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     InlineMathTextView(
@@ -263,3 +297,7 @@ internal fun buildColoredAnnotatedString(
         }
     }
 }
+
+internal const val TEXT_BLOCK_PAD_H_WORLD = 8f
+internal const val TEXT_BLOCK_PAD_V_WORLD = 4f
+internal const val MEASURED_SIZE_SYNC_EPSILON_WORLD = 3f
