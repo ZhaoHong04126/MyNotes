@@ -3,6 +3,7 @@ package com.example.mynotes.ui.editor
 import androidx.compose.ui.geometry.Offset
 import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.ColoredTextSpan
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
@@ -40,6 +41,43 @@ data class PageContentSnapshot(
 )
 
 /**
+ * Transient non-destructive preview state shown beside a lasso-selected handwritten formula
+ * before the user confirms replacing the ink, keeping both, or cancelling.
+ */
+data class MathPreviewState(
+    val pageId: String,
+    val selectedStrokeIndices: Set<Int>,
+    val targetBounds: WorldBounds,
+    val colorArgb: Int = InkColorPalette.BLACK_ARGB,
+    val detectedColors: List<Int> = emptyList(),
+    val hasInlineMultiColor: Boolean = false,
+    val isLoading: Boolean = true,
+    val rawLatex: String = "",
+    val confidence: Float? = null,
+    val usedMockFallback: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+/**
+ * Transient non-destructive preview state shown beside lasso-selected handwritten text
+ * before the user confirms replacing the ink, keeping both, or cancelling.
+ */
+data class TextPreviewState(
+    val pageId: String,
+    val selectedStrokeIndices: Set<Int>,
+    val targetBounds: WorldBounds,
+    val resolvedColorArgb: Int,
+    val colorSpans: List<ColoredTextSpan> = emptyList(),
+    val estimatedFontSize: Float,
+    val isLoading: Boolean = true,
+    val recognizedText: String = "",
+    val candidates: List<String> = emptyList(),
+    val language: TextRecognitionLanguage = TextRecognitionLanguage.AUTO,
+    val downloadedModelNow: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+/**
  * Immutable UI state for the continuous vertical multi-page note editor, collapsible 2-column
  * thumbnail sidebar, Lasso selection, offline Math OCR, and offline Handwritten Text Recognition.
  */
@@ -68,11 +106,10 @@ data class EditorUiState(
     val pasteAnchorPageId: String? = null,
     val pasteAnchorLocal: WorldPoint? = null,
     val isRecognizingMath: Boolean = false,
+    val mathPreviewState: MathPreviewState? = null,
     val isRecognizingText: Boolean = false,
+    val textPreviewState: TextPreviewState? = null,
     val textRecognitionLanguage: TextRecognitionLanguage = TextRecognitionLanguage.AUTO,
-    val textCandidatesByBlockId: Map<String, List<String>> = emptyMap(),
-    val editingMathBlock: MathBlock? = null,
-    val editingTextBlock: TextBlock? = null,
     val statusMessage: String? = null,
 
     // Active tool & viewport (Pen and Highlighter maintain completely independent palettes & settings)
@@ -160,6 +197,9 @@ data class EditorUiState(
 
     val isRecognizingAny: Boolean
         get() = isRecognizingMath || isRecognizingText
+
+    val hasConversionPreview: Boolean
+        get() = mathPreviewState != null || textPreviewState != null
 
     val currentPageHasContent: Boolean
         get() {

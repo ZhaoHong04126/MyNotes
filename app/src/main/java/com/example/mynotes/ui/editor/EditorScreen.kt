@@ -294,7 +294,6 @@ fun EditorScreen(
                     mathBlocksByPageId = uiState.mathBlocksByPageId,
                     viewport = uiState.viewport,
                     viewportHeightPx = viewportHeightPx,
-                    onTapMathBlock = viewModel::openMathBlockEditor,
                     onMoveMathBlock = viewModel::moveMathBlock,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -305,15 +304,14 @@ fun EditorScreen(
                     textBlocksByPageId = uiState.textBlocksByPageId,
                     viewport = uiState.viewport,
                     viewportHeightPx = viewportHeightPx,
-                    onTapTextBlock = viewModel::openTextBlockEditor,
                     onMoveTextBlock = viewModel::moveTextBlock,
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                // Floating Lasso Selection Action Bar above selected strokes (tracks live drag smoothly)
+                // Floating Lasso Selection Action Bar above selected strokes (hidden while Math/Text preview card is open)
                 val selPageId = uiState.selectionPageId
                 val selBounds = uiState.selectionBoundsLocal
-                if (uiState.hasSelection && selPageId != null && selBounds != null) {
+                if (uiState.hasSelection && !uiState.hasConversionPreview && selPageId != null && selBounds != null) {
                     val selPageIndex = uiState.pages.indexOfFirst { it.id == selPageId }
                     if (selPageIndex >= 0) {
                         var lassoMenuSize by remember { mutableStateOf(IntSize.Zero) }
@@ -356,7 +354,7 @@ fun EditorScreen(
                             onResetStylePreview = viewModel::resetSelectionStylePreview,
                             onCommitStyleEdit = viewModel::commitSelectionStyleEdit,
                             onConvertToMath = viewModel::convertSelectedStrokesToMath,
-                            onConvertToText = viewModel::convertSelectedStrokesToText,
+                            onConvertToText = { viewModel.convertSelectedStrokesToText() },
                             onDelete = viewModel::deleteSelectedStrokes,
                             modifier = Modifier
                                 .offset {
@@ -384,6 +382,146 @@ fun EditorScreen(
                                     IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
                                 }
                                 .onSizeChanged { lassoMenuSize = it },
+                        )
+                    }
+                }
+
+                // Side-by-Side Non-Destructive Math Conversion Preview Popover
+                val mathPreview = uiState.mathPreviewState
+                if (mathPreview != null) {
+                    val previewPageIndex = uiState.pages.indexOfFirst { it.id == mathPreview.pageId }
+                    if (previewPageIndex >= 0) {
+                        var previewCardSize by remember { mutableStateOf(IntSize.Zero) }
+                        val cardWidthPx = if (previewCardSize.width > 0) {
+                            previewCardSize.width.toFloat()
+                        } else {
+                            with(density) { 332.dp.toPx() }
+                        }
+                        val cardHeightPx = if (previewCardSize.height > 0) {
+                            previewCardSize.height.toFloat()
+                        } else {
+                            with(density) { 188.dp.toPx() }
+                        }
+                        val gapPx = with(density) { 16.dp.toPx() }
+                        val marginPx = with(density) { 12.dp.toPx() }
+
+                        MathConversionPreviewCard(
+                            previewState = mathPreview,
+                            onLatexChange = viewModel::updateMathPreviewLatex,
+                            onSelectColor = viewModel::updateMathPreviewColor,
+                            onReplace = viewModel::confirmMathPreviewReplace,
+                            onKeepBoth = viewModel::confirmMathPreviewKeepBoth,
+                            onCancel = viewModel::dismissMathPreview,
+                            modifier = Modifier
+                                .offset {
+                                    val dragOffset = liveSelectionDragOffsetLocal
+                                    val shiftedBounds = mathPreview.targetBounds.offset(
+                                        dragOffset.x,
+                                        dragOffset.y,
+                                    )
+                                    val worldTopLeft = DocumentLayout.pageLocalToWorld(
+                                        localX = shiftedBounds.left,
+                                        localY = shiftedBounds.top,
+                                        pageIndex = previewPageIndex,
+                                    )
+                                    val worldBottomRight = DocumentLayout.pageLocalToWorld(
+                                        localX = shiftedBounds.right,
+                                        localY = shiftedBounds.bottom,
+                                        pageIndex = previewPageIndex,
+                                    )
+                                    val screenTopLeft = uiState.viewport.worldToScreen(
+                                        worldTopLeft.x,
+                                        worldTopLeft.y,
+                                    )
+                                    val screenBottomRight = uiState.viewport.worldToScreen(
+                                        worldBottomRight.x,
+                                        worldBottomRight.y,
+                                    )
+                                    val pos = MathPreviewPositioning.computeCardScreenPosition(
+                                        selLeftPx = screenTopLeft.x,
+                                        selTopPx = screenTopLeft.y,
+                                        selRightPx = screenBottomRight.x,
+                                        selBottomPx = screenBottomRight.y,
+                                        cardWidthPx = cardWidthPx,
+                                        cardHeightPx = cardHeightPx,
+                                        viewportWidthPx = viewportWidthPx,
+                                        viewportHeightPx = viewportHeightPx,
+                                        gapPx = gapPx,
+                                        marginPx = marginPx,
+                                    )
+                                    IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+                                }
+                                .onSizeChanged { previewCardSize = it },
+                        )
+                    }
+                }
+
+                // Side-by-Side Non-Destructive Handwritten Text Conversion Preview Popover
+                val textPreview = uiState.textPreviewState
+                if (textPreview != null) {
+                    val previewPageIndex = uiState.pages.indexOfFirst { it.id == textPreview.pageId }
+                    if (previewPageIndex >= 0) {
+                        var textPreviewCardSize by remember { mutableStateOf(IntSize.Zero) }
+                        val cardWidthPx = if (textPreviewCardSize.width > 0) {
+                            textPreviewCardSize.width.toFloat()
+                        } else {
+                            with(density) { 332.dp.toPx() }
+                        }
+                        val cardHeightPx = if (textPreviewCardSize.height > 0) {
+                            textPreviewCardSize.height.toFloat()
+                        } else {
+                            with(density) { 220.dp.toPx() }
+                        }
+                        val gapPx = with(density) { 16.dp.toPx() }
+                        val marginPx = with(density) { 12.dp.toPx() }
+
+                        TextConversionPreviewCard(
+                            previewState = textPreview,
+                            onTextChange = viewModel::updateTextPreviewContent,
+                            onSelectLanguage = viewModel::reRecognizeTextPreviewWithLanguage,
+                            onReplace = viewModel::confirmTextPreviewReplace,
+                            onKeepBoth = viewModel::confirmTextPreviewKeepBoth,
+                            onCancel = viewModel::dismissTextPreview,
+                            modifier = Modifier
+                                .offset {
+                                    val dragOffset = liveSelectionDragOffsetLocal
+                                    val shiftedBounds = textPreview.targetBounds.offset(
+                                        dragOffset.x,
+                                        dragOffset.y,
+                                    )
+                                    val worldTopLeft = DocumentLayout.pageLocalToWorld(
+                                        localX = shiftedBounds.left,
+                                        localY = shiftedBounds.top,
+                                        pageIndex = previewPageIndex,
+                                    )
+                                    val worldBottomRight = DocumentLayout.pageLocalToWorld(
+                                        localX = shiftedBounds.right,
+                                        localY = shiftedBounds.bottom,
+                                        pageIndex = previewPageIndex,
+                                    )
+                                    val screenTopLeft = uiState.viewport.worldToScreen(
+                                        worldTopLeft.x,
+                                        worldTopLeft.y,
+                                    )
+                                    val screenBottomRight = uiState.viewport.worldToScreen(
+                                        worldBottomRight.x,
+                                        worldBottomRight.y,
+                                    )
+                                    val pos = MathPreviewPositioning.computeCardScreenPosition(
+                                        selLeftPx = screenTopLeft.x,
+                                        selTopPx = screenTopLeft.y,
+                                        selRightPx = screenBottomRight.x,
+                                        selBottomPx = screenBottomRight.y,
+                                        cardWidthPx = cardWidthPx,
+                                        cardHeightPx = cardHeightPx,
+                                        viewportWidthPx = viewportWidthPx,
+                                        viewportHeightPx = viewportHeightPx,
+                                        gapPx = gapPx,
+                                        marginPx = marginPx,
+                                    )
+                                    IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+                                }
+                                .onSizeChanged { textPreviewCardSize = it },
                         )
                     }
                 }
@@ -474,33 +612,6 @@ fun EditorScreen(
                 )
             }
         }
-    }
-
-    uiState.editingMathBlock?.let { block ->
-        MathBlockEditDialog(
-            block = block,
-            onDismiss = viewModel::dismissMathBlockEditor,
-            onSaveLatex = viewModel::updateMathBlockLatex,
-            onDeleteBlock = viewModel::deleteMathBlock,
-            onCopiedToClipboard = {
-                viewModel.showStatusMessage("LaTeX copied to clipboard")
-            },
-        )
-    }
-
-    uiState.editingTextBlock?.let { block ->
-        TextBlockEditDialog(
-            block = block,
-            candidates = uiState.textCandidatesByBlockId[block.id].orEmpty(),
-            selectedLanguage = uiState.textRecognitionLanguage,
-            onSelectLanguage = viewModel::setTextRecognitionLanguage,
-            onDismiss = viewModel::dismissTextBlockEditor,
-            onSave = viewModel::updateTextBlock,
-            onDeleteBlock = viewModel::deleteTextBlock,
-            onCopiedToClipboard = {
-                viewModel.showStatusMessage("已複製文字至剪貼簿")
-            },
-        )
     }
 
     if (showClearPageConfirmation) {

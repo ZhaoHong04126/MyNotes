@@ -7,8 +7,11 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.ForegroundColorSpan
 import android.util.LruCache
 import androidx.core.graphics.withMatrix
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
@@ -179,8 +182,26 @@ class PageThumbnailCache(
                         .coerceAtLeast(block.width) * scale)
                         .toInt()
                         .coerceAtLeast(16)
+                    val styledText: CharSequence = if (block.colorSpans.isEmpty()) {
+                        block.text
+                    } else {
+                        SpannableString(block.text).apply {
+                            for (span in block.colorSpans) {
+                                val s = span.start.coerceIn(0, length)
+                                val e = span.end.coerceIn(0, length)
+                                if (e > s) {
+                                    setSpan(
+                                        ForegroundColorSpan(span.colorArgb),
+                                        s,
+                                        e,
+                                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     val layout = StaticLayout.Builder
-                        .obtain(block.text, 0, block.text.length, textPaint, maxWidthPx)
+                        .obtain(styledText, 0, styledText.length, textPaint, maxWidthPx)
                         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                         .setLineSpacing(0f, 1.15f)
                         .setIncludePad(false)

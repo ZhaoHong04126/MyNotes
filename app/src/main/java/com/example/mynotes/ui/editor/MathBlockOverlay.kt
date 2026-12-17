@@ -1,37 +1,18 @@
 package com.example.mynotes.ui.editor
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.graphics.Bitmap
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -47,13 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.engine.ink.CanvasViewportTransform
@@ -63,8 +40,8 @@ import kotlin.math.roundToInt
 
 /**
  * Renders persisted [MathBlock] formulas across all visible pages in the continuous vertical
- * document canvas, synchronized with [viewport]. Each block renders via `JLatexMathDrawable`,
- * supports dragging to reposition in page-local coordinates, and tapping to inspect/edit/copy.
+ * document canvas, synchronized with [viewport]. Each block renders via `JLatexMathDrawable`
+ * and supports dragging to reposition in page-local coordinates.
  */
 @Composable
 fun MathBlockOverlayLayer(
@@ -72,7 +49,6 @@ fun MathBlockOverlayLayer(
     mathBlocksByPageId: Map<String, List<MathBlock>>,
     viewport: CanvasViewportTransform,
     viewportHeightPx: Float,
-    onTapMathBlock: (MathBlock) -> Unit,
     onMoveMathBlock: (pageId: String, blockId: String, newLocalX: Float, newLocalY: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -131,11 +107,6 @@ fun MathBlockOverlayLayer(
                                 Modifier
                             },
                         )
-                        .pointerInput(block.id) {
-                            detectTapGestures(
-                                onTap = { onTapMathBlock(block) },
-                            )
-                        }
                         .pointerInput(block.id, zoomScale, block.x, block.y) {
                             detectDragGestures(
                                 onDragStart = {
@@ -182,130 +153,6 @@ fun MathBlockOverlayLayer(
     }
 }
 
-/**
- * Material 3 dialog allowing the user to inspect, live-preview, edit, copy, or delete a [MathBlock].
- */
-@Composable
-fun MathBlockEditDialog(
-    block: MathBlock,
-    onDismiss: () -> Unit,
-    onSaveLatex: (blockId: String, updatedLatex: String) -> Unit,
-    onDeleteBlock: (blockId: String) -> Unit,
-    onCopiedToClipboard: () -> Unit,
-) {
-    val context = LocalContext.current
-    var draftLatex by remember(block.id, block.latex) { mutableStateOf(block.latex) }
-    val previewBitmap = rememberRenderedLatexBitmap(
-        latex = draftLatex,
-        fontSizePx = 72f,
-        colorArgb = block.textColorArgb,
-    )
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Edit Math Formula (LaTeX)") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Live JLatexMath preview surface
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 84.dp, max = 160.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFFAF9F5),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (previewBitmap != null) {
-                            Image(
-                                bitmap = previewBitmap.asImageBitmap(),
-                                contentDescription = "Live LaTeX Preview",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.heightIn(max = 132.dp),
-                            )
-                        } else {
-                            Text(
-                                text = if (draftLatex.isBlank()) {
-                                    "Enter a LaTeX expression below"
-                                } else {
-                                    "Unable to render LaTeX preview"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = draftLatex,
-                    onValueChange = { draftLatex = it },
-                    label = { Text("LaTeX Source") },
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
-                    ),
-                    minLines = 2,
-                    maxLines = 5,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            copyTextToClipboard(context, draftLatex)
-                            onCopiedToClipboard()
-                        },
-                        enabled = draftLatex.isNotBlank(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(" Copy LaTeX", maxLines = 1)
-                    }
-
-                    OutlinedButton(
-                        onClick = { onDeleteBlock(block.id) },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(" Delete", color = MaterialTheme.colorScheme.error, maxLines = 1)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = draftLatex.isNotBlank(),
-                onClick = { onSaveLatex(block.id, draftLatex.trim()) },
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-    )
-}
-
 @Composable
 private fun rememberRenderedLatexBitmap(
     latex: String,
@@ -327,9 +174,4 @@ private fun rememberRenderedLatexBitmap(
         }
     }
     return bitmap
-}
-
-private fun copyTextToClipboard(context: Context, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("LaTeX Formula", text))
 }

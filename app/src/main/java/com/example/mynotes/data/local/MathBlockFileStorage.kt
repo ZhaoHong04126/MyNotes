@@ -113,7 +113,9 @@ internal object MathBlockJsonCodec {
             val width = (obj["width"] as? Number)?.toFloat() ?: 160f
             val height = (obj["height"] as? Number)?.toFloat() ?: 80f
             val fontSize = (obj["fontSize"] as? Number)?.toFloat() ?: 56f
-            val textColorArgb = (obj["textColorArgb"] as? Number)?.toInt() ?: 0xFF1C1F26.toInt()
+            val textColorArgb = (obj["textColorArgb"] as? Number)?.toInt()
+                ?: (obj["colorArgb"] as? Number)?.toInt()
+                ?: 0xFF1C1F26.toInt()
             MathBlock(
                 id = id,
                 pageId = pageId,

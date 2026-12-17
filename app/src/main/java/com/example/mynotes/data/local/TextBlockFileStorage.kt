@@ -2,6 +2,7 @@ package com.example.mynotes.data.local
 
 import android.content.Context
 import android.util.Log
+import com.example.mynotes.domain.model.ColoredTextSpan
 import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.engine.ocr.SimpleJsonParser
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +95,17 @@ internal object TextBlockJsonCodec {
             sb.append("\"height\":").append(block.height).append(',')
             sb.append("\"fontSize\":").append(block.fontSize).append(',')
             sb.append("\"color\":").append(block.color)
+            if (block.colorSpans.isNotEmpty()) {
+                sb.append(",\"colorSpans\":[")
+                block.colorSpans.forEachIndexed { spanIndex, span ->
+                    if (spanIndex > 0) sb.append(',')
+                    sb.append("{\"s\":").append(span.start)
+                        .append(",\"e\":").append(span.end)
+                        .append(",\"c\":").append(span.colorArgb)
+                        .append('}')
+                }
+                sb.append(']')
+            }
             sb.append('}')
         }
         sb.append("]}")
@@ -114,6 +126,14 @@ internal object TextBlockJsonCodec {
             val height = (obj["height"] as? Number)?.toFloat() ?: 56f
             val fontSize = (obj["fontSize"] as? Number)?.toFloat() ?: 42f
             val color = (obj["color"] as? Number)?.toInt() ?: 0xFF1C1F26.toInt()
+            val spansAny = obj["colorSpans"] as? List<*>
+            val colorSpans = spansAny?.mapNotNull { spanEntry ->
+                val spanObj = spanEntry as? Map<*, *> ?: return@mapNotNull null
+                val start = (spanObj["s"] as? Number)?.toInt() ?: return@mapNotNull null
+                val end = (spanObj["e"] as? Number)?.toInt() ?: return@mapNotNull null
+                val spanColor = (spanObj["c"] as? Number)?.toInt() ?: return@mapNotNull null
+                if (end > start) ColoredTextSpan(start, end, spanColor) else null
+            }.orEmpty()
             TextBlock(
                 id = id,
                 pageId = pageId,
@@ -124,6 +144,7 @@ internal object TextBlockJsonCodec {
                 height = height,
                 fontSize = fontSize,
                 color = color,
+                colorSpans = colorSpans,
             )
         }
     }
