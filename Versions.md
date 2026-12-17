@@ -4,6 +4,46 @@
 
 ---
 
+## v0.22.1 — 2026-12-17 (`6cdc050`)
+**套索浮動操作列全面升級（剪下／複製／貼上／變更模式、純符號懸停提示、外部點擊取消與流暢同步拖曳）與中英雙模型自動手寫轉文字修復**
+
+### 新增
+- **向量筆畫剪貼簿與跨頁貼上引擎（`StrokeClipboard.kt`）**：
+  - 新增跨頁／跨筆記本共用的記憶體剪貼簿 `StrokeClipboardStore` 與頁面邊界安全定位器 `StrokePastePlacement`。
+  - **剪下（Cut）與複製（Copy）**：將選取的 `androidx.ink.strokes.Stroke` 存入剪貼簿（剪下同步寫入單一 Undo 紀錄）。
+  - **多入口智慧貼上（Paste）**：支援於套索浮動操作列、頂部書寫工具列（剪貼簿有內容時自動出現貼上鈕），以及套索模式下以 S Pen 輕點空白頁面處彈出的 `FloatingPasteAnchorBar` 一鍵就地貼上；同頁複製自動對角錯位、剪下後首次貼上對齊原位、跨頁自動置中於可視區域並自動選取新貼上筆畫以便即時拖曳。
+- **選取筆畫「變更模式（粗細與顏色）」即時預覽視窗（`LassoStylePopover.kt` & `LassoSelectionManager.restyleStroke`）**：
+  - 於套索操作列新增調色盤按鈕，展開浮動設定卡可即時修改選取筆畫的顏色與粗細（附色票格、即時曲線預覽、細／中／粗快捷鈕、連續滑桿與 `±` 微調，以及「恢復原樣式」重設鈕）。
+  - 換色自動保留原筆刷類型、壓感／傾角資料及鉛筆／螢光筆透明度；調整過程即時預覽於畫布，關閉視窗時整併為單一 Undo 步驟。
+- **單元測試擴充**：
+  - 新增 `StrokeClipboardAndStyleTest`（透明度保留換色、置中邊界限制、同頁複製錯位／剪下原位貼上／跨頁定位）與 `DigitalInkTextRecognizerTest`（時間戳正規化、中英雙模型自動選詞邏輯）。
+
+### 變更與修正
+- **套索浮動操作列精簡化與 GoodNotes / Samsung Notes 互動升級（`EditorScreen.kt` & `InkCanvasContainer.kt`）**：
+  - 改採純符號圖示設計並於 S Pen 懸停時在上方顯示中文功能名稱（`ToolbarHoverTooltip` 新增 `showAbove` 支援），並移除多餘的 `[ X ]` 取消按鈕，保留剪下、複製、貼上、變更模式、`Σ` 公式、`T` 文字與刪除七項核心功能。
+  - **點擊外部即時取消選取**：無論以 S Pen 或手指輕點虛線選取框與操作列以外任意處（含紙張外灰底），皆立即取消選取並隱藏浮動工具列，同時保留兩指縮放與新套索框選流暢度。
+  - **框內流暢同步拖曳**：以 S Pen 或單指在虛線選取框內按住拖曳時，選取筆畫、虛線框與浮動操作列（透過 placement-phase `.offset`）以頁面世界座標（`dx / scale`, `dy / scale`）零延遲同步平移，不觸發重組或磁碟讀寫，於 `ACTION_UP` 一次性寫入單一 Undo 紀錄與去抖動自動存檔。
+- **修復手寫轉文字誤判問題並升級為中英雙模型自動辨識（`DigitalInkTextRecognizer.kt` & `TextBlockOverlay.kt`）**：
+  - 移除緊貼筆畫的方形 `WritingArea` 裁切，改採 ML Kit 自由畫布模式 `recognizer.recognize(ink)`，解決含長降部字母（如 `Henry` 中的 `y`）被誤壓縮漏字的問題。
+  - 預設語系改為 **`中英自動`（`TextRecognitionLanguage.AUTO`）**：並行運用 `zh-Hani-TW` 與 `en-US` 離線模型並透過 `TextRecognitionLanguageSelector` 自動擇優（完整保留繁體中文與英文單字準確率），同時自動正規化單調遞增時間戳、去除停頓重複點並排除混選的螢光筆筆畫。
+  - 改進轉換後的文字字體大小估算（依據筆畫中位數高度而非整塊外框總高），並於 `TextBlockEditDialog` 新增**其他辨識候選詞**一鍵切換與**預設辨識語系**（`中英自動` / `繁體中文` / `英文`）選擇器。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.22.1`**。
+
+---
+
+## v0.21.0 — 2026-12-16 (`6cd5390`)
+**五款筆刷風格（鋼筆／書法筆／原子筆／鉛筆／毛筆）、獨立筆刷設定視窗與筆刷持久化**
+
+### 新增
+- **五款客製化 Jetpack Ink 筆刷風格（`PenStyle.kt` & `PenBrushFamilies`）**：
+  - 內建 **鋼筆（`FOUNTAIN`）**、**書法筆（`CALLIGRAPHY`）**、**原子筆（`BALLPOINT`）**、**鉛筆（`PENCIL`，`0.72f` 柔和石墨透明度與傾角陰影）**、**毛筆（`BRUSH`，寬幅壓感表現）**，各具獨立預設粗細與筆觸壓感／傾角動態，並完整擴充 `InkFileStorage` 二進位筆刷 ID 編解碼以支援跨重啟忠實還原。
+- **Samsung Notes 風格多樣式筆刷設定視窗（`PenSettingsPopover.kt` & `PenPreferences.kt`）**：
+  - 首次點擊畫筆切換工具，再次點擊或長按於下方展開浮動設定卡，支援五款筆刷樣式切換、各筆刷獨立粗細調整、**智慧直線模式**開關，以及 `SharedPreferences` 持久化（`PenSettingsStore`）。
+- 同步更新 `StrokeThicknessSelector` 顯示當前筆刷中文名稱與對應透明度即時預覽，並於 `InkFileStorageTest`、`InkEngineUnitTest` 補齊五款筆刷序列化與設定持久化單元測試。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.21.0`**。
+
+---
+
 ## v0.20.0 — 2026-12-16 (`35a92ff`)
 **可編輯自訂色票（色彩樣本矩陣）、多模式橡皮擦與獨立螢光筆設定（含智慧直線模式）**
 
