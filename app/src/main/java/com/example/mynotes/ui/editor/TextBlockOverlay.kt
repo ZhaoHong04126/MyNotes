@@ -59,6 +59,7 @@ fun TextBlockOverlayLayer(
     textBlocksByPageId: Map<String, List<TextBlock>>,
     selectedBlock: SelectedBlockRef?,
     activeTool: ToolType,
+    isReadingMode: Boolean = false,
     lassoSelectionPageId: String?,
     lassoSelectedBlockIds: Set<String>,
     liveSelectionDragOffsetLocal: Offset,
@@ -91,7 +92,7 @@ fun TextBlockOverlayLayer(
                     selectedBlock.blockId == block.id
                 val isLassoSelected = lassoSelectionPageId == page.id &&
                     block.id in lassoSelectedBlockIds
-                val allowDirectPointerInput = activeTool != ToolType.LASSO && !isLassoSelected
+                val allowDirectPointerInput = !isReadingMode && activeTool != ToolType.LASSO && !isLassoSelected
 
                 var liveDragDeltaPx by remember(block.id, block.x, block.y) {
                     mutableStateOf(Offset.Zero)

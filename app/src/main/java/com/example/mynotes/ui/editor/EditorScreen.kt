@@ -5,11 +5,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
@@ -34,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
@@ -44,6 +48,8 @@ import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Palette
@@ -90,6 +96,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
@@ -109,6 +116,9 @@ import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.EraserMode
 import com.example.mynotes.engine.ink.EraserSizePreset
 import com.example.mynotes.engine.ink.InkColorPalette
+import com.example.mynotes.engine.ink.LaserPointerColorMode
+import com.example.mynotes.engine.ink.LaserPointerSettings
+import com.example.mynotes.engine.ink.LaserPointerStyle
 import com.example.mynotes.engine.ink.PenStyle
 import com.example.mynotes.engine.ink.ResizePreviewTransform
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
@@ -131,10 +141,23 @@ fun EditorScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
     val snackbarHostState = remember { SnackbarHostState() }
     var showClearPageConfirmation by remember { mutableStateOf(false) }
+    var isLaserPopoverOpen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(view) {
+    BackHandler(enabled = uiState.isFullscreen) {
+        viewModel.setFullscreen(false)
+    }
+
+    LaunchedEffect(uiState.isReadingMode, uiState.isLaserPointerActive) {
+        if (!uiState.isReadingMode || !uiState.isLaserPointerActive) {
+            isLaserPopoverOpen = false
+        }
+    }
+
+    LaunchedEffect(view, uiState.isFullscreen, isWindowFocused) {
+        if (!isWindowFocused) return@LaunchedEffect
         var ctx = view.context
         while (ctx is ContextWrapper && ctx !is Activity) {
             ctx = ctx.baseContext
@@ -143,7 +166,25 @@ fun EditorScreen(
         val controller = WindowCompat.getInsetsController(window, view)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.navigationBars())
+        if (uiState.isFullscreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        }
+    }
+
+    DisposableEffect(view) {
+        onDispose {
+            var ctx = view.context
+            while (ctx is ContextWrapper && ctx !is Activity) {
+                ctx = ctx.baseContext
+            }
+            val window = (ctx as? Activity)?.window ?: return@onDispose
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.show(WindowInsetsCompat.Type.statusBars())
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        }
     }
 
     LaunchedEffect(uiState.statusMessage) {
@@ -169,46 +210,78 @@ fun EditorScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        // Row 1: Top Notebook Title Bar
-        EditorTopTitleBar(
-            title = uiState.notebookTitle,
-            saveStatus = uiState.saveStatus,
-            onBack = onNavigateBack,
-        )
+        // Row 1: Top Notebook Title Bar (collapses smoothly in Fullscreen mode)
+        AnimatedVisibility(
+            visible = !uiState.isFullscreen,
+            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        ) {
+            EditorTopTitleBar(
+                title = uiState.notebookTitle,
+                saveStatus = uiState.saveStatus,
+                isReadingMode = uiState.isReadingMode,
+                isLaserPointerActive = uiState.isLaserPointerActive,
+                laserPointerSettings = uiState.laserPointerSettings,
+                isLaserPopoverOpen = isLaserPopoverOpen,
+                onBack = onNavigateBack,
+                onToggleReadingMode = viewModel::toggleReadingMode,
+                onActivateLaserAndOpenPopover = {
+                    viewModel.setLaserPointerActive(true)
+                    isLaserPopoverOpen = true
+                },
+                onDeactivateLaser = {
+                    isLaserPopoverOpen = false
+                    viewModel.setLaserPointerActive(false)
+                },
+                onDismissLaserPopover = { isLaserPopoverOpen = false },
+                onSelectLaserStyle = viewModel::setLaserPointerStyle,
+                onSelectLaserColorMode = viewModel::setLaserPointerColorMode,
+                onSelectLaserSingleColor = viewModel::setLaserPointerSingleColor,
+                onEnterFullscreen = { viewModel.setFullscreen(true) },
+            )
+        }
 
-        // Row 2: Writing Toolbar with far-left Sidebar Toggle button
-        EditorWritingToolbarRow(
-            uiState = uiState,
-            onToggleSidebar = viewModel::toggleSidebar,
-            onSelectTool = viewModel::selectTool,
-            onSelectPenStyle = viewModel::selectPenStyle,
-            onPenThicknessChange = viewModel::setPenThickness,
-            onPenStraightLineChange = viewModel::setPenStraightLine,
-            onHighlighterWidthChange = viewModel::setHighlighterWidth,
-            onHighlighterOpacityChange = viewModel::setHighlighterOpacity,
-            onHighlighterStraightLineChange = viewModel::setHighlighterStraightLine,
-            onSelectEraserMode = viewModel::setEraserMode,
-            onSelectEraserSize = viewModel::setEraserSize,
-            onToggleEraseHighlighterOnly = viewModel::setEraseHighlighterOnly,
-            onRequestClearPage = {
-                if (uiState.currentPageHasContent) {
-                    showClearPageConfirmation = true
-                }
-            },
-            onSelectColorSlot = viewModel::selectColorSlot,
-            onUpdateColorSlot = viewModel::updateColorSlot,
-            onResetDefaultColorSlot = viewModel::resetDefaultColorSlot,
-            onAddCustomColor = viewModel::addCustomColor,
-            onRemoveCustomColorSlot = viewModel::removeCustomColorSlot,
-            onSelectThicknessSlot = viewModel::selectThicknessSlot,
-            onUpdateThicknessSlot = viewModel::updateThicknessSlot,
-            onResetThicknessSlot = viewModel::resetThicknessSlot,
-            onPasteClipboard = { viewModel.pasteClipboardStrokes() },
-            onUndo = viewModel::undo,
-            onRedo = viewModel::redo,
-        )
+        // Row 2: Writing Toolbar with far-left Sidebar Toggle button (hides cleanly in Reading Mode)
+        AnimatedVisibility(
+            visible = !uiState.isReadingMode,
+            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        ) {
+            EditorWritingToolbarRow(
+                uiState = uiState,
+                onToggleSidebar = viewModel::toggleSidebar,
+                onSelectTool = viewModel::selectTool,
+                onSelectPenStyle = viewModel::selectPenStyle,
+                onPenThicknessChange = viewModel::setPenThickness,
+                onPenStraightLineChange = viewModel::setPenStraightLine,
+                onHighlighterWidthChange = viewModel::setHighlighterWidth,
+                onHighlighterOpacityChange = viewModel::setHighlighterOpacity,
+                onHighlighterStraightLineChange = viewModel::setHighlighterStraightLine,
+                onSelectEraserMode = viewModel::setEraserMode,
+                onSelectEraserSize = viewModel::setEraserSize,
+                onToggleEraseHighlighterOnly = viewModel::setEraseHighlighterOnly,
+                onRequestClearPage = {
+                    if (uiState.currentPageHasContent) {
+                        showClearPageConfirmation = true
+                    }
+                },
+                onSelectColorSlot = viewModel::selectColorSlot,
+                onUpdateColorSlot = viewModel::updateColorSlot,
+                onResetDefaultColorSlot = viewModel::resetDefaultColorSlot,
+                onAddCustomColor = viewModel::addCustomColor,
+                onRemoveCustomColorSlot = viewModel::removeCustomColorSlot,
+                onSelectThicknessSlot = viewModel::selectThicknessSlot,
+                onUpdateThicknessSlot = viewModel::updateThicknessSlot,
+                onResetThicknessSlot = viewModel::resetThicknessSlot,
+                onPasteClipboard = { viewModel.pasteClipboardStrokes() },
+                onUndo = viewModel::undo,
+                onRedo = viewModel::redo,
+            )
+        }
 
-        HorizontalDivider(color = Color(0x1F000000))
+        if (!uiState.isFullscreen || !uiState.isReadingMode) {
+            HorizontalDivider(color = Color(0x1F000000))
+        }
 
         // Split-View Workspace: Collapsible Left 2-Column Thumbnail Sidebar + Right Continuous Canvas
         Row(
@@ -292,6 +365,7 @@ fun EditorScreen(
                     eraserRadiusWorld = uiState.eraserSettings.radiusWorld,
                     penStraightLine = uiState.penSettings.straightLine,
                     highlighterStraightLine = uiState.highlighterSettings.straightLine,
+                    isReadingMode = uiState.isReadingMode,
                     viewport = uiState.viewport,
                     onTransformGesture = viewModel::onTransformGesture,
                     onActivePageTouched = viewModel::onActivePageTouched,
@@ -317,6 +391,7 @@ fun EditorScreen(
                     mathBlocksByPageId = uiState.mathBlocksByPageId,
                     selectedBlock = uiState.selectedBlock,
                     activeTool = uiState.effectiveTool,
+                    isReadingMode = uiState.isReadingMode,
                     lassoSelectionPageId = uiState.selectionPageId,
                     lassoSelectedBlockIds = uiState.selectedMathBlockIds,
                     liveSelectionDragOffsetLocal = liveSelectionDragOffsetLocal,
@@ -336,6 +411,7 @@ fun EditorScreen(
                     textBlocksByPageId = uiState.textBlocksByPageId,
                     selectedBlock = uiState.selectedBlock,
                     activeTool = uiState.effectiveTool,
+                    isReadingMode = uiState.isReadingMode,
                     lassoSelectionPageId = uiState.selectionPageId,
                     lassoSelectedBlockIds = uiState.selectedTextBlockIds,
                     liveSelectionDragOffsetLocal = liveSelectionDragOffsetLocal,
@@ -349,6 +425,16 @@ fun EditorScreen(
                     onMeasuredSizeLocal = viewModel::syncTextBlockMeasuredSize,
                     modifier = Modifier.fillMaxSize(),
                 )
+
+                // Live fading glowing Laser Pointer overlay when active in Reading Mode
+                if (uiState.isReadingMode && uiState.isLaserPointerActive) {
+                    LaserPointerOverlay(
+                        settings = uiState.laserPointerSettings,
+                        viewport = uiState.viewport,
+                        onTransformGesture = viewModel::onTransformGesture,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
                 // Floating Contextual Action Bar for any tapped/selected MathBlock or TextBlock
                 val activeBlockRef = uiState.selectedBlock
@@ -860,6 +946,87 @@ fun EditorScreen(
                     }
                 }
 
+                // Top-Right Floating Exit Fullscreen Control (matches Samsung Notes Screenshot 2;
+                // also surfaces Reading Mode & Laser Pointer when presenting in Fullscreen + Reading Mode)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = uiState.isFullscreen,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 12.dp, end = 14.dp),
+                ) {
+                    if (uiState.isReadingMode) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color.White.copy(alpha = 0.94f),
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(0.75.dp, Color(0x1F000000)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                ReadingModeToggleButton(
+                                    isReadingMode = true,
+                                    onClick = viewModel::toggleReadingMode,
+                                )
+                                LaserPointerToolButton(
+                                    isActive = uiState.isLaserPointerActive,
+                                    settings = uiState.laserPointerSettings,
+                                    isPopoverOpen = isLaserPopoverOpen,
+                                    onActivateAndOpenPopover = {
+                                        viewModel.setLaserPointerActive(true)
+                                        isLaserPopoverOpen = true
+                                    },
+                                    onDeactivate = {
+                                        isLaserPopoverOpen = false
+                                        viewModel.setLaserPointerActive(false)
+                                    },
+                                    onDismissPopover = { isLaserPopoverOpen = false },
+                                    onSelectStyle = viewModel::setLaserPointerStyle,
+                                    onSelectColorMode = viewModel::setLaserPointerColorMode,
+                                    onSelectSingleColor = viewModel::setLaserPointerSingleColor,
+                                )
+                                ToolbarHoverTooltip(label = "關閉") {
+                                    IconButton(
+                                        onClick = { viewModel.setFullscreen(false) },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FullscreenExit,
+                                            contentDescription = "離開全螢幕",
+                                            tint = Color(0xFF1F2229),
+                                            modifier = Modifier.size(21.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        ToolbarHoverTooltip(label = "關閉") {
+                            Surface(
+                                onClick = { viewModel.setFullscreen(false) },
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.95f),
+                                shadowElevation = 4.dp,
+                                border = BorderStroke(0.75.dp, Color(0x1F000000)),
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FullscreenExit,
+                                        contentDescription = "離開全螢幕",
+                                        tint = Color(0xFF1F2229),
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Bottom-Right Subtle Floating Page Indicator Pill (e.g., "31/63") + S Pen Eraser indicator
                 Row(
                     modifier = Modifier
@@ -941,7 +1108,19 @@ fun EditorScreen(
 private fun EditorTopTitleBar(
     title: String,
     saveStatus: SaveStatus,
+    isReadingMode: Boolean,
+    isLaserPointerActive: Boolean,
+    laserPointerSettings: LaserPointerSettings,
+    isLaserPopoverOpen: Boolean,
     onBack: () -> Unit,
+    onToggleReadingMode: () -> Unit,
+    onActivateLaserAndOpenPopover: () -> Unit,
+    onDeactivateLaser: () -> Unit,
+    onDismissLaserPopover: () -> Unit,
+    onSelectLaserStyle: (LaserPointerStyle) -> Unit,
+    onSelectLaserColorMode: (LaserPointerColorMode) -> Unit,
+    onSelectLaserSingleColor: (Int) -> Unit,
+    onEnterFullscreen: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -961,26 +1140,99 @@ private fun EditorTopTitleBar(
             }
         }
 
-        Text(
-            text = title.ifEmpty { "Notebook" },
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title.ifEmpty { "Notebook" },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
 
-        Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(8.dp))
 
-        val statusLabel = when (saveStatus) {
-            SaveStatus.SAVED -> "Saved"
-            SaveStatus.SAVING -> "Saving…"
-            SaveStatus.UNSAVED -> "Edited"
+            val statusLabel = when (saveStatus) {
+                SaveStatus.SAVED -> "Saved"
+                SaveStatus.SAVING -> "Saving…"
+                SaveStatus.UNSAVED -> "Edited"
+            }
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
-        Text(
-            text = statusLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+        // Reading Mode toggle button (Book icon)
+        ReadingModeToggleButton(
+            isReadingMode = isReadingMode,
+            onClick = onToggleReadingMode,
         )
+
+        // Laser Pointer button appears directly beside Reading Mode when Reading Mode is active
+        AnimatedVisibility(
+            visible = isReadingMode,
+            enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+            exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(),
+        ) {
+            LaserPointerToolButton(
+                isActive = isLaserPointerActive,
+                settings = laserPointerSettings,
+                isPopoverOpen = isLaserPopoverOpen,
+                onActivateAndOpenPopover = onActivateLaserAndOpenPopover,
+                onDeactivate = onDeactivateLaser,
+                onDismissPopover = onDismissLaserPopover,
+                onSelectStyle = onSelectLaserStyle,
+                onSelectColorMode = onSelectLaserColorMode,
+                onSelectSingleColor = onSelectLaserSingleColor,
+            )
+        }
+
+        // Fullscreen toggle button
+        ToolbarHoverTooltip(label = "全螢幕") {
+            IconButton(
+                onClick = onEnterFullscreen,
+                modifier = Modifier.size(38.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Fullscreen,
+                    contentDescription = "全螢幕",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadingModeToggleButton(
+    isReadingMode: Boolean,
+    onClick: () -> Unit,
+) {
+    val label = if (isReadingMode) "關閉 [閱讀模式]" else "開啟 [閱讀模式]"
+    val containerColor = if (isReadingMode) Color(0xFFE0E3E8) else Color.Transparent
+    ToolbarHoverTooltip(label = label) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(containerColor)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(21.dp),
+            )
+        }
     }
 }
 
@@ -1731,6 +1983,12 @@ internal fun ToolbarHoverTooltip(
 ) {
     val tooltipState = rememberTooltipState(isPersistent = false)
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(hoverEnabled) {
+        if (!hoverEnabled) {
+            tooltipState.dismiss()
+        }
+    }
 
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(

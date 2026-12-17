@@ -79,6 +79,7 @@ fun MyNotesApp() {
                     eraserSettingsStore = app.eraserSettingsStore,
                     highlighterSettingsStore = app.highlighterSettingsStore,
                     penSettingsStore = app.penSettingsStore,
+                    laserPointerSettingsStore = app.laserPointerSettingsStore,
                 ),
             )
             EditorScreen(

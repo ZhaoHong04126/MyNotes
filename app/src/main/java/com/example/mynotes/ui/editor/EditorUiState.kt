@@ -15,6 +15,7 @@ import com.example.mynotes.engine.ink.HighlighterSettings
 import com.example.mynotes.engine.ink.InkColorPalette
 import com.example.mynotes.engine.ink.InkEraserEngine
 import com.example.mynotes.engine.ink.InkToolManager
+import com.example.mynotes.engine.ink.LaserPointerSettings
 import com.example.mynotes.engine.ink.PenSettings
 import com.example.mynotes.engine.ink.PenStyle
 import com.example.mynotes.engine.ink.StrokeClipboardStore
@@ -148,6 +149,12 @@ data class EditorUiState(
     val isSelectMode: Boolean = false,
     val selectedPageIds: Set<String> = emptySet(),
     val isBookmarkFilterActive: Boolean = false,
+
+    // View & presentation modes (Fullscreen, Reading Mode, Laser Pointer)
+    val isFullscreen: Boolean = false,
+    val isReadingMode: Boolean = false,
+    val isLaserPointerActive: Boolean = false,
+    val laserPointerSettings: LaserPointerSettings = LaserPointerSettings(),
 
     // Lasso, Block Selection, Clipboard, Math OCR & Text OCR state (in page-local coordinates of selectionPageId)
     val selectionPageId: String? = null,

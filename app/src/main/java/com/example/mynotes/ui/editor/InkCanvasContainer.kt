@@ -72,6 +72,7 @@ fun InkCanvasContainer(
     eraserRadiusWorld: Float,
     penStraightLine: Boolean,
     highlighterStraightLine: Boolean,
+    isReadingMode: Boolean = false,
     viewport: CanvasViewportTransform,
     onTransformGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
     onActivePageTouched: (pageIndex: Int) -> Unit,
@@ -90,6 +91,7 @@ fun InkCanvasContainer(
 ) {
     val latestPages by rememberUpdatedState(pages)
     val latestViewport by rememberUpdatedState(viewport)
+    val latestIsReadingMode by rememberUpdatedState(isReadingMode)
     val latestSelectionPageId by rememberUpdatedState(selectionPageId)
     val latestSelectionBounds by rememberUpdatedState(selectionBoundsLocal)
     val latestOnTransform by rememberUpdatedState(onTransformGesture)
@@ -129,7 +131,8 @@ fun InkCanvasContainer(
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
-                            val hasStylus = event.changes.any {
+                            val readingMode = latestIsReadingMode
+                            val hasStylus = !readingMode && event.changes.any {
                                 it.type == PointerType.Stylus || it.type == PointerType.Eraser
                             }
                             if (hasStylus) {
@@ -143,7 +146,11 @@ fun InkCanvasContainer(
                                 continue
                             }
 
-                            val touchChanges = event.changes.filter { it.type == PointerType.Touch }
+                            val touchChanges = if (readingMode) {
+                                event.changes
+                            } else {
+                                event.changes.filter { it.type == PointerType.Touch }
+                            }
                             if (touchChanges.isEmpty()) {
                                 if (event.changes.none { it.pressed }) break
                                 continue
@@ -319,6 +326,7 @@ fun InkCanvasContainer(
                     eraserRadiusWorld = eraserRadiusWorld,
                     penStraightLine = penStraightLine,
                     highlighterStraightLine = highlighterStraightLine,
+                    isReadingMode = isReadingMode,
                     viewport = viewport,
                 )
             },
@@ -430,6 +438,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private var currentEraserRadiusWorld: Float = EraserSizePreset.MEDIUM.radiusWorld
     private var currentPenStraightLine: Boolean = false
     private var currentHighlighterStraightLine: Boolean = true
+    private var isReadingMode: Boolean = false
     private var currentSelectionPageId: String? = null
     private var currentSelectionBoundsLocal: WorldBounds? = null
     private var currentBrush: Brush = InkToolManager.createBrush(
@@ -523,6 +532,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         eraserRadiusWorld: Float,
         penStraightLine: Boolean,
         highlighterStraightLine: Boolean,
+        isReadingMode: Boolean,
         viewport: CanvasViewportTransform,
     ) {
         this.pages = pages
@@ -531,6 +541,13 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         currentEraserRadiusWorld = eraserRadiusWorld
         currentPenStraightLine = penStraightLine
         currentHighlighterStraightLine = highlighterStraightLine
+        if (this.isReadingMode != isReadingMode) {
+            this.isReadingMode = isReadingMode
+            if (isReadingMode) {
+                finishedStrokesView.updateEraserCursor(visible = false)
+                reportTempEraser(false)
+            }
+        }
         currentViewport = viewport
         currentSelectionPageId = selectionPageId
         currentSelectionBoundsLocal = selectionBoundsLocal
@@ -552,6 +569,11 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     override fun onHoverEvent(event: MotionEvent): Boolean {
+        if (isReadingMode) {
+            finishedStrokesView.updateEraserCursor(visible = false)
+            reportTempEraser(false)
+            return false
+        }
         if (!isStylusOrEraser(event, 0)) {
             return super.onHoverEvent(event)
         }
@@ -580,7 +602,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (pages.isEmpty()) return false
+        if (isReadingMode || pages.isEmpty()) return false
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

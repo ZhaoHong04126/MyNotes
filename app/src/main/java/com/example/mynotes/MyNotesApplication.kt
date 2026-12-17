@@ -6,6 +6,7 @@ import com.example.mynotes.data.local.EraserSettingsStore
 import com.example.mynotes.data.local.HighlighterSettingsStore
 import com.example.mynotes.data.local.InkColorPaletteStore
 import com.example.mynotes.data.local.InkFileStorage
+import com.example.mynotes.data.local.LaserPointerSettingsStore
 import com.example.mynotes.data.local.MathBlockFileStorage
 import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookRepository
@@ -14,6 +15,7 @@ import com.example.mynotes.data.local.PenSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesEraserSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesHighlighterSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesInkColorPaletteStore
+import com.example.mynotes.data.local.SharedPreferencesLaserPointerSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesPenSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesStrokeThicknessStore
 import com.example.mynotes.data.local.StrokeFileStore
@@ -103,5 +105,9 @@ class MyNotesApplication : Application() {
 
     val penSettingsStore: PenSettingsStore by lazy {
         SharedPreferencesPenSettingsStore(this)
+    }
+
+    val laserPointerSettingsStore: LaserPointerSettingsStore by lazy {
+        SharedPreferencesLaserPointerSettingsStore(this)
     }
 }

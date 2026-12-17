@@ -12,9 +12,11 @@ import com.example.mynotes.data.local.HighlighterSettingsStore
 import com.example.mynotes.data.local.InMemoryEraserSettingsStore
 import com.example.mynotes.data.local.InMemoryHighlighterSettingsStore
 import com.example.mynotes.data.local.InMemoryInkColorPaletteStore
+import com.example.mynotes.data.local.InMemoryLaserPointerSettingsStore
 import com.example.mynotes.data.local.InMemoryPenSettingsStore
 import com.example.mynotes.data.local.InMemoryStrokeThicknessStore
 import com.example.mynotes.data.local.InkColorPaletteStore
+import com.example.mynotes.data.local.LaserPointerSettingsStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
 import com.example.mynotes.data.local.PenSettingsStore
@@ -35,6 +37,8 @@ import com.example.mynotes.engine.ink.EraserSizePreset
 import com.example.mynotes.engine.ink.HighlighterSettings
 import com.example.mynotes.engine.ink.InkColorPalette
 import com.example.mynotes.engine.ink.InkEraserEngine
+import com.example.mynotes.engine.ink.LaserPointerColorMode
+import com.example.mynotes.engine.ink.LaserPointerStyle
 import com.example.mynotes.engine.ink.LassoSelectionManager
 import com.example.mynotes.engine.ink.PageStrokeClipper
 import com.example.mynotes.engine.ink.PageThumbnailCache
@@ -96,6 +100,7 @@ class EditorViewModel(
     private val eraserSettingsStore: EraserSettingsStore = InMemoryEraserSettingsStore(),
     private val highlighterSettingsStore: HighlighterSettingsStore = InMemoryHighlighterSettingsStore(),
     private val penSettingsStore: PenSettingsStore = InMemoryPenSettingsStore(),
+    private val laserPointerSettingsStore: LaserPointerSettingsStore = InMemoryLaserPointerSettingsStore(),
 ) : ViewModel() {
 
     private val historiesByPageId = HashMap<String, UndoRedoManager<PageContentSnapshot>>()
@@ -124,6 +129,7 @@ class EditorViewModel(
     private val initialEraserSettings = eraserSettingsStore.load()
     private val initialHighlighterSettings = highlighterSettingsStore.load()
     private val initialPenSettings = penSettingsStore.load()
+    private val initialLaserPointerSettings = laserPointerSettingsStore.load()
     private val initialSyncedHighlighterSlots = initialThicknessPrefs.highlighterSlots.withSlot(
         initialThicknessPrefs.selectedHighlighterSlot,
         initialHighlighterSettings.widthWorld,
@@ -141,6 +147,7 @@ class EditorViewModel(
             penSettings = initialPenSettings,
             highlighterSettings = initialHighlighterSettings,
             eraserSettings = initialEraserSettings,
+            laserPointerSettings = initialLaserPointerSettings,
         ),
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -943,7 +950,81 @@ class EditorViewModel(
 
     fun onTempEraserChanged(active: Boolean) {
         _uiState.update { state ->
-            if (state.isTempEraserActive == active) state else state.copy(isTempEraserActive = active)
+            val effective = active && !state.isReadingMode
+            if (state.isTempEraserActive == effective) state else state.copy(isTempEraserActive = effective)
+        }
+    }
+
+    // --- Fullscreen, Reading Mode & Laser Pointer ---
+
+    fun toggleFullscreen() {
+        setFullscreen(!_uiState.value.isFullscreen)
+    }
+
+    fun setFullscreen(enabled: Boolean) {
+        _uiState.update { state ->
+            if (state.isFullscreen == enabled) state else state.copy(isFullscreen = enabled)
+        }
+    }
+
+    fun toggleReadingMode() {
+        setReadingMode(!_uiState.value.isReadingMode)
+    }
+
+    fun setReadingMode(enabled: Boolean) {
+        if (_uiState.value.isReadingMode == enabled) return
+        if (enabled) {
+            clearSelection()
+            flushSaveImmediate()
+        }
+        _uiState.update { state ->
+            state.copy(
+                isReadingMode = enabled,
+                isLaserPointerActive = if (enabled) state.isLaserPointerActive else false,
+                isTempEraserActive = if (enabled) false else state.isTempEraserActive,
+            )
+        }
+    }
+
+    fun toggleLaserPointer() {
+        setLaserPointerActive(!_uiState.value.isLaserPointerActive)
+    }
+
+    fun setLaserPointerActive(active: Boolean) {
+        _uiState.update { state ->
+            val effective = active && state.isReadingMode
+            if (state.isLaserPointerActive == effective) {
+                state
+            } else {
+                state.copy(isLaserPointerActive = effective)
+            }
+        }
+    }
+
+    fun setLaserPointerStyle(style: LaserPointerStyle) {
+        _uiState.update { state ->
+            val updated = state.laserPointerSettings.copy(style = style)
+            laserPointerSettingsStore.save(updated)
+            state.copy(laserPointerSettings = updated)
+        }
+    }
+
+    fun setLaserPointerColorMode(colorMode: LaserPointerColorMode) {
+        _uiState.update { state ->
+            val updated = state.laserPointerSettings.copy(colorMode = colorMode)
+            laserPointerSettingsStore.save(updated)
+            state.copy(laserPointerSettings = updated)
+        }
+    }
+
+    fun setLaserPointerSingleColor(colorArgb: Int) {
+        _uiState.update { state ->
+            val updated = state.laserPointerSettings.copy(
+                colorMode = LaserPointerColorMode.SINGLE_COLOR,
+                singleColorArgb = colorArgb or (0xFF shl 24),
+            )
+            laserPointerSettingsStore.save(updated)
+            state.copy(laserPointerSettings = updated)
         }
     }
 
@@ -1097,6 +1178,7 @@ class EditorViewModel(
 
     fun onFingerTapPage(pageId: String, tapLocal: WorldPoint) {
         val state = _uiState.value
+        if (state.isReadingMode) return
         // When in Lasso mode, block overlays pass pointer input through so S Pen can lasso over
         // them cleanly; handle direct finger taps on blocks here so tapping a formula/text still
         // selects it immediately.
@@ -3697,6 +3779,7 @@ class EditorViewModel(
             eraserSettingsStore: EraserSettingsStore = InMemoryEraserSettingsStore(),
             highlighterSettingsStore: HighlighterSettingsStore = InMemoryHighlighterSettingsStore(),
             penSettingsStore: PenSettingsStore = InMemoryPenSettingsStore(),
+            laserPointerSettingsStore: LaserPointerSettingsStore = InMemoryLaserPointerSettingsStore(),
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -3713,6 +3796,7 @@ class EditorViewModel(
                     eraserSettingsStore = eraserSettingsStore,
                     highlighterSettingsStore = highlighterSettingsStore,
                     penSettingsStore = penSettingsStore,
+                    laserPointerSettingsStore = laserPointerSettingsStore,
                 ) as T
         }
     }

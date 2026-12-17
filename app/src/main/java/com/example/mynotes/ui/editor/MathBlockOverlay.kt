@@ -54,6 +54,7 @@ fun MathBlockOverlayLayer(
     mathBlocksByPageId: Map<String, List<MathBlock>>,
     selectedBlock: SelectedBlockRef?,
     activeTool: ToolType,
+    isReadingMode: Boolean = false,
     lassoSelectionPageId: String?,
     lassoSelectedBlockIds: Set<String>,
     liveSelectionDragOffsetLocal: Offset,
@@ -85,7 +86,7 @@ fun MathBlockOverlayLayer(
                     selectedBlock.blockId == block.id
                 val isLassoSelected = lassoSelectionPageId == page.id &&
                     block.id in lassoSelectedBlockIds
-                val allowDirectPointerInput = activeTool != ToolType.LASSO && !isLassoSelected
+                val allowDirectPointerInput = !isReadingMode && activeTool != ToolType.LASSO && !isLassoSelected
 
                 var liveDragDeltaPx by remember(block.id, block.x, block.y) {
                     mutableStateOf(Offset.Zero)
