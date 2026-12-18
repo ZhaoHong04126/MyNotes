@@ -4,6 +4,45 @@
 
 ---
 
+## v0.29.0 — 2026-12-19 (`6453e50`)
+**離線幾何圖形辨識、繪製停頓吸附（Draw & Hold）與專屬幾何圖形工具**
+
+### 新增
+- **純 Kotlin 離線幾何圖形辨識引擎（`engine/shape/ShapeRecognizer.kt`）**：
+  - 無須任何外部依賴，直接針對單筆手繪點列進行等距重取樣與閉合輪廓分析，支援辨識 5 大幾何圖元（`RecognizedShape`）：
+    - **直線（`StraightLine`）**：開放筆畫自動拉直並支援 `±5°` 水平／垂直吸附。
+    - **五角星（`Star`）**：同時支援一筆畫五芒星與 10 頂點星形外框。
+    - **三角形（`Triangle`）**：透過循環 RDP 簡化萃取 3 個主頂點。
+    - **矩形／正方形（`Rectangle`）**：偵測近直角四邊形，寬高比落於 `0.85..1.15` 自動規整為正方形。
+    - **圓形／橢圓（`CircleOrEllipse`）**：擬合平滑封閉曲線，軸比落於 `0.82..1.22` 自動規整為正圓。
+- **原生向量圖形筆跡建構器（`engine/shape/ShapeStrokeBuilder.kt`）**：
+  - 將辨識出的幾何輪廓以世界單位均勻重取樣並以當前使用中筆刷（顏色、粗細、透明度與筆刷家族）建構為標準 Jetpack Ink `Stroke`，無縫相容 Undo/Redo、整筆／局部橡皮擦、套索選取／改色／縮放、紙界裁切、`InkFileStorage` 持久化與頁面縮圖。
+- **專屬「幾何圖形辨識」工具與 Draw & Hold 停頓吸附（`EditorScreen.kt`、`InkCanvasContainer.kt`、`Models.kt`、`ToolIcons.kt`）**：
+  - 工具列新增 `ToolType.SHAPE`（**`幾何圖形辨識`**，搭配 `ShapeToolIcon` 圓形＋三角形向量圖示），共用畫筆色票與 3 格筆寬；提筆即自動吸附為規整幾何圖形並給予輕觸震動回饋（無法辨識時保留原手繪筆跡）。
+  - 同時於鋼筆（`PEN`）與幾何圖形（`SHAPE`）工具支援 **繪製停頓吸附（Draw & Hold，`450 ms`）**：筆尖畫完原地停頓立即觸發吸附預覽（`SHAPE_HOLD_SNAPPED`），直線吸附後繼續拖曳筆尖可即時微調終點與 `±5°` 水平／垂直對齊。
+- **單元測試擴充**：
+  - 新增 `ShapeRecognizerTest`（300 行），完整覆蓋直線軸向吸附、三角形、矩形／正方形、圓形／橢圓、一筆五芒星與輪廓星形辨識及 `ShapeStrokeBuilder.resampleOutlineForStroke` 邊界裁切驗證。
+
+### 變更
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.29.0`**。
+
+---
+
+## v0.28.0 — 2026-12-19 (`cd04edd`)
+**自訂文具向量工具圖示系統重構（`ToolIcons.kt`）**
+
+### 新增
+- **統一文具向量圖示庫（`ui/editor/ToolIcons.kt`）**：
+  - 以一致的 `24 × 24` 虛擬視口、`1.8.dp` 筆畫粗細與圓角端點／轉角手工繪製整套書寫工具列圖示：
+    - `PenToolIcon`：依當前 `PenStyle` 動態切換 **鋼筆**、**書法筆**、**原子筆**、**鉛筆** 與 **毛筆** 五款造型。
+    - `HighlighterToolIcon`（斜切平頭螢光筆）、`EraserToolIcon`（雙色斜放橡皮擦）、`LassoToolIcon`（虛線套索圈）。
+
+### 變更
+- 重構 `EditorScreen`、`PenSettingsPopover`、`HighlighterSettingsPopover` 與 `EraserSettingsPopover` 共用 `ToolIcons.kt`，移除重複內嵌圖示繪製邏輯並統一工具列與設定視窗的視覺風格。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.28.0`**。
+
+---
+
 ## v0.27.0 — 2026-12-17 (`343bfc1`)
 **閱讀模式、全螢幕檢視與簡報雷射游標工具（三款發光樣式＋彩虹／單色模式）**
 

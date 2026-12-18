@@ -1,5 +1,13 @@
 # MyNotes
 
+[![Version](https://img.shields.io/badge/Version-0.29.0-2563EB?style=flat-square)](Versions.md)
+![Android](https://img.shields.io/badge/Android-API%2026%2B%20%7C%20Target%2035-3DDC84?style=flat-square&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
+![Jetpack Ink](https://img.shields.io/badge/Jetpack%20Ink-1.0.0-1A73E8?style=flat-square)
+![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-TeXlet%20INT8-005CED?style=flat-square&logo=onnx&logoColor=white)
+![Offline First](https://img.shields.io/badge/Mode-100%25%20Offline--First-2E7D32?style=flat-square)
+
 一款 **100% 離線優先** 的 Android 平板手寫筆記與數學公式辨識（Handwritten Math-to-LaTeX）應用程式，靈感來自 GoodNotes、Samsung Notes 與 MyScript Notes，使用 **Kotlin** 與 **Jetpack Compose（Material 3）** 打造。
 
 核心目標聚焦於：超低延遲 S Pen 書寫體驗、嚴格防手掌誤觸、連續捲動多頁排版、向量筆跡管理、本機快速存取，以及完全離線的手寫數學轉 LaTeX 渲染。
@@ -23,12 +31,16 @@
   - 以 Fit-to-Width 作為 `100%` 基準，縮小時自動水平置中不飄移、放大時支援以雙指中心點為焦點自由縮放平移。
   - **左側可收合縮圖與範本側邊欄（`PageThumbnailSidebar`）**：底部提供 **`頁面` | `範本`** 分段膠囊切換；頁面模式具備非同步 `Dispatchers.Default` + 16 MB `LruCache` 縮圖快取、當前頁藍框高亮、書籤標記與篩選、指定頁碼跳轉、「選擇」多頁批次刪除與上下重排及快速插入新頁；範本模式可直接 3 欄即時預覽並套用至當前頁面。
   - **向量邊界實際裁切（`PageStrokeClipper`）**：使用 Liang-Barsky 演算法將超出白紙邊界的筆跡直接裁切刪除（進出邊界自動拆分為獨立子筆畫），不殘留隱藏線段。
-- **筆刷、獨立螢光筆、多模式橡皮擦、套索選取、離線數學辨識（TeXlet Math-to-LaTeX）、中英手寫轉文字與混合辨識（`T+Σ`）**
-  - **五款筆刷風格與獨立螢光筆解耦（獨立色票＋筆寬＋透明度＋智慧直線）**：
+- **筆刷、獨立螢光筆、多模式橡皮擦、幾何圖形辨識、套索選取、離線數學辨識（TeXlet Math-to-LaTeX）、中英手寫轉文字與混合辨識（`T+Σ`）**
+  - **統一文具向量圖示、五款筆刷風格與獨立螢光筆解耦（獨立色票＋筆寬＋透明度＋智慧直線）**：
+    - **自訂文具向量圖示（`ToolIcons`）**：全套工具列圖示統一以 `24 × 24` 視口與一致線寬設計，畫筆圖示隨目前筆刷動態呈現 **鋼筆／書法筆／原子筆／鉛筆／毛筆** 五款筆尖造型。
     - **五款客製化筆刷（`PenStyle` & `PenSettingsPopover`）**：支援 **鋼筆**、**書法筆**、**原子筆**、**鉛筆**（柔和石墨透明度與傾角陰影）、**毛筆**（寬幅壓感），各具獨立預設粗細、智慧直線開關與 `InkFileStorage` 二進位筆刷 ID 持久化。
     - **可編輯自訂色票（`InkColorPaletteSelector`）**：鋼筆預設 3 色（黑／藍／紅）、螢光筆獨立預設 5 顆柔霧色（柔黃／粉紅／薄荷綠／天空藍／薰衣草紫），搭配 **`+`** 按鈕與 `13 × 11`「色彩樣本」浮動選色器（附十六進位／RGB 直接編輯）；任一色塊再次點擊即可原地編輯，自訂色塊長按或於編輯視窗移除，全部以 `SharedPreferences` 持久化。
     - **可自訂 3 格筆寬選擇器（`StrokeThicknessSelector`）**：鋼筆（預設 `2.5 / 5.0 / 9.0`，範圍 `0.2 mm～4.0 mm`）與螢光筆（預設 `14 / 22 / 32`，範圍 `8～50`）各自獨立持久化；工具列圓點直徑即時等比縮放，再次點擊或長按開啟即時曲線預覽、滑桿、左右 `[ - ]`／`[ + ]` 微調與重設預設值。
     - **螢光筆獨立設定與智慧直線（`HighlighterSettingsPopover` & `StraightLineHighlighter`）**：再次點擊或長按螢光筆鈕開啟設定卡，含網格範本即時預覽、粗度（`8～50`）、棋盤格透明度（`15%～75%`）與「直線」開關（拖曳即時拉直並於 `±5°` 內吸附水平／垂直）。
+  - **離線幾何圖形辨識與繪製停頓吸附（`ShapeRecognizer` & `ShapeStrokeBuilder`）**：
+    - 100% 純 Kotlin 離線單筆幾何辨識，支援 **直線（`±5°` 水平／垂直吸附）**、**三角形**、**矩形／正方形**、**圓形／橢圓** 與 **五角星（一筆五芒星或十頂點外框）**。
+    - 提供專屬 **`幾何圖形辨識`** 工具（提筆自動規整並觸發輕觸震動回饋）與 **Draw & Hold（450 ms 停頓吸附）**（鋼筆與圖形工具皆適用，直線吸附後可繼續拖曳微調終點），並輸出為標準 Jetpack Ink `Stroke`（完整相容筆刷樣式、橡皮擦、套索、Undo/Redo 與持久化）。
   - **多模式橡皮擦（`InkEraserEngine` & `EraserSettingsPopover`）**：再次點擊或長按橡皮擦鈕可切換 **整筆擦除**（`androidx.ink.geometry` 相交查詢）或 **局部擦除**（精準切分並保留壓感與筆刷重建向量筆跡）、3 段大小（`12 / 24 / 44` 世界單位，搭配縮放同步的灰色半透明圓形游標）、**僅擦除螢光筆**開關及 **清除整頁**，並搭配每頁獨立 Undo / Redo 堆疊。
   - **套索選取、四角等比縮放、跨元素剪貼簿與即時樣式修改（`LassoSelectionManager`、`SelectionCornerHandlesOverlay`、`StrokeClipboard`、`BlockFloatingActionBar` & `LassoStylePopover`）**：
     - 套索支援同時框選 **手寫筆跡、公式區塊與文字區塊**，點擊或框選單一公式／文字區塊時亦會顯示專屬 `BlockFloatingActionBar`（剪下／複製／貼上／編輯／刪除）。
@@ -73,13 +85,14 @@ app/src/main/java/com/example/mynotes/
 │   └── model/          # 領域模型（Folder、Notebook、NotePage、BookmarkedPageSummary、PageTemplate、MathBlock、TextBlock / ColoredTextSpan、RichTextMathBlock / InlineMathContentParser、ToolType）
 ├── engine/
 │   ├── ink/            # InkToolManager、PenStyle、StrokeEraser、InkEraserEngine、StraightLineHighlighter、LaserPointer、LassoSelectionManager、SelectionResizeTransform、StrokeColorAnalyzer、StrokeClipboard / BlockClipboardStore、PageStrokeClipper、UndoRedoManager、CanvasViewportTransform、DocumentLayout、PageTemplateRenderer、PageThumbnailRenderer / PageThumbnailCache
+│   ├── shape/          # ShapeRecognizer（離線純 Kotlin 幾何圖形辨識）、ShapeStrokeBuilder（向量筆跡建構）
 │   ├── ocr/            # StrokeBitmapRenderer、TexletOnnxMathRecognizer、TexletImagePreprocessor、TexletAtomTokenizer、MathImagePreprocessor、Pix2TextOnnxMathRecognizer、ByteLevelBpeTokenizer、MathLatexPostProcessor、LatexDrawableRenderer、MockMathRecognizer、DigitalInkTextRecognizer、MixedContentSegmenter
 │   └── pdf/            # PdfEngineContract（Phase 5 原生 PDF 匯入與匯出）
 └── ui/
     ├── theme/          # Material 3 色彩與字體主題
     ├── components/     # 共用視覺化元件（PageTemplatePickerDialog、PageTemplatePreviewStrip、PageTemplatePreviewCard）
     ├── home/           # 平板雙欄書架主畫面（HomeScreen、HomeNavigationSidebar、HomeViewModel）
-    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LaserPointerOverlay、LaserPointerPopover、LassoStylePopover、BlockFloatingActionBar、SelectionCornerHandlesOverlay、MathConversionPreviewCard、TextConversionPreviewCard、MixedConversionPreviewCard、MathBlockOverlay、TextBlockOverlay、InlineMathTextView、TextBlockSizeEstimator）
+    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、ToolIcons、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LaserPointerOverlay、LaserPointerPopover、LassoStylePopover、BlockFloatingActionBar、SelectionCornerHandlesOverlay、MathConversionPreviewCard、TextConversionPreviewCard、MixedConversionPreviewCard、MathBlockOverlay、TextBlockOverlay、InlineMathTextView、TextBlockSizeEstimator）
     └── MyNotesApp.kt   # Compose Navigation（Home <-> Editor）
 ```
 
