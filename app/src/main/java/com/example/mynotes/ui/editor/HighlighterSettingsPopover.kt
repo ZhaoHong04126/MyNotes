@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.DropdownMenu
@@ -130,21 +130,24 @@ fun HighlighterToolButton(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.BorderColor,
-                    contentDescription = tooltipLabel,
+                HighlighterToolIcon(
                     tint = contentColor,
-                    modifier = Modifier.size(21.dp),
+                    contentDescription = tooltipLabel,
+                    modifier = Modifier
+                        .offset(y = (-2.5).dp)
+                        .size(24.dp),
                 )
-                // Subtle bottom color indicator bar showing the active independent highlighter color
+                // Thicker semi-transparent bottom color bar showing the active highlighter color
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 4.dp)
-                        .width(14.dp)
-                        .height(3.dp)
+                        .width(17.dp)
+                        .height(4.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(Color(activeColorArgb)),
+                        .background(
+                            Color(activeColorArgb).copy(alpha = settings.opacity.coerceIn(0.45f, 0.78f)),
+                        ),
                 )
             }
         }

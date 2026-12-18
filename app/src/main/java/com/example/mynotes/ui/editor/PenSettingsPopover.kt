@@ -135,12 +135,13 @@ fun PenToolButton(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                PenStyleToolbarIcon(
+                PenToolIcon(
                     style = activeStyle,
                     tint = contentColor,
+                    contentDescription = tooltipLabel,
                     modifier = Modifier
-                        .padding(bottom = 3.dp)
-                        .size(20.dp),
+                        .offset(y = (-2).dp)
+                        .size(24.dp),
                 )
                 // Subtle bottom color indicator bar showing the active pen ink color
                 Box(
@@ -920,156 +921,6 @@ private fun PenNibIllustration(
                 }
                 drawPath(handlePath, color = barrelColor)
                 drawPath(handlePath, color = outlineColor, style = Stroke(width = strokeW * 0.8f))
-            }
-        }
-    }
-}
-
-/**
- * Crisp 20dp monochrome toolbar icon tailored to the active [PenStyle] so the main toolbar
- * visually communicates Fountain, Calligraphy, Ballpoint, Pencil, or Brush at a glance.
- */
-@Composable
-private fun PenStyleToolbarIcon(
-    style: PenStyle,
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val sw = 1.65.dp.toPx()
-
-        when (style) {
-            PenStyle.FOUNTAIN -> {
-                // Classic diagonal fountain nib
-                val nib = Path().apply {
-                    moveTo(w * 0.14f, h * 0.86f)
-                    lineTo(w * 0.34f, h * 0.42f)
-                    lineTo(w * 0.62f, h * 0.14f)
-                    lineTo(w * 0.86f, h * 0.38f)
-                    lineTo(w * 0.58f, h * 0.66f)
-                    close()
-                }
-                drawPath(nib, color = tint, style = Stroke(width = sw, join = StrokeJoin.Round))
-                drawLine(
-                    color = tint,
-                    start = Offset(w * 0.16f, h * 0.84f),
-                    end = Offset(w * 0.45f, h * 0.55f),
-                    strokeWidth = sw * 0.85f,
-                    cap = StrokeCap.Round,
-                )
-                drawCircle(
-                    color = tint,
-                    radius = w * 0.075f,
-                    center = Offset(w * 0.48f, h * 0.52f),
-                )
-            }
-
-            PenStyle.CALLIGRAPHY -> {
-                // Oblique flat chisel calligraphy pen
-                val body = Path().apply {
-                    moveTo(w * 0.16f, h * 0.78f)
-                    lineTo(w * 0.30f, h * 0.90f)
-                    lineTo(w * 0.84f, h * 0.36f)
-                    lineTo(w * 0.64f, h * 0.16f)
-                    close()
-                }
-                drawPath(body, color = tint, style = Stroke(width = sw, join = StrokeJoin.Round))
-                // Bold flat chisel edge mark
-                drawLine(
-                    color = tint,
-                    start = Offset(w * 0.14f, h * 0.82f),
-                    end = Offset(w * 0.34f, h * 0.88f),
-                    strokeWidth = sw * 1.4f,
-                    cap = StrokeCap.Butt,
-                )
-                drawLine(
-                    color = tint,
-                    start = Offset(w * 0.50f, h * 0.30f),
-                    end = Offset(w * 0.70f, h * 0.50f),
-                    strokeWidth = sw * 0.8f,
-                )
-            }
-
-            PenStyle.BALLPOINT -> {
-                // Slim diagonal ballpoint pen with fine tip
-                val body = Path().apply {
-                    moveTo(w * 0.24f, h * 0.76f)
-                    lineTo(w * 0.74f, h * 0.26f)
-                    lineTo(w * 0.84f, h * 0.36f)
-                    lineTo(w * 0.34f, h * 0.86f)
-                    close()
-                }
-                drawPath(body, color = tint, style = Stroke(width = sw, join = StrokeJoin.Round))
-                // Fine needle point & ball
-                drawLine(
-                    color = tint,
-                    start = Offset(w * 0.28f, h * 0.80f),
-                    end = Offset(w * 0.14f, h * 0.88f),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round,
-                )
-                drawCircle(
-                    color = tint,
-                    radius = w * 0.06f,
-                    center = Offset(w * 0.13f, h * 0.89f),
-                )
-                // Pocket clip
-                drawLine(
-                    color = tint,
-                    start = Offset(w * 0.54f, h * 0.26f),
-                    end = Offset(w * 0.74f, h * 0.14f),
-                    strokeWidth = sw * 0.85f,
-                    cap = StrokeCap.Round,
-                )
-            }
-
-            PenStyle.PENCIL -> {
-                // Classic diagonal sharpened graphite pencil
-                val pencil = Path().apply {
-                    moveTo(w * 0.14f, h * 0.86f)
-                    lineTo(w * 0.24f, h * 0.58f)
-                    lineTo(w * 0.68f, h * 0.14f)
-                    lineTo(w * 0.86f, h * 0.32f)
-                    lineTo(w * 0.42f, h * 0.76f)
-                    close()
-                }
-                drawPath(pencil, color = tint, style = Stroke(width = sw, join = StrokeJoin.Round))
-                // Collar between wood & body
-                drawLine(
-                    color = tint,
-                    start = Offset(w * 0.25f, h * 0.59f),
-                    end = Offset(w * 0.41f, h * 0.75f),
-                    strokeWidth = sw * 0.85f,
-                )
-                // Eraser band at top
-                drawLine(
-                    color = tint,
-                    start = Offset(w * 0.58f, h * 0.24f),
-                    end = Offset(w * 0.76f, h * 0.42f),
-                    strokeWidth = sw * 0.85f,
-                )
-            }
-
-            PenStyle.BRUSH -> {
-                // Expressive brush handle + teardrop brush tip
-                val handle = Path().apply {
-                    moveTo(w * 0.44f, h * 0.56f)
-                    lineTo(w * 0.78f, h * 0.14f)
-                    lineTo(w * 0.88f, h * 0.24f)
-                    lineTo(w * 0.54f, h * 0.66f)
-                    close()
-                }
-                drawPath(handle, color = tint, style = Stroke(width = sw, join = StrokeJoin.Round))
-                // Teardrop brush bristles
-                val tuft = Path().apply {
-                    moveTo(w * 0.46f, h * 0.56f)
-                    cubicTo(w * 0.24f, h * 0.58f, w * 0.24f, h * 0.80f, w * 0.12f, h * 0.88f)
-                    cubicTo(w * 0.32f, h * 0.90f, w * 0.52f, h * 0.80f, w * 0.54f, h * 0.64f)
-                    close()
-                }
-                drawPath(tuft, color = tint)
             }
         }
     }

@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
@@ -114,11 +113,10 @@ fun EraserToolButton(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoFixOff,
-                    contentDescription = tooltipLabel,
+                EraserToolIcon(
                     tint = contentColor,
-                    modifier = Modifier.size(21.dp),
+                    contentDescription = tooltipLabel,
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }

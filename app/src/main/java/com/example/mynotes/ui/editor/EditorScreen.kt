@@ -51,7 +51,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Functions
-import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.AlertDialog
@@ -1393,11 +1392,16 @@ private fun EditorWritingToolbarRow(
                 onRequestClearPage = onRequestClearPage,
             )
             ToolToggleButton(
-                icon = Icons.Rounded.Gesture,
                 tooltipLabel = "套索選取 / 轉公式或文字",
                 selected = uiState.effectiveTool == ToolType.LASSO,
                 onClick = { onSelectTool(ToolType.LASSO) },
-            )
+            ) { tint ->
+                LassoToolIcon(
+                    tint = tint,
+                    contentDescription = "套索選取 / 轉公式或文字",
+                    modifier = Modifier.size(24.dp),
+                )
+            }
             if (uiState.hasClipboardStrokes) {
                 ToolbarHoverTooltip(label = "貼上") {
                     IconButton(
@@ -2047,6 +2051,29 @@ private fun ToolToggleButton(
     highlightAsTemp: Boolean = false,
     onClick: () -> Unit,
 ) {
+    ToolToggleButton(
+        tooltipLabel = tooltipLabel,
+        selected = selected,
+        highlightAsTemp = highlightAsTemp,
+        onClick = onClick,
+    ) { contentColor ->
+        Icon(
+            imageVector = icon,
+            contentDescription = tooltipLabel,
+            tint = contentColor,
+            modifier = Modifier.size(21.dp),
+        )
+    }
+}
+
+@Composable
+private fun ToolToggleButton(
+    tooltipLabel: String,
+    selected: Boolean,
+    highlightAsTemp: Boolean = false,
+    onClick: () -> Unit,
+    iconContent: @Composable (tint: Color) -> Unit,
+) {
     val containerColor = when {
         highlightAsTemp -> MaterialTheme.colorScheme.errorContainer
         selected -> MaterialTheme.colorScheme.primaryContainer
@@ -2067,12 +2094,7 @@ private fun ToolToggleButton(
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = tooltipLabel,
-                tint = contentColor,
-                modifier = Modifier.size(21.dp),
-            )
+            iconContent(contentColor)
         }
     }
 }
