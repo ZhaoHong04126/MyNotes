@@ -105,6 +105,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.mynotes.BuildConfig
 import com.example.mynotes.domain.model.BookmarkedPageSummary
 import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.Notebook
@@ -719,9 +720,31 @@ private fun HomeNavigationSidebar(
                 }
             }
 
-            // 3. Bottom Utilities (Trash)
+            // 3. Bottom Utilities (Version Info + Trash)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "版本",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 1,
+                )
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             HorizontalDivider(
-                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
             )
             SidebarNavItem(

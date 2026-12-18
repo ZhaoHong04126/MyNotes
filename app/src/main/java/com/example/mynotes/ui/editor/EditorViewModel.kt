@@ -219,6 +219,19 @@ class EditorViewModel(
         }
     }
 
+    fun renameNotebook(newTitle: String) {
+        val cleanTitle = newTitle.trim()
+        if (cleanTitle.isEmpty() || cleanTitle == _uiState.value.notebookTitle) return
+        _uiState.update { it.copy(notebookTitle = cleanTitle) }
+        persistenceScope.launch {
+            runCatching {
+                repository.renameNotebook(notebookId, cleanTitle)
+            }.onFailure { error ->
+                Log.w("EditorViewModel", "Failed to rename notebook $notebookId", error)
+            }
+        }
+    }
+
     // --- Viewport & Continuous Scroll ---
 
     fun onViewportSizeChanged(widthPx: Float, heightPx: Float, topPaddingPx: Float) {

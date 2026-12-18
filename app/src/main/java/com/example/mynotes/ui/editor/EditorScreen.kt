@@ -17,7 +17,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,15 +36,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
@@ -84,9 +92,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -94,9 +110,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
@@ -142,11 +163,50 @@ fun EditorScreen(
     val view = LocalView.current
     val isWindowFocused = LocalWindowInfo.current.isWindowFocused
     val snackbarHostState = remember { SnackbarHostState() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var showClearPageConfirmation by remember { mutableStateOf(false) }
     var isLaserPopoverOpen by remember { mutableStateOf(false) }
+    var isEditingTitle by remember { mutableStateOf(false) }
+    var titleDraft by remember { mutableStateOf(TextFieldValue("")) }
+
+    fun startTitleEdit() {
+        val current = uiState.notebookTitle
+        titleDraft = TextFieldValue(
+            text = current,
+            selection = TextRange(0, current.length),
+        )
+        isEditingTitle = true
+    }
+
+    fun commitTitleEdit() {
+        val trimmed = titleDraft.text.trim()
+        if (trimmed.isNotEmpty() && trimmed != uiState.notebookTitle) {
+            viewModel.renameNotebook(trimmed)
+        }
+        isEditingTitle = false
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
+    }
+
+    fun cancelTitleEdit() {
+        isEditingTitle = false
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
+    }
 
     BackHandler(enabled = uiState.isFullscreen) {
         viewModel.setFullscreen(false)
+    }
+
+    BackHandler(enabled = isEditingTitle) {
+        cancelTitleEdit()
+    }
+
+    LaunchedEffect(uiState.isFullscreen) {
+        if (uiState.isFullscreen && isEditingTitle) {
+            commitTitleEdit()
+        }
     }
 
     LaunchedEffect(uiState.isReadingMode, uiState.isLaserPointerActive) {
@@ -217,14 +277,27 @@ fun EditorScreen(
         ) {
             EditorTopTitleBar(
                 title = uiState.notebookTitle,
+                isEditingTitle = isEditingTitle,
+                titleDraft = titleDraft,
+                onStartEditingTitle = ::startTitleEdit,
+                onTitleDraftChange = { titleDraft = it },
+                onCommitTitleEdit = ::commitTitleEdit,
+                onCancelTitleEdit = ::cancelTitleEdit,
                 saveStatus = uiState.saveStatus,
                 isReadingMode = uiState.isReadingMode,
                 isLaserPointerActive = uiState.isLaserPointerActive,
                 laserPointerSettings = uiState.laserPointerSettings,
                 isLaserPopoverOpen = isLaserPopoverOpen,
-                onBack = onNavigateBack,
-                onToggleReadingMode = viewModel::toggleReadingMode,
+                onBack = {
+                    if (isEditingTitle) commitTitleEdit()
+                    onNavigateBack()
+                },
+                onToggleReadingMode = {
+                    if (isEditingTitle) commitTitleEdit()
+                    viewModel.toggleReadingMode()
+                },
                 onActivateLaserAndOpenPopover = {
+                    if (isEditingTitle) commitTitleEdit()
                     viewModel.setLaserPointerActive(true)
                     isLaserPopoverOpen = true
                 },
@@ -236,10 +309,19 @@ fun EditorScreen(
                 onSelectLaserStyle = viewModel::setLaserPointerStyle,
                 onSelectLaserColorMode = viewModel::setLaserPointerColorMode,
                 onSelectLaserSingleColor = viewModel::setLaserPointerSingleColor,
-                onEnterFullscreen = { viewModel.setFullscreen(true) },
+                onEnterFullscreen = {
+                    if (isEditingTitle) commitTitleEdit()
+                    viewModel.setFullscreen(true)
+                },
             )
         }
 
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
         // Row 2: Writing Toolbar with far-left Sidebar Toggle button (hides cleanly in Reading Mode)
         AnimatedVisibility(
             visible = !uiState.isReadingMode,
@@ -1073,6 +1155,22 @@ fun EditorScreen(
                 )
             }
         }
+            }
+
+            if (isEditingTitle) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                down.consume()
+                                commitTitleEdit()
+                            }
+                        },
+                )
+            }
+        }
     }
 
     if (showClearPageConfirmation) {
@@ -1106,6 +1204,12 @@ fun EditorScreen(
 @Composable
 private fun EditorTopTitleBar(
     title: String,
+    isEditingTitle: Boolean,
+    titleDraft: TextFieldValue,
+    onStartEditingTitle: () -> Unit,
+    onTitleDraftChange: (TextFieldValue) -> Unit,
+    onCommitTitleEdit: () -> Unit,
+    onCancelTitleEdit: () -> Unit,
     saveStatus: SaveStatus,
     isReadingMode: Boolean,
     isLaserPointerActive: Boolean,
@@ -1121,6 +1225,16 @@ private fun EditorTopTitleBar(
     onSelectLaserSingleColor: (Int) -> Unit,
     onEnterFullscreen: () -> Unit,
 ) {
+    val titleFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(isEditingTitle) {
+        if (isEditingTitle) {
+            titleFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1140,31 +1254,155 @@ private fun EditorTopTitleBar(
         }
 
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    enabled = isEditingTitle,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onCommitTitleEdit,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = title.ifEmpty { "Notebook" },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
+            if (isEditingTitle) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .widthIn(min = 140.dp, max = 360.dp)
+                        .height(34.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            titleFocusRequester.requestFocus()
+                        },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        BasicTextField(
+                            value = titleDraft,
+                            onValueChange = { next ->
+                                val sanitized = next.text.replace('\n', ' ').replace('\r', ' ')
+                                onTitleDraftChange(
+                                    if (sanitized == next.text) next else next.copy(text = sanitized),
+                                )
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { onCommitTitleEdit() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(titleFocusRequester)
+                                .onPreviewKeyEvent { keyEvent ->
+                                    when (keyEvent.key) {
+                                        Key.Enter, Key.NumPadEnter -> {
+                                            if (keyEvent.type == KeyEventType.KeyUp) {
+                                                onCommitTitleEdit()
+                                            }
+                                            true
+                                        }
+                                        Key.Escape -> {
+                                            if (keyEvent.type == KeyEventType.KeyUp) {
+                                                onCancelTitleEdit()
+                                            }
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                },
+                            decorationBox = { innerTextField ->
+                                if (titleDraft.text.isEmpty()) {
+                                    Text(
+                                        text = "輸入筆記本名稱",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            },
+                        )
+                    }
+                }
 
-            Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(4.dp))
 
-            val statusLabel = when (saveStatus) {
-                SaveStatus.SAVED -> "Saved"
-                SaveStatus.SAVING -> "Saving…"
-                SaveStatus.UNSAVED -> "Edited"
+                ToolbarHoverTooltip(label = "儲存名稱") {
+                    IconButton(
+                        onClick = onCommitTitleEdit,
+                        enabled = titleDraft.text.isNotBlank(),
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "儲存名稱",
+                            tint = if (titleDraft.text.isNotBlank()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                ToolbarHoverTooltip(label = "取消") {
+                    IconButton(
+                        onClick = onCancelTitleEdit,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "取消",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+            } else {
+                Box(modifier = Modifier.weight(1f, fill = false)) {
+                    ToolbarHoverTooltip(label = "變更筆記本名稱") {
+                        Text(
+                            text = title.ifEmpty { "Notebook" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onStartEditingTitle)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                val statusLabel = when (saveStatus) {
+                    SaveStatus.SAVED -> "Saved"
+                    SaveStatus.SAVING -> "Saving…"
+                    SaveStatus.UNSAVED -> "Edited"
+                }
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
         }
 
         // Reading Mode toggle button (Book icon)
