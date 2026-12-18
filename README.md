@@ -1,6 +1,6 @@
 # MyNotes
 
-[![Version](https://img.shields.io/badge/Version-0.29.0-2563EB?style=flat-square)](Versions.md)
+[![Version](https://img.shields.io/badge/Version-0.30.0-2563EB?style=flat-square)](Versions.md)
 ![Android](https://img.shields.io/badge/Android-API%2026%2B%20%7C%20Target%2035-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
@@ -20,10 +20,10 @@
   - 採用 Google 官方 `androidx.ink` 引擎（`InProgressStrokesView` 即時筆跡 + `CanvasStrokeRenderer` 完成筆跡），不自建 OpenGL 引擎。
   - 嚴格過濾 `MotionEvent`：僅允許 `TOOL_TYPE_STYLUS`（與 `TOOL_TYPE_ERASER`）繪製／擦除／套索，`TOOL_TYPE_FINGER` 專責 2D 平移與以雙指中心點為錨點的縮放。
   - 按住 S Pen 側鍵（`BUTTON_STYLUS_PRIMARY`）即時切換為筆畫橡皮擦，放開自動復原原筆刷。
-  - **S Pen 懸浮功能提示**：S Pen 筆尖移至標題列或書寫工具列任一按鈕上方時，即時於下方顯示中文功能名稱（亦支援手指長按顯示）。
+  - **S Pen 懸浮功能提示與標題原地編輯**：S Pen 筆尖移至標題列或書寫工具列任一按鈕上方時，即時於下方顯示中文功能名稱（亦支援手指長按顯示）；點擊編輯器頂部筆記本名稱可直接行內重新命名（支援 `Enter`／點外儲存與 `Esc` 取消）並同步寫入資料庫。
   - **沉浸式滿版書寫、全螢幕檢視、閱讀模式與簡報雷射游標（`LaserPointerOverlay` & `LaserPointerPopover`）**：透過 `WindowInsetsControllerCompat` 自動隱藏底部導覽列與工作列；編輯器支援一鍵切換 **全螢幕** 與 **閱讀模式**（隱藏書寫工具列並鎖定畫布／公式／文字編輯防誤觸）。閱讀模式內建 Samsung Notes 風格 **雷射游標**，提供 **實心光束／中空光束／雷射光點** 與 **流動彩虹／6 色單色**（`SharedPreferences` 持久化），軌跡錨定文件世界座標並於提筆後平滑淡出，同時保留雙指縮放與防手掌誤觸。
 - **平板雙欄書架、第一頁即時預覽與巢狀資料夾／最愛／書籤／垃圾桶管理（`HomeScreen`）**
-  - 採用 GoodNotes／Samsung Notes 風格可收合 `220.dp` 左側導覽側邊欄（`HomeNavigationSidebar`），整合「所有筆記」、「已加星號」、「書籤頁面」（跨筆記本一鍵跳轉至對應頁碼）、**支援巢狀子資料夾樹狀展開／收合**的自訂科目「資料夾分類」（含色標、遞迴計數、右欄麵包屑導覽與 `SubfolderGridCard`）及底部「最近刪除」軟刪除垃圾桶（支援還原、永久刪除與清空垃圾桶）。
+  - 採用 GoodNotes／Samsung Notes 風格可收合 `220.dp` 左側導覽側邊欄（`HomeNavigationSidebar`），整合「所有筆記」、「已加星號」、「書籤頁面」（跨筆記本一鍵跳轉至對應頁碼）、**支援巢狀子資料夾樹狀展開／收合**的自訂科目「資料夾分類」（含色標、遞迴計數、右欄麵包屑導覽與 `SubfolderGridCard`）及底部版本資訊與「最近刪除」軟刪除垃圾桶（支援還原、永久刪除與清空垃圾桶）。
   - **第一頁即時內容預覽（`NotebookThumbnailManager`）**：每張筆記本卡片直接呈現第 1 頁的乾淨紙張範本／PDF、手寫筆跡、LaTeX 公式與印刷體文字區塊預覽（`400 × 566 px` 磁碟 PNG 原子快取＋20 MB 記憶體快取，編輯返回即時更新，舊筆記本自動背景補產）。
   - 右側書架頂部整合搜尋框（`搜尋筆記本...`）、排序切換（`最近修改`／`名稱`）、`+ 子資料夾`（資料夾檢視內）與 `+ 新增筆記本` 主色按鈕，保持底部工作區無遮擋；筆記本卡片支援星號最愛切換、資料夾標籤與三點選單（移動至資料夾、重新命名、移至垃圾桶）。
 - **連續多頁畫布、12 款紙張範本與左側雙欄縮圖側邊欄**

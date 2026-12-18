@@ -4,6 +4,21 @@
 
 ---
 
+## v0.30.0 — 2026-12-19 (`1e2fcce`)
+**編輯器頂部筆記本名稱原地編輯與書架側邊欄版本資訊顯示**
+
+### 新增
+- **編輯器頂部標題列筆記本名稱原地編輯（`EditorScreen.kt` & `EditorViewModel.kt`）**：
+  - 於 `EditorTopTitleBar` 點擊筆記本名稱（附 S Pen 懸停提示 `變更筆記本名稱`）即可就地切換為單行編輯輸入框（自動聚焦並喚出鍵盤），提供 **儲存名稱（✓）** 與 **取消** 快捷鈕，並透過 `EditorViewModel.renameNotebook` 即時同步更新至 Room 資料庫。
+  - 支援鍵盤 `Enter`／IME `Done` 及點擊畫布或標題列空白處自動儲存、按 `Escape` 或系統返回鍵取消編輯；在點擊返回、閱讀模式、雷射游標或進入全螢幕前皆會自動提交未完成的名稱變更。
+- **書架左側導覽欄版本資訊顯示（`HomeScreen.kt` & `app/build.gradle.kts`）**：
+  - 於 `app/build.gradle.kts` 開啟 `buildFeatures { buildConfig = true }`，並於 `HomeNavigationSidebar` 底部「最近刪除」上方顯示當前應用程式版本（`v${BuildConfig.VERSION_NAME}`）。
+
+### 變更
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.30.0`**。
+
+---
+
 ## v0.29.0 — 2026-12-19 (`6453e50`)
 **離線幾何圖形辨識、繪製停頓吸附（Draw & Hold）與專屬幾何圖形工具**
 
