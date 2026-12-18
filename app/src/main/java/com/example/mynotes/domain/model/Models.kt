@@ -8,6 +8,7 @@ enum class ToolType {
     HIGHLIGHTER,
     ERASER,
     LASSO,
+    SHAPE,
 }
 
 /**

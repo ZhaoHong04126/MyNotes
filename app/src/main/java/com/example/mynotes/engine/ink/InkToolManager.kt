@@ -157,7 +157,7 @@ object InkToolManager {
             size = config.sizePx,
             epsilon = DEFAULT_EPSILON,
         )
-        ToolType.PEN, ToolType.ERASER, ToolType.LASSO -> {
+        ToolType.PEN, ToolType.SHAPE, ToolType.ERASER, ToolType.LASSO -> {
             val effectiveColor = if (config.penStyle.alphaMultiplier < 0.999f) {
                 withAlpha(config.colorArgb, config.penStyle.alphaMultiplier)
             } else {

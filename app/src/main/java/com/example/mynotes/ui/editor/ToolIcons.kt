@@ -110,6 +110,24 @@ fun LassoToolIcon(
     }
 }
 
+/**
+ * Clean geometric Shape recognition icon combining a crisp circle (upper-left) and
+ * triangle (lower-right) at consistent `1.8.dp` stroke weight and rounded joins.
+ */
+@Composable
+fun ShapeToolIcon(
+    tint: Color,
+    contentDescription: String? = null,
+    modifier: Modifier = Modifier.size(24.dp),
+) {
+    ToolIconCanvas(
+        contentDescription = contentDescription,
+        modifier = modifier,
+    ) { u, stroke ->
+        drawShapeIcon(u, tint, stroke)
+    }
+}
+
 @Composable
 private fun ToolIconCanvas(
     contentDescription: String?,
@@ -554,4 +572,39 @@ private fun DrawScope.drawLassoIcon(
         radius = 0.9f * u,
         center = Offset(4.6f * u, 20.4f * u),
     )
+}
+
+// ---------------------------------------------------------------------------
+// 5. Geometric Shape Tool Icon (Circle + Triangle)
+// ---------------------------------------------------------------------------
+
+private fun DrawScope.drawShapeIcon(
+    u: Float,
+    tint: Color,
+    stroke: Stroke,
+) {
+    // Crisp circle in upper-left quadrant
+    val circleCenter = Offset(8.2f * u, 8.2f * u)
+    val circleRadius = 4.6f * u
+    drawCircle(
+        color = tint.copy(alpha = 0.14f),
+        radius = circleRadius,
+        center = circleCenter,
+    )
+    drawCircle(
+        color = tint,
+        radius = circleRadius,
+        center = circleCenter,
+        style = stroke,
+    )
+
+    // Crisp equilateral-proportioned triangle in lower-right quadrant
+    val trianglePath = Path().apply {
+        moveTo(15.6f * u, 10.6f * u)
+        lineTo(10.2f * u, 19.8f * u)
+        lineTo(21.0f * u, 19.8f * u)
+        close()
+    }
+    drawPath(path = trianglePath, color = tint.copy(alpha = 0.14f))
+    drawPath(path = trianglePath, color = tint, style = stroke)
 }

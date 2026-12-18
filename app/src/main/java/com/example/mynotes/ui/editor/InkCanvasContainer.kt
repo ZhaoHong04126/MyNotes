@@ -2,6 +2,8 @@ package com.example.mynotes.ui.editor
 
 import android.content.Context
 import android.graphics.Matrix
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -48,6 +50,9 @@ import com.example.mynotes.engine.ink.PageTemplateRenderer.drawPageTemplate
 import com.example.mynotes.engine.ink.ResizePreviewTransform
 import com.example.mynotes.engine.ink.WorldBounds
 import com.example.mynotes.engine.ink.WorldPoint
+import com.example.mynotes.engine.shape.RecognizedShape
+import com.example.mynotes.engine.shape.ShapeRecognizer
+import com.example.mynotes.engine.shape.ShapeStrokeBuilder
 import kotlin.math.hypot
 
 /**
@@ -414,6 +419,7 @@ private fun ContinuousPagesBackground(
 private enum class ActiveStylusGesture {
     NONE,
     DRAWING,
+    SHAPE_HOLD_SNAPPED,
     STRAIGHT_HIGHLIGHTER_DRAWING,
     ERASING,
     LASSO_DRAWING,
@@ -466,6 +472,14 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     private var selectionDragStartLocalY: Float = 0f
     private var selectionDragDeltaLocalX: Float = 0f
     private var selectionDragDeltaLocalY: Float = 0f
+
+    // Geometric shape recognition (SHAPE tool + PEN draw-and-hold snapping)
+    private val activeStrokePointsLocal = ArrayList<Offset>(128)
+    private var activeDrawingToolAtStart: ToolType = ToolType.PEN
+    private var holdAnchorLocal: Offset? = null
+    private var snappedHoldShape: RecognizedShape? = null
+    private var snappedHoldStroke: Stroke? = null
+    private val holdSnapRunnable = Runnable { onDrawAndHoldTimerFired() }
 
     var onActivePageTouchedCallback: ((Int) -> Unit)? = null
     var onStrokesFinishedCallback: ((String, List<Stroke>) -> Unit)? = null
@@ -564,6 +578,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
+        resetShapeTracking()
         inProgressStrokesView.removeFinishedStrokesListener(strokesFinishedListener)
         super.onDetachedFromWindow()
     }
@@ -700,8 +715,17 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                         if (currentSelectionBoundsLocal != null) {
                             onClearSelectionCallback?.invoke()
                         }
+                        resetShapeTracking()
                         activeGesture = ActiveStylusGesture.DRAWING
+                        activeDrawingToolAtStart = currentSelectedTool
                         finishedStrokesView.updateEraserCursor(visible = false)
+
+                        val startOffset = Offset(localPoint.x, localPoint.y)
+                        activeStrokePointsLocal.add(startOffset)
+                        if (isShapeSnapEligibleTool(currentSelectedTool)) {
+                            holdAnchorLocal = startOffset
+                            postDelayed(holdSnapRunnable, HOLD_SNAP_DELAY_MS)
+                        }
 
                         val viewToPageMatrix = buildViewToPageMatrix(hitPageIndex)
                         val strokeId = inProgressStrokesView.startStroke(
@@ -731,8 +755,10 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 reportTempEraser(hwEraser)
 
                 if ((activeGesture == ActiveStylusGesture.DRAWING ||
+                        activeGesture == ActiveStylusGesture.SHAPE_HOLD_SNAPPED ||
                         activeGesture == ActiveStylusGesture.STRAIGHT_HIGHLIGHTER_DRAWING) && hwEraser
                 ) {
+                    resetShapeTracking()
                     activeStrokeId?.let { id ->
                         strokeIdToPageId.remove(id)
                         inProgressStrokesView.cancelStroke(id, event)
@@ -775,6 +801,52 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                                 strokeId = id,
                                 prediction = null,
                             )
+                        }
+                        if (isShapeSnapEligibleTool(activeDrawingToolAtStart)) {
+                            for (h in 0 until event.historySize) {
+                                val hp = mapViewToPageLocal(
+                                    event.getHistoricalX(pointerIndex, h),
+                                    event.getHistoricalY(pointerIndex, h),
+                                    activeGesturePageIndex,
+                                )
+                                appendShapeTrackingPoint(Offset(hp.x, hp.y))
+                            }
+                            val currLp = mapViewToPageLocal(
+                                event.getX(pointerIndex),
+                                event.getY(pointerIndex),
+                                activeGesturePageIndex,
+                            )
+                            val currOffset = Offset(currLp.x, currLp.y)
+                            appendShapeTrackingPoint(currOffset)
+                            updateHoldAnchorAndResetTimerIfMoved(currOffset)
+                        }
+                    }
+
+                    ActiveStylusGesture.SHAPE_HOLD_SNAPPED -> {
+                        val line = snappedHoldShape as? RecognizedShape.StraightLine
+                        if (line != null) {
+                            val currLp = mapViewToPageLocal(
+                                event.getX(pointerIndex),
+                                event.getY(pointerIndex),
+                                activeGesturePageIndex,
+                            )
+                            if (hypot(currLp.x - line.end.x, currLp.y - line.end.y) >= 10f) {
+                                val snappedEnd = StraightLineHighlighter.clampToPageBounds(
+                                    StraightLineHighlighter.snapEndpoint(
+                                        start = WorldPoint(line.start.x, line.start.y),
+                                        rawEnd = currLp,
+                                    ),
+                                )
+                                val updatedLine = line.copy(
+                                    end = Offset(snappedEnd.x, snappedEnd.y),
+                                    outlinePoints = listOf(line.start, Offset(snappedEnd.x, snappedEnd.y)),
+                                )
+                                ShapeStrokeBuilder.buildStroke(updatedLine, currentBrush)?.let { preview ->
+                                    snappedHoldShape = updatedLine
+                                    snappedHoldStroke = preview
+                                    finishedStrokesView.updateStraightLinePreview(activeGesturePageIndex, preview)
+                                }
+                            }
                         }
                     }
 
@@ -862,15 +934,68 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                         }
                     }
 
-                    ActiveStylusGesture.DRAWING -> {
-                        activeStrokeId?.let { id ->
-                            inProgressStrokesView.finishStroke(
-                                event = event,
-                                pointerId = activePointerId,
-                                strokeId = id,
-                            )
+                    ActiveStylusGesture.SHAPE_HOLD_SNAPPED -> {
+                        removeCallbacks(holdSnapRunnable)
+                        finishedStrokesView.updateStraightLinePreview(-1, null)
+                        val pageId = activeGesturePageId
+                        val strokeToCommit = snappedHoldStroke
+                        resetShapeTracking()
+                        if (strokeToCommit != null && pageId.isNotEmpty()) {
+                            val trimmed = PageStrokeClipper.trimStrokeToPage(strokeToCommit)
+                            if (trimmed.isNotEmpty()) {
+                                finishedStrokesView.addPendingFinishedStrokes(pageId, trimmed)
+                                onStrokesFinishedCallback?.invoke(pageId, trimmed)
+                            }
                         }
-                        activeStrokeId = null
+                    }
+
+                    ActiveStylusGesture.DRAWING -> {
+                        removeCallbacks(holdSnapRunnable)
+                        val pageId = activeGesturePageId
+                        if (activeDrawingToolAtStart == ToolType.SHAPE) {
+                            val endLp = mapViewToPageLocal(
+                                event.getX(pointerIndex),
+                                event.getY(pointerIndex),
+                                activeGesturePageIndex,
+                            )
+                            appendShapeTrackingPoint(Offset(endLp.x, endLp.y))
+                            val recognized = ShapeRecognizer.recognize(activeStrokePointsLocal)
+                            val snappedStroke = recognized?.let {
+                                ShapeStrokeBuilder.buildStroke(it, currentBrush)
+                            }
+                            if (snappedStroke != null && pageId.isNotEmpty()) {
+                                activeStrokeId?.let { id ->
+                                    strokeIdToPageId.remove(id)
+                                    inProgressStrokesView.cancelStroke(id, event)
+                                }
+                                activeStrokeId = null
+                                val trimmed = PageStrokeClipper.trimStrokeToPage(snappedStroke)
+                                if (trimmed.isNotEmpty()) {
+                                    finishedStrokesView.addPendingFinishedStrokes(pageId, trimmed)
+                                    onStrokesFinishedCallback?.invoke(pageId, trimmed)
+                                    performLightSnapHaptic()
+                                }
+                            } else {
+                                activeStrokeId?.let { id ->
+                                    inProgressStrokesView.finishStroke(
+                                        event = event,
+                                        pointerId = activePointerId,
+                                        strokeId = id,
+                                    )
+                                }
+                                activeStrokeId = null
+                            }
+                        } else {
+                            activeStrokeId?.let { id ->
+                                inProgressStrokesView.finishStroke(
+                                    event = event,
+                                    pointerId = activePointerId,
+                                    strokeId = id,
+                                )
+                            }
+                            activeStrokeId = null
+                        }
+                        resetShapeTracking()
                     }
 
                     ActiveStylusGesture.LASSO_DRAWING -> {
@@ -918,7 +1043,12 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                     ActiveStylusGesture.STRAIGHT_HIGHLIGHTER_DRAWING -> {
                         finishedStrokesView.updateStraightLinePreview(-1, null)
                     }
+                    ActiveStylusGesture.SHAPE_HOLD_SNAPPED -> {
+                        resetShapeTracking()
+                        finishedStrokesView.updateStraightLinePreview(-1, null)
+                    }
                     ActiveStylusGesture.DRAWING -> {
+                        resetShapeTracking()
                         activeStrokeId?.let { id ->
                             strokeIdToPageId.remove(id)
                             inProgressStrokesView.cancelStroke(id, event)
@@ -1020,6 +1150,64 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         onEraseEndCallback?.invoke(activeGesturePageId)
     }
 
+    private fun isShapeSnapEligibleTool(tool: ToolType): Boolean =
+        tool == ToolType.PEN || tool == ToolType.SHAPE
+
+    private fun appendShapeTrackingPoint(point: Offset) {
+        val last = activeStrokePointsLocal.lastOrNull()
+        if (last == null || hypot(point.x - last.x, point.y - last.y) >= SHAPE_MIN_POINT_STEP_WORLD) {
+            activeStrokePointsLocal.add(point)
+        }
+    }
+
+    private fun updateHoldAnchorAndResetTimerIfMoved(currentPoint: Offset) {
+        val anchor = holdAnchorLocal
+        if (anchor == null || hypot(currentPoint.x - anchor.x, currentPoint.y - anchor.y) >= HOLD_MOVEMENT_THRESHOLD_WORLD) {
+            holdAnchorLocal = currentPoint
+            removeCallbacks(holdSnapRunnable)
+            postDelayed(holdSnapRunnable, HOLD_SNAP_DELAY_MS)
+        }
+    }
+
+    private fun onDrawAndHoldTimerFired() {
+        if (activeGesture != ActiveStylusGesture.DRAWING || activePointerId == MotionEvent.INVALID_POINTER_ID) {
+            return
+        }
+        if (!isShapeSnapEligibleTool(activeDrawingToolAtStart)) return
+
+        val recognized = ShapeRecognizer.recognize(activeStrokePointsLocal) ?: return
+        val snappedStroke = ShapeStrokeBuilder.buildStroke(recognized, currentBrush) ?: return
+
+        activeStrokeId?.let { id ->
+            strokeIdToPageId.remove(id)
+            inProgressStrokesView.cancelStroke(id, null)
+        }
+        activeStrokeId = null
+
+        activeGesture = ActiveStylusGesture.SHAPE_HOLD_SNAPPED
+        snappedHoldShape = recognized
+        snappedHoldStroke = snappedStroke
+        finishedStrokesView.updateStraightLinePreview(activeGesturePageIndex, snappedStroke)
+        performLightSnapHaptic()
+    }
+
+    private fun resetShapeTracking() {
+        removeCallbacks(holdSnapRunnable)
+        activeStrokePointsLocal.clear()
+        holdAnchorLocal = null
+        snappedHoldShape = null
+        snappedHoldStroke = null
+    }
+
+    private fun performLightSnapHaptic() {
+        val feedback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.CONFIRM
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+        performHapticFeedback(feedback)
+    }
+
     private fun reportTempEraser(active: Boolean) {
         if (lastReportedTempEraser != active) {
             lastReportedTempEraser = active
@@ -1028,6 +1216,10 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     }
 
     companion object {
+        private const val HOLD_SNAP_DELAY_MS = 450L
+        private const val HOLD_MOVEMENT_THRESHOLD_WORLD = 8f
+        private const val SHAPE_MIN_POINT_STEP_WORLD = 1.5f
+
         internal fun isStylusOrEraser(event: MotionEvent, pointerIndex: Int): Boolean {
             if (pointerIndex < 0 || pointerIndex >= event.pointerCount) return false
             val toolType = event.getToolType(pointerIndex)

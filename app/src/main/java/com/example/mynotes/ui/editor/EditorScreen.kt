@@ -1270,7 +1270,10 @@ private fun EditorWritingToolbarRow(
     var isEraserPopoverOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.selectedTool) {
-        if (uiState.selectedTool != ToolType.PEN && uiState.selectedTool != ToolType.HIGHLIGHTER) {
+        if (uiState.selectedTool != ToolType.PEN &&
+            uiState.selectedTool != ToolType.HIGHLIGHTER &&
+            uiState.selectedTool != ToolType.SHAPE
+        ) {
             openThicknessPopoverSlot = null
             openEditColorSlot = null
             isAddColorPickerOpen = false
@@ -1402,6 +1405,25 @@ private fun EditorWritingToolbarRow(
                     modifier = Modifier.size(24.dp),
                 )
             }
+            ToolToggleButton(
+                tooltipLabel = "幾何圖形辨識",
+                selected = uiState.effectiveTool == ToolType.SHAPE,
+                onClick = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = false
+                    isPenPopoverOpen = false
+                    isHighlighterPopoverOpen = false
+                    isEraserPopoverOpen = false
+                    onSelectTool(ToolType.SHAPE)
+                },
+            ) { tint ->
+                ShapeToolIcon(
+                    tint = tint,
+                    contentDescription = "幾何圖形辨識",
+                    modifier = Modifier.size(24.dp),
+                )
+            }
             if (uiState.hasClipboardStrokes) {
                 ToolbarHoverTooltip(label = "貼上") {
                     IconButton(
@@ -1423,7 +1445,8 @@ private fun EditorWritingToolbarRow(
             ToolbarDivider()
 
             val isDrawingToolActive = uiState.effectiveTool == ToolType.PEN ||
-                uiState.effectiveTool == ToolType.HIGHLIGHTER
+                uiState.effectiveTool == ToolType.HIGHLIGHTER ||
+                uiState.effectiveTool == ToolType.SHAPE
             val paletteTool = uiState.activePaletteTool
             val defaultColorsForTool = InkColorPalette.defaultColorsFor(paletteTool)
 
