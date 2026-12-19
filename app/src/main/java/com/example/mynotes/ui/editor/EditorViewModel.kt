@@ -590,6 +590,7 @@ class EditorViewModel(
 
     fun selectTool(tool: ToolType) {
         commitSelectionStyleEdit()
+        commitInlineTextEdit()
         if (tool != ToolType.LASSO) {
             cancelConversionPreviewsInternal()
         }
@@ -600,6 +601,7 @@ class EditorViewModel(
                 selectionPageId = if (clearSel) null else state.selectionPageId,
                 selectedStrokeIndices = if (clearSel) emptySet() else state.selectedStrokeIndices,
                 selectionBoundsLocal = if (clearSel) null else state.selectionBoundsLocal,
+                selectedBlock = if (clearSel) null else state.selectedBlock,
                 mathPreviewState = if (clearSel) null else state.mathPreviewState,
                 isRecognizingMath = if (clearSel) false else state.isRecognizingMath,
                 textPreviewState = if (clearSel) null else state.textPreviewState,
@@ -622,8 +624,10 @@ class EditorViewModel(
             val palette = if (targetTool == ToolType.HIGHLIGHTER) state.highlighterColors else state.penColors
             if (slotIndex !in palette.indices) return@update state
             colorPaletteStore.saveSelectedColorIndex(targetTool, slotIndex)
+            val selectedArgb = palette[slotIndex]
             val nextTool = when {
                 targetTool == ToolType.HIGHLIGHTER -> ToolType.HIGHLIGHTER
+                state.selectedTool == ToolType.TEXT -> ToolType.TEXT
                 state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO -> ToolType.PEN
                 else -> state.selectedTool
             }
@@ -636,9 +640,11 @@ class EditorViewModel(
                     selectionBoundsLocal = null,
                 )
             } else {
+                val updatedEditor = state.activeTextEditor?.copy(colorArgb = selectedArgb)
                 state.copy(
                     selectedPenColorIndex = slotIndex,
                     selectedTool = nextTool,
+                    activeTextEditor = updatedEditor,
                     selectionPageId = null,
                     selectedStrokeIndices = emptySet(),
                     selectionBoundsLocal = null,
@@ -664,6 +670,7 @@ class EditorViewModel(
             colorPaletteStore.saveSelectedColorIndex(targetTool, slotIndex)
             val nextTool = when {
                 targetTool == ToolType.HIGHLIGHTER -> ToolType.HIGHLIGHTER
+                state.selectedTool == ToolType.TEXT -> ToolType.TEXT
                 state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO -> ToolType.PEN
                 else -> state.selectedTool
             }
@@ -677,10 +684,12 @@ class EditorViewModel(
                     selectionBoundsLocal = null,
                 )
             } else {
+                val updatedEditor = state.activeTextEditor?.copy(colorArgb = opaque)
                 state.copy(
                     penColors = updatedPalette,
                     selectedPenColorIndex = slotIndex,
                     selectedTool = nextTool,
+                    activeTextEditor = updatedEditor,
                     selectionPageId = null,
                     selectedStrokeIndices = emptySet(),
                     selectionBoundsLocal = null,
@@ -716,6 +725,7 @@ class EditorViewModel(
             colorPaletteStore.saveSelectedColorIndex(targetTool, nextIndex)
             val nextTool = when {
                 targetTool == ToolType.HIGHLIGHTER -> ToolType.HIGHLIGHTER
+                state.selectedTool == ToolType.TEXT -> ToolType.TEXT
                 state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO -> ToolType.PEN
                 else -> state.selectedTool
             }
@@ -729,10 +739,12 @@ class EditorViewModel(
                     selectionBoundsLocal = null,
                 )
             } else {
+                val updatedEditor = state.activeTextEditor?.copy(colorArgb = opaque)
                 state.copy(
                     penColors = updatedPalette,
                     selectedPenColorIndex = nextIndex,
                     selectedTool = nextTool,
+                    activeTextEditor = updatedEditor,
                     selectionPageId = null,
                     selectedStrokeIndices = emptySet(),
                     selectionBoundsLocal = null,
@@ -791,7 +803,9 @@ class EditorViewModel(
             }
             thicknessStore.saveSelectedSlot(targetTool, clampedSlot)
             val switchingFromNonDrawingTool =
-                state.selectedTool == ToolType.ERASER || state.selectedTool == ToolType.LASSO
+                state.selectedTool == ToolType.ERASER ||
+                    state.selectedTool == ToolType.LASSO ||
+                    state.selectedTool == ToolType.TEXT
             val updatedHighlighterSettings = if (targetTool == ToolType.HIGHLIGHTER) {
                 state.highlighterSettings.copy(
                     widthWorld = HighlighterSettings.clampWidth(state.highlighterThicknessSlots[clampedSlot]),
@@ -1192,14 +1206,24 @@ class EditorViewModel(
     fun onFingerTapPage(pageId: String, tapLocal: WorldPoint) {
         val state = _uiState.value
         if (state.isReadingMode) return
+        // Tapping outside while typing commits the active inline text block cleanly.
+        if (state.activeTextEditor != null) {
+            commitInlineTextEdit()
+            return
+        }
+        // In Text tool mode, tapping an existing TextBlock opens inline edit; empty space starts a new block.
+        if (state.effectiveTool == ToolType.TEXT && pageId.isNotEmpty() && !state.hasConversionPreview) {
+            onTextToolTap(pageId, tapLocal)
+            return
+        }
         // When in Lasso mode, block overlays pass pointer input through so S Pen can lasso over
         // them cleanly; handle direct finger taps on blocks here so tapping a formula/text still
         // selects it immediately.
         if (state.effectiveTool == ToolType.LASSO && pageId.isNotEmpty() && !state.hasConversionPreview) {
-            val hitText = state.textBlocksByPageId[pageId].orEmpty().lastOrNull { b ->
-                tapLocal.x in b.x..(b.x + b.width.coerceAtLeast(48f)) &&
-                    tapLocal.y in b.y..(b.y + b.height.coerceAtLeast(32f))
-            }
+            val hitText = InlineTextEditorLogic.hitTestTextBlock(
+                state.textBlocksByPageId[pageId].orEmpty(),
+                tapLocal,
+            )
             if (hitText != null) {
                 selectTextBlock(pageId, hitText.id)
                 return
@@ -1216,6 +1240,177 @@ class EditorViewModel(
         clearSelection()
     }
 
+    fun onTextToolTap(pageId: String, tapLocal: WorldPoint) {
+        val state = _uiState.value
+        if (state.isReadingMode || pageId.isEmpty() || state.hasConversionPreview) return
+        if (state.activeTextEditor != null) {
+            commitInlineTextEdit()
+            return
+        }
+        val hitText = InlineTextEditorLogic.hitTestTextBlock(
+            state.textBlocksByPageId[pageId].orEmpty(),
+            tapLocal,
+        )
+        if (hitText != null) {
+            startEditingTextBlock(pageId, hitText.id)
+        } else {
+            startNewTextAt(pageId, tapLocal)
+        }
+    }
+
+    fun startNewTextAt(pageId: String, tapLocal: WorldPoint) {
+        val state = _uiState.value
+        if (state.isReadingMode || pageId.isEmpty()) return
+        if (state.pages.none { it.id == pageId }) return
+        commitSelectionStyleEdit()
+        commitInlineTextEdit()
+        cancelConversionPreviewsInternal()
+        val fontSize = InlineTextEditorLogic.clampFontSize(_uiState.value.textFontSize)
+        val clampedPoint = InlineTextEditorLogic.clampInsertionPoint(
+            localX = tapLocal.x,
+            localY = tapLocal.y,
+            fontSize = fontSize,
+        )
+        val colorArgb = InkColorPalette.toOpaqueArgb(_uiState.value.selectedPenColorArgb)
+        val pageIndex = _uiState.value.pages.indexOfFirst { it.id == pageId }
+        _uiState.update { s ->
+            s.copy(
+                currentPageIndex = if (pageIndex >= 0) pageIndex else s.currentPageIndex,
+                selectionPageId = null,
+                selectedStrokeIndices = emptySet(),
+                selectedMathBlockIds = emptySet(),
+                selectedTextBlockIds = emptySet(),
+                selectionBoundsLocal = null,
+                selectedBlock = null,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
+                activeTextEditor = InlineTextEditorState(
+                    pageId = pageId,
+                    existingBlockId = null,
+                    localX = clampedPoint.x,
+                    localY = clampedPoint.y,
+                    draftText = "",
+                    fontSize = fontSize,
+                    colorArgb = colorArgb,
+                ),
+            )
+        }
+    }
+
+    fun startEditingTextBlock(pageId: String, blockId: String) {
+        val state = _uiState.value
+        if (state.isReadingMode) return
+        val targetBlock = state.textBlocksByPageId[pageId]?.firstOrNull { it.id == blockId } ?: return
+        commitSelectionStyleEdit()
+        commitInlineTextEdit()
+        cancelConversionPreviewsInternal()
+        _uiState.update { s ->
+            s.copy(
+                selectionPageId = null,
+                selectedStrokeIndices = emptySet(),
+                selectedMathBlockIds = emptySet(),
+                selectedTextBlockIds = emptySet(),
+                selectionBoundsLocal = null,
+                selectedBlock = null,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
+                textFontSize = InlineTextEditorLogic.clampFontSize(targetBlock.fontSize),
+                activeTextEditor = InlineTextEditorState(
+                    pageId = pageId,
+                    existingBlockId = targetBlock.id,
+                    localX = targetBlock.x,
+                    localY = targetBlock.y,
+                    draftText = targetBlock.text,
+                    fontSize = InlineTextEditorLogic.clampFontSize(targetBlock.fontSize),
+                    colorArgb = InkColorPalette.toOpaqueArgb(targetBlock.color),
+                ),
+            )
+        }
+    }
+
+    fun updateActiveTextDraft(draftText: String) {
+        _uiState.update { state ->
+            val editor = state.activeTextEditor ?: return@update state
+            if (editor.draftText == draftText) state
+            else state.copy(activeTextEditor = editor.copy(draftText = draftText))
+        }
+    }
+
+    fun adjustActiveOrDefaultTextFontSize(deltaSteps: Int) {
+        if (deltaSteps == 0) return
+        _uiState.update { state ->
+            val editor = state.activeTextEditor
+            if (editor != null) {
+                val nextSize = InlineTextEditorLogic.stepFontSize(editor.fontSize, deltaSteps)
+                state.copy(
+                    textFontSize = nextSize,
+                    activeTextEditor = editor.copy(fontSize = nextSize),
+                )
+            } else {
+                val nextSize = InlineTextEditorLogic.stepFontSize(state.textFontSize, deltaSteps)
+                state.copy(textFontSize = nextSize)
+            }
+        }
+    }
+
+    fun setActiveTextColor(colorArgb: Int) {
+        val opaque = InkColorPalette.toOpaqueArgb(colorArgb)
+        _uiState.update { state ->
+            val matchingIndex = state.penColors.indexOfFirst {
+                InkColorPalette.toOpaqueArgb(it) == opaque
+            }
+            if (matchingIndex >= 0) {
+                colorPaletteStore.saveSelectedColorIndex(ToolType.PEN, matchingIndex)
+            }
+            state.copy(
+                selectedPenColorIndex = if (matchingIndex >= 0) matchingIndex else state.selectedPenColorIndex,
+                activeTextEditor = state.activeTextEditor?.copy(colorArgb = opaque),
+            )
+        }
+    }
+
+    fun commitInlineTextEdit() {
+        val editor = _uiState.value.activeTextEditor ?: return
+        _uiState.update { it.copy(activeTextEditor = null) }
+
+        val history = getOrCreateHistory(editor.pageId)
+        val current = history.currentState
+        val existing = editor.existingBlockId?.let { id ->
+            current.textBlocks.firstOrNull { it.id == id }
+        }
+        when (
+            val result = InlineTextEditorLogic.resolveCommit(
+                editor = editor,
+                existing = existing,
+                newIdProvider = { UUID.randomUUID().toString() },
+            )
+        ) {
+            InlineTextCommitResult.NoChange -> Unit
+            is InlineTextCommitResult.Create -> {
+                val updated = history.commit(current.copy(textBlocks = current.textBlocks + result.block))
+                applyPageSnapshot(editor.pageId, updated, markDirty = true, clearSelection = false)
+            }
+            is InlineTextCommitResult.Update -> {
+                val updatedBlocks = current.textBlocks.map {
+                    if (it.id == result.block.id) result.block else it
+                }
+                val updated = history.commit(current.copy(textBlocks = updatedBlocks))
+                applyPageSnapshot(editor.pageId, updated, markDirty = true, clearSelection = false)
+            }
+            is InlineTextCommitResult.Delete -> {
+                val updatedBlocks = current.textBlocks.filterNot { it.id == result.blockId }
+                val updated = history.commit(current.copy(textBlocks = updatedBlocks))
+                applyPageSnapshot(editor.pageId, updated, markDirty = true, clearSelection = false)
+            }
+        }
+    }
+
+    fun cancelInlineTextEdit() {
+        _uiState.update { state ->
+            if (state.activeTextEditor == null) state else state.copy(activeTextEditor = null)
+        }
+    }
+
     fun dismissPasteAnchor() {
         _uiState.update { state ->
             if (state.pasteAnchorPageId == null && state.pasteAnchorLocal == null) {
@@ -1228,6 +1423,7 @@ class EditorViewModel(
 
     fun clearSelection() {
         commitSelectionStyleEdit()
+        commitInlineTextEdit()
         cancelConversionPreviewsInternal()
         _uiState.update {
             if (
@@ -3036,6 +3232,7 @@ class EditorViewModel(
         val exists = _uiState.value.mathBlocksByPageId[pageId]?.any { it.id == blockId } == true
         if (!exists) return
         commitSelectionStyleEdit()
+        commitInlineTextEdit()
         cancelConversionPreviewsInternal()
         _uiState.update { state ->
             state.copy(
@@ -3057,6 +3254,7 @@ class EditorViewModel(
         val exists = _uiState.value.textBlocksByPageId[pageId]?.any { it.id == blockId } == true
         if (!exists) return
         commitSelectionStyleEdit()
+        commitInlineTextEdit()
         cancelConversionPreviewsInternal()
         _uiState.update { state ->
             state.copy(
@@ -3485,6 +3683,7 @@ class EditorViewModel(
 
     fun undo() {
         commitSelectionStyleEdit()
+        commitInlineTextEdit()
         cancelConversionPreviewsInternal()
         val pageId = _uiState.value.currentPageId
         if (pageId.isEmpty()) return
@@ -3495,6 +3694,7 @@ class EditorViewModel(
 
     fun redo() {
         commitSelectionStyleEdit()
+        commitInlineTextEdit()
         cancelConversionPreviewsInternal()
         val pageId = _uiState.value.currentPageId
         if (pageId.isEmpty()) return
@@ -3505,6 +3705,7 @@ class EditorViewModel(
 
     fun clearCurrentPage() {
         commitSelectionStyleEdit()
+        commitInlineTextEdit()
         cancelConversionPreviewsInternal()
         val pageId = _uiState.value.currentPageId
         if (pageId.isEmpty()) return
@@ -3658,6 +3859,7 @@ class EditorViewModel(
 
     fun flushSaveImmediate() {
         commitSelectionStyleEdit()
+        commitInlineTextEdit()
         debouncedSaveJob?.cancel()
         if (dirtyPageIds.isEmpty()) return
 

@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,20 +25,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import com.example.mynotes.domain.model.ColoredTextSpan
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.TextBlock
@@ -44,6 +54,7 @@ import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.ResizePreviewTransform
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -69,6 +80,10 @@ fun TextBlockOverlayLayer(
     viewportHeightPx: Float,
     onSelectTextBlock: (pageId: String, blockId: String) -> Unit,
     onMoveTextBlock: (pageId: String, blockId: String, newLocalX: Float, newLocalY: Float) -> Unit,
+    activeTextEditor: InlineTextEditorState? = null,
+    onEditTextBlock: (pageId: String, blockId: String) -> Unit = { _, _ -> },
+    onActiveTextDraftChange: (String) -> Unit = {},
+    onActiveEditorMeasuredSizeLocal: (widthLocal: Float, heightLocal: Float) -> Unit = { _, _ -> },
     onLiveDragOffsetLocal: (Offset) -> Unit = {},
     onMeasuredSizeLocal: (pageId: String, blockId: String, widthLocal: Float, heightLocal: Float) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier,
@@ -92,7 +107,13 @@ fun TextBlockOverlayLayer(
                     selectedBlock.blockId == block.id
                 val isLassoSelected = lassoSelectionPageId == page.id &&
                     block.id in lassoSelectedBlockIds
-                val allowDirectPointerInput = !isReadingMode && activeTool != ToolType.LASSO && !isLassoSelected
+                val isEditingThisBlock = activeTextEditor != null &&
+                    activeTextEditor.pageId == page.id &&
+                    activeTextEditor.existingBlockId == block.id
+                val allowDirectPointerInput = !isReadingMode &&
+                    !isEditingThisBlock &&
+                    activeTool != ToolType.LASSO &&
+                    !isLassoSelected
 
                 var liveDragDeltaPx by remember(block.id, block.x, block.y) {
                     mutableStateOf(Offset.Zero)
@@ -116,7 +137,12 @@ fun TextBlockOverlayLayer(
                     else -> block.y
                 }
                 val resizeScale = activeResize?.scale ?: 1f
-                val displayFontSizeLocal = (block.fontSize * resizeScale).coerceIn(16f, 180f)
+                val baseFontSizeLocal = if (isEditingThisBlock) {
+                    activeTextEditor.fontSize
+                } else {
+                    block.fontSize
+                }
+                val displayFontSizeLocal = (baseFontSizeLocal * resizeScale).coerceIn(16f, 180f)
 
                 val worldOrigin = DocumentLayout.pageLocalToWorld(
                     localX = displayLocalX,
@@ -129,7 +155,10 @@ fun TextBlockOverlayLayer(
 
                 val maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - displayLocalX).coerceAtLeast(64f)
                 val maxWidthDp = with(density) { (maxWidthWorld * zoomScale).coerceAtLeast(64f).toDp() }
-                val minWidthDp = with(density) { (24f * zoomScale).coerceAtLeast(16f).toDp() }
+                val minWidthDp = with(density) {
+                    val minWorld = if (isEditingThisBlock) InlineTextEditorLogic.MIN_INITIAL_BOX_WIDTH_WORLD else 24f
+                    (minWorld * zoomScale).coerceAtLeast(if (isEditingThisBlock) 88f else 16f).toDp()
+                }
                 val minHeightDp = with(density) { (20f * zoomScale).coerceAtLeast(16f).toDp() }
                 val padHorizontalDp = with(density) { (TEXT_BLOCK_PAD_H_WORLD * zoomScale).coerceAtLeast(2f).toDp() }
                 val padVerticalDp = with(density) { (TEXT_BLOCK_PAD_V_WORLD * zoomScale).coerceAtLeast(1f).toDp() }
@@ -141,9 +170,17 @@ fun TextBlockOverlayLayer(
                     lastMeasuredPx,
                     zoomScale,
                     isDragging,
+                    isEditingThisBlock,
                     activeResize == null,
                 ) {
-                    if (!isDragging && activeResize == null && zoomScale >= 0.1f &&
+                    if (isEditingThisBlock && zoomScale >= 0.1f &&
+                        lastMeasuredPx.width > 0 && lastMeasuredPx.height > 0
+                    ) {
+                        onActiveEditorMeasuredSizeLocal(
+                            (lastMeasuredPx.width / zoomScale).coerceIn(48f, DocumentLayout.PAGE_WIDTH_WORLD),
+                            (lastMeasuredPx.height / zoomScale).coerceIn(28f, DocumentLayout.PAGE_HEIGHT_WORLD),
+                        )
+                    } else if (!isDragging && activeResize == null && zoomScale >= 0.1f &&
                         lastMeasuredPx.width > 0 && lastMeasuredPx.height > 0
                     ) {
                         val measuredWidthLocal = (lastMeasuredPx.width / zoomScale)
@@ -210,7 +247,11 @@ fun TextBlockOverlayLayer(
                                     onLiveDragOffsetLocal(Offset.Zero)
                                     onMoveTextBlock(page.id, block.id, finalLocalX, finalLocalY)
                                 } else {
-                                    onSelectTextBlock(page.id, block.id)
+                                    if (activeTool == ToolType.TEXT) {
+                                        onEditTextBlock(page.id, block.id)
+                                    } else {
+                                        onSelectTextBlock(page.id, block.id)
+                                    }
                                 }
                             } finally {
                                 if (isDragging) {
@@ -236,13 +277,14 @@ fun TextBlockOverlayLayer(
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             when {
+                                isEditingThisBlock -> Color.White.copy(alpha = 0.88f)
                                 isDragging -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
                                 isSingleSelected || isLassoSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.14f)
                                 else -> Color.Transparent
                             },
                         )
                         .then(
-                            if (isSingleSelected || isDragging) {
+                            if (isEditingThisBlock || isSingleSelected || isDragging) {
                                 Modifier.border(
                                     width = 1.5.dp,
                                     color = MaterialTheme.colorScheme.primary,
@@ -256,18 +298,159 @@ fun TextBlockOverlayLayer(
                         .padding(horizontal = padHorizontalDp, vertical = padVerticalDp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    InlineMathTextView(
-                        content = block.text,
+                    if (isEditingThisBlock) {
+                        InlineEditableTextField(
+                            editorKey = "${activeTextEditor.pageId}_${activeTextEditor.existingBlockId}",
+                            text = activeTextEditor.draftText,
+                            fontSizePx = scaledFontSizePx,
+                            colorArgb = activeTextEditor.colorArgb,
+                            onTextChange = onActiveTextDraftChange,
+                        )
+                    } else {
+                        InlineMathTextView(
+                            content = block.text,
+                            fontSizePx = scaledFontSizePx,
+                            colorArgb = block.color,
+                            colorSpans = block.colorSpans,
+                            lineHeightMultiplier = 1.22f,
+                            wrapLines = true,
+                        )
+                    }
+                }
+            }
+
+            // Brand-new inline text box placed directly on the page while creating text
+            if (activeTextEditor != null && activeTextEditor.isNewBlock && activeTextEditor.pageId == page.id) {
+                val worldOrigin = DocumentLayout.pageLocalToWorld(
+                    localX = activeTextEditor.localX,
+                    localY = activeTextEditor.localY,
+                    pageIndex = pageIndex,
+                )
+                val screenOrigin = viewport.worldToScreen(worldOrigin.x, worldOrigin.y)
+                val maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - activeTextEditor.localX - InlineTextEditorLogic.INSERT_MARGIN_WORLD)
+                    .coerceAtLeast(InlineTextEditorLogic.MIN_INITIAL_BOX_WIDTH_WORLD)
+                val maxWidthDp = with(density) { (maxWidthWorld * zoomScale).coerceAtLeast(96f).toDp() }
+                val minWidthDp = with(density) {
+                    (InlineTextEditorLogic.MIN_INITIAL_BOX_WIDTH_WORLD * zoomScale).coerceAtLeast(96f).toDp()
+                }
+                val minHeightDp = with(density) {
+                    (activeTextEditor.fontSize * 1.25f * zoomScale).coerceAtLeast(28f).toDp()
+                }
+                val padHorizontalDp = with(density) { (TEXT_BLOCK_PAD_H_WORLD * zoomScale).coerceAtLeast(4f).toDp() }
+                val padVerticalDp = with(density) { (TEXT_BLOCK_PAD_V_WORLD * zoomScale).coerceAtLeast(2f).toDp() }
+                val scaledFontSizePx = (activeTextEditor.fontSize * zoomScale).coerceAtLeast(12f)
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(screenOrigin.x.roundToInt(), screenOrigin.y.roundToInt()) }
+                        .widthIn(min = minWidthDp, max = maxWidthDp)
+                        .heightIn(min = minHeightDp)
+                        .onSizeChanged { measuredPx ->
+                            if (zoomScale >= 0.1f && measuredPx.width > 0 && measuredPx.height > 0) {
+                                onActiveEditorMeasuredSizeLocal(
+                                    (measuredPx.width / zoomScale).coerceIn(48f, DocumentLayout.PAGE_WIDTH_WORLD),
+                                    (measuredPx.height / zoomScale).coerceIn(28f, DocumentLayout.PAGE_HEIGHT_WORLD),
+                                )
+                            }
+                        }
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.9f))
+                        .border(
+                            width = 1.5.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(8.dp),
+                        )
+                        .padding(horizontal = padHorizontalDp, vertical = padVerticalDp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    InlineEditableTextField(
+                        editorKey = "${activeTextEditor.pageId}_new_${activeTextEditor.localX}_${activeTextEditor.localY}",
+                        text = activeTextEditor.draftText,
                         fontSizePx = scaledFontSizePx,
-                        colorArgb = block.color,
-                        colorSpans = block.colorSpans,
-                        lineHeightMultiplier = 1.22f,
-                        wrapLines = true,
+                        colorArgb = activeTextEditor.colorArgb,
+                        onTextChange = onActiveTextDraftChange,
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun InlineEditableTextField(
+    editorKey: String,
+    text: String,
+    fontSizePx: Float,
+    colorArgb: Int,
+    onTextChange: (String) -> Unit,
+) {
+    val density = LocalDensity.current
+    val focusRequester = remember(editorKey) { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var textFieldValue by remember(editorKey) {
+        mutableStateOf(
+            TextFieldValue(
+                text = text,
+                selection = TextRange(text.length),
+            ),
+        )
+    }
+
+    LaunchedEffect(text) {
+        if (text != textFieldValue.text) {
+            val safeCursor = textFieldValue.selection.end.coerceIn(0, text.length)
+            textFieldValue = textFieldValue.copy(
+                text = text,
+                selection = TextRange(safeCursor),
+            )
+        }
+    }
+
+    LaunchedEffect(editorKey) {
+        focusRequester.requestFocus()
+        delay(60L)
+        keyboardController?.show()
+    }
+
+    val fontSizeSp = with(density) { fontSizePx.toSp() }
+    val textColor = Color(colorArgb)
+
+    BasicTextField(
+        value = textFieldValue,
+        onValueChange = { updated ->
+            textFieldValue = updated
+            if (updated.text != text) {
+                onTextChange(updated.text)
+            }
+        },
+        textStyle = TextStyle(
+            color = textColor,
+            fontSize = fontSizeSp,
+            lineHeight = 1.22.em,
+            fontWeight = FontWeight.Normal,
+        ),
+        cursorBrush = SolidColor(textColor),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Sentences,
+        ),
+        singleLine = false,
+        decorationBox = { innerTextField ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (textFieldValue.text.isEmpty()) {
+                    Text(
+                        text = "輸入文字...",
+                        style = TextStyle(
+                            color = Color(0x661C1F26),
+                            fontSize = fontSizeSp,
+                            lineHeight = 1.22.em,
+                        ),
+                    )
+                }
+                innerTextField()
+            }
+        },
+        modifier = Modifier.focusRequester(focusRequester),
+    )
 }
 
 /**

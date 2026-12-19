@@ -4,12 +4,15 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -17,14 +20,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.TextDecrease
+import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -41,15 +51,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mynotes.domain.model.InlineMathContentParser
+import com.example.mynotes.engine.ink.InkColorPalette
 import com.example.mynotes.engine.ocr.LatexDrawableRenderer
+import kotlin.math.roundToInt
 
 /**
  * Compact floating contextual action bar displayed above any tapped/selected
@@ -60,6 +77,9 @@ import com.example.mynotes.engine.ocr.LatexDrawableRenderer
 fun BlockFloatingActionBar(
     kind: SelectedBlockKind,
     hasClipboardContent: Boolean,
+    colorArgb: Int? = null,
+    paletteColors: List<Int> = emptyList(),
+    onSelectColor: ((Int) -> Unit)? = null,
     onCut: () -> Unit,
     onCopy: () -> Unit,
     onPaste: () -> Unit,
@@ -142,6 +162,15 @@ fun BlockFloatingActionBar(
                         modifier = Modifier.size(19.dp),
                     )
                 }
+            }
+
+            if (colorArgb != null && onSelectColor != null) {
+                BlockColorPickerButton(
+                    currentColorArgb = colorArgb,
+                    paletteColors = paletteColors,
+                    tooltipLabel = if (kind == SelectedBlockKind.TEXT) "文字顏色" else "公式顏色",
+                    onSelectColor = onSelectColor,
+                )
             }
 
             BlockBarDivider()
@@ -301,6 +330,310 @@ fun BlockEditDialog(
             }
         },
     )
+}
+
+@Composable
+fun InlineTextEditorActionBar(
+    fontSize: Float,
+    colorArgb: Int,
+    paletteColors: List<Int>,
+    onSelectColor: (Int) -> Unit,
+    onDecreaseFontSize: () -> Unit,
+    onIncreaseFontSize: () -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            BlockColorPickerButton(
+                currentColorArgb = colorArgb,
+                paletteColors = paletteColors,
+                tooltipLabel = "文字顏色",
+                onSelectColor = onSelectColor,
+            )
+
+            BlockBarDivider()
+
+            ToolbarHoverTooltip(label = "縮小文字", showAbove = true) {
+                IconButton(
+                    onClick = onDecreaseFontSize,
+                    enabled = fontSize > MIN_TEXT_FONT_SIZE,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TextDecrease,
+                        contentDescription = "縮小文字",
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+            Text(
+                text = fontSize.roundToInt().toString(),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(30.dp),
+            )
+            ToolbarHoverTooltip(label = "放大文字", showAbove = true) {
+                IconButton(
+                    onClick = onIncreaseFontSize,
+                    enabled = fontSize < MAX_TEXT_FONT_SIZE,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TextIncrease,
+                        contentDescription = "放大文字",
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            BlockBarDivider()
+
+            ToolbarHoverTooltip(label = "取消編輯", showAbove = true) {
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "取消編輯",
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            ToolbarHoverTooltip(label = "完成輸入", showAbove = true) {
+                IconButton(
+                    onClick = onConfirm,
+                    modifier = Modifier.size(36.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "完成輸入",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TextFontSizeToolbarControl(
+    fontSize: Float,
+    onDecreaseFontSize: () -> Unit,
+    onIncreaseFontSize: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ToolbarHoverTooltip(label = "縮小文字") {
+                IconButton(
+                    onClick = onDecreaseFontSize,
+                    enabled = fontSize > MIN_TEXT_FONT_SIZE,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TextDecrease,
+                        contentDescription = "縮小文字",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Text(
+                text = fontSize.roundToInt().toString(),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(30.dp),
+            )
+            ToolbarHoverTooltip(label = "放大文字") {
+                IconButton(
+                    onClick = onIncreaseFontSize,
+                    enabled = fontSize < MAX_TEXT_FONT_SIZE,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TextIncrease,
+                        contentDescription = "放大文字",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact circular color swatch button used on floating text/block action bars.
+ * Shows quick palette swatches on first tap and lets the user expand the full
+ * [SamsungNotesColorPickerContent] swatch matrix + Hex/RGB picker for any custom color.
+ */
+@Composable
+fun BlockColorPickerButton(
+    currentColorArgb: Int,
+    paletteColors: List<Int>,
+    tooltipLabel: String = "文字顏色",
+    onSelectColor: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var showFullPicker by remember { mutableStateOf(false) }
+    val opaqueCurrent = InkColorPalette.toOpaqueArgb(currentColorArgb)
+    val quickColors = remember(paletteColors) {
+        if (paletteColors.isNotEmpty()) paletteColors else InkColorPalette.DEFAULT_COLORS
+    }
+
+    Box(modifier = modifier) {
+        ToolbarHoverTooltip(
+            label = tooltipLabel,
+            showAbove = true,
+            enableUserInput = false,
+            hoverEnabled = !expanded,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        showFullPicker = false
+                        expanded = true
+                    }
+                    .padding(7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(Color(opaqueCurrent))
+                        .border(
+                            width = 1.25.dp,
+                            color = if (expanded) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.Black.copy(alpha = 0.25f)
+                            },
+                            shape = CircleShape,
+                        ),
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = {
+                expanded = false
+                showFullPicker = false
+            },
+            offset = DpOffset(x = (-24).dp, y = 6.dp),
+            shape = RoundedCornerShape(if (showFullPicker) 22.dp else 20.dp),
+            containerColor = Color.White,
+            tonalElevation = 0.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(0.75.dp, Color(0x1F000000)),
+        ) {
+            if (showFullPicker) {
+                SamsungNotesColorPickerContent(
+                    title = tooltipLabel,
+                    initialColorArgb = opaqueCurrent,
+                    onCancel = {
+                        showFullPicker = false
+                        expanded = false
+                    },
+                    onConfirm = { chosenArgb ->
+                        onSelectColor(InkColorPalette.toOpaqueArgb(chosenArgb))
+                        showFullPicker = false
+                        expanded = false
+                    },
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickColors.forEach { swatchArgb ->
+                        val opaqueSwatch = InkColorPalette.toOpaqueArgb(swatchArgb)
+                        val isSelected = opaqueSwatch == opaqueCurrent
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clickable {
+                                    onSelectColor(opaqueSwatch)
+                                    expanded = false
+                                }
+                                .padding(4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .background(Color(opaqueSwatch))
+                                    .border(0.75.dp, Color.Black.copy(alpha = 0.18f), CircleShape),
+                            )
+                        }
+                    }
+
+                    // Expand full 13x11 swatch matrix + Hex/RGB picker
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                shape = CircleShape,
+                            )
+                            .clickable { showFullPicker = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "更多顏色",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

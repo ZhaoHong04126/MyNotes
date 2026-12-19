@@ -128,6 +128,23 @@ fun ShapeToolIcon(
     }
 }
 
+/**
+ * Clean stationery serif/sans Text ("T") tool icon matching the 24x24 toolbar stroke style.
+ */
+@Composable
+fun TextToolIcon(
+    tint: Color,
+    contentDescription: String? = null,
+    modifier: Modifier = Modifier.size(24.dp),
+) {
+    ToolIconCanvas(
+        contentDescription = contentDescription,
+        modifier = modifier,
+    ) { u, stroke ->
+        drawTextIcon(u, tint, stroke)
+    }
+}
+
 @Composable
 private fun ToolIconCanvas(
     contentDescription: String?,
@@ -607,4 +624,54 @@ private fun DrawScope.drawShapeIcon(
     }
     drawPath(path = trianglePath, color = tint.copy(alpha = 0.14f))
     drawPath(path = trianglePath, color = tint, style = stroke)
+}
+
+// ---------------------------------------------------------------------------
+// 6. Direct Text Tool Icon (Clean "T" with subtle serif ticks)
+// ---------------------------------------------------------------------------
+
+private fun DrawScope.drawTextIcon(
+    u: Float,
+    tint: Color,
+    stroke: Stroke,
+) {
+    // Top horizontal crossbar
+    drawLine(
+        color = tint,
+        start = Offset(5.0f * u, 5.2f * u),
+        end = Offset(19.0f * u, 5.2f * u),
+        strokeWidth = 2.0f * u,
+        cap = StrokeCap.Round,
+    )
+    // Short left & right top serifs
+    drawLine(
+        color = tint,
+        start = Offset(5.0f * u, 5.2f * u),
+        end = Offset(5.0f * u, 7.6f * u),
+        strokeWidth = 1.6f * u,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = tint,
+        start = Offset(19.0f * u, 5.2f * u),
+        end = Offset(19.0f * u, 7.6f * u),
+        strokeWidth = 1.6f * u,
+        cap = StrokeCap.Round,
+    )
+    // Vertical stem
+    drawLine(
+        color = tint,
+        start = Offset(12.0f * u, 5.4f * u),
+        end = Offset(12.0f * u, 19.0f * u),
+        strokeWidth = 2.0f * u,
+        cap = StrokeCap.Round,
+    )
+    // Subtle baseline foot serif
+    drawLine(
+        color = tint,
+        start = Offset(8.6f * u, 19.2f * u),
+        end = Offset(15.4f * u, 19.2f * u),
+        strokeWidth = stroke.width,
+        cap = StrokeCap.Round,
+    )
 }

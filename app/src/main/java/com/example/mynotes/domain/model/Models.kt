@@ -9,6 +9,7 @@ enum class ToolType {
     ERASER,
     LASSO,
     SHAPE,
+    TEXT,
 }
 
 /**

@@ -90,6 +90,7 @@ fun InkCanvasContainer(
     onLassoEmptyTap: (pageId: String, WorldPoint) -> Unit,
     onClearSelection: () -> Unit,
     onFingerTapPage: (pageId: String, WorldPoint) -> Unit = { _, _ -> },
+    onTextToolTap: (pageId: String, WorldPoint) -> Unit = { _, _ -> },
     onSelectionDragPreview: (dxLocal: Float, dyLocal: Float) -> Unit,
     onMoveSelectedStrokes: (dxLocal: Float, dyLocal: Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -110,6 +111,7 @@ fun InkCanvasContainer(
     val latestOnLassoEmptyTap by rememberUpdatedState(onLassoEmptyTap)
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
     val latestOnFingerTapPage by rememberUpdatedState(onFingerTapPage)
+    val latestOnTextToolTap by rememberUpdatedState(onTextToolTap)
     val latestOnSelectionDragPreview by rememberUpdatedState(onSelectionDragPreview)
     val latestOnMoveSelected by rememberUpdatedState(onMoveSelectedStrokes)
     val hostViewRef = remember { arrayOfNulls<InkCanvasHostView>(1) }
@@ -312,6 +314,9 @@ fun InkCanvasContainer(
                         latestOnLassoEmptyTap(pageId, point)
                     }
                     onClearSelectionCallback = { latestOnClearSelection() }
+                    onTextToolTapCallback = { pageId, point ->
+                        latestOnTextToolTap(pageId, point)
+                    }
                     onSelectionDragPreviewCallback = { dx, dy ->
                         latestOnSelectionDragPreview(dx, dy)
                     }
@@ -490,6 +495,7 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
     var onLassoCompletedCallback: ((String, List<WorldPoint>) -> Unit)? = null
     var onLassoEmptyTapCallback: ((String, WorldPoint) -> Unit)? = null
     var onClearSelectionCallback: (() -> Unit)? = null
+    var onTextToolTapCallback: ((String, WorldPoint) -> Unit)? = null
     var onSelectionDragPreviewCallback: ((Float, Float) -> Unit)? = null
     var onMoveSelectedStrokesCallback: ((Float, Float) -> Unit)? = null
 
@@ -661,6 +667,14 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                             onClearSelectionCallback?.invoke()
                         }
                         beginErasingAt(viewX, viewY, localPoint.x, localPoint.y)
+                    }
+
+                    currentSelectedTool == ToolType.TEXT -> {
+                        activeGesture = ActiveStylusGesture.NONE
+                        activePointerId = MotionEvent.INVALID_POINTER_ID
+                        finishedStrokesView.updateEraserCursor(visible = false)
+                        onTextToolTapCallback?.invoke(hitPage.id, localPoint)
+                        parent?.requestDisallowInterceptTouchEvent(false)
                     }
 
                     currentSelectedTool == ToolType.LASSO -> {

@@ -95,6 +95,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -201,6 +202,19 @@ fun EditorScreen(
 
     BackHandler(enabled = isEditingTitle) {
         cancelTitleEdit()
+    }
+
+    BackHandler(enabled = uiState.isInlineTextEditing) {
+        viewModel.commitInlineTextEdit()
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
+    }
+
+    LaunchedEffect(uiState.isInlineTextEditing) {
+        if (!uiState.isInlineTextEditing) {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+        }
     }
 
     LaunchedEffect(uiState.isFullscreen) {
@@ -354,6 +368,7 @@ fun EditorScreen(
                 onSelectThicknessSlot = viewModel::selectThicknessSlot,
                 onUpdateThicknessSlot = viewModel::updateThicknessSlot,
                 onResetThicknessSlot = viewModel::resetThicknessSlot,
+                onAdjustTextFontSize = viewModel::adjustActiveOrDefaultTextFontSize,
                 onPasteClipboard = { viewModel.pasteClipboardStrokes() },
                 onUndo = viewModel::undo,
                 onRedo = viewModel::redo,
@@ -414,6 +429,7 @@ fun EditorScreen(
                 var liveBlockResizePreview by remember { mutableStateOf<ResizePreviewTransform?>(null) }
                 var liveLassoResizePreview by remember { mutableStateOf<ResizePreviewTransform?>(null) }
                 var isEditingSelectedBlock by remember { mutableStateOf(false) }
+                var activeEditorSizeLocal by remember { mutableStateOf(Size(220f, 64f)) }
 
                 LaunchedEffect(uiState.selectionPageId, uiState.selectionBoundsLocal) {
                     liveSelectionDragOffsetLocal = Offset.Zero
@@ -459,6 +475,7 @@ fun EditorScreen(
                     onLassoEmptyTap = viewModel::onLassoEmptyTap,
                     onClearSelection = viewModel::clearSelection,
                     onFingerTapPage = viewModel::onFingerTapPage,
+                    onTextToolTap = viewModel::onTextToolTap,
                     onSelectionDragPreview = { dxLocal, dyLocal ->
                         liveSelectionDragOffsetLocal = Offset(dxLocal, dyLocal)
                     },
@@ -502,10 +519,89 @@ fun EditorScreen(
                     viewportHeightPx = viewportHeightPx,
                     onSelectTextBlock = viewModel::selectTextBlock,
                     onMoveTextBlock = viewModel::moveTextBlock,
+                    activeTextEditor = uiState.activeTextEditor,
+                    onEditTextBlock = viewModel::startEditingTextBlock,
+                    onActiveTextDraftChange = viewModel::updateActiveTextDraft,
+                    onActiveEditorMeasuredSizeLocal = { w, h ->
+                        activeEditorSizeLocal = Size(w, h)
+                    },
                     onLiveDragOffsetLocal = { liveBlockDragOffsetLocal = it },
                     onMeasuredSizeLocal = viewModel::syncTextBlockMeasuredSize,
                     modifier = Modifier.fillMaxSize(),
                 )
+
+                // Compact floating action bar for active direct on-canvas text editing
+                val activeEditor = uiState.activeTextEditor
+                if (activeEditor != null && !uiState.isReadingMode) {
+                    val editorPageIndex = uiState.pages.indexOfFirst { it.id == activeEditor.pageId }
+                    if (editorPageIndex >= 0) {
+                        var editorBarSize by remember { mutableStateOf(IntSize.Zero) }
+                        val barWidthPx = if (editorBarSize.width > 0) {
+                            editorBarSize.width.toFloat()
+                        } else {
+                            with(density) { 210.dp.toPx() }
+                        }
+                        val barHeightPx = if (editorBarSize.height > 0) {
+                            editorBarSize.height.toFloat()
+                        } else {
+                            with(density) { 46.dp.toPx() }
+                        }
+                        val marginPx = with(density) { 12.dp.toPx() }
+
+                        InlineTextEditorActionBar(
+                            fontSize = activeEditor.fontSize,
+                            colorArgb = activeEditor.colorArgb,
+                            paletteColors = uiState.penColors,
+                            onSelectColor = viewModel::setActiveTextColor,
+                            onDecreaseFontSize = { viewModel.adjustActiveOrDefaultTextFontSize(-1) },
+                            onIncreaseFontSize = { viewModel.adjustActiveOrDefaultTextFontSize(1) },
+                            onCancel = {
+                                viewModel.cancelInlineTextEdit()
+                                keyboardController?.hide()
+                                focusManager.clearFocus(force = true)
+                            },
+                            onConfirm = {
+                                viewModel.commitInlineTextEdit()
+                                keyboardController?.hide()
+                                focusManager.clearFocus(force = true)
+                            },
+                            modifier = Modifier
+                                .offset {
+                                    val boxW = activeEditorSizeLocal.width.coerceAtLeast(
+                                        InlineTextEditorLogic.MIN_INITIAL_BOX_WIDTH_WORLD,
+                                    )
+                                    val boxH = activeEditorSizeLocal.height.coerceAtLeast(
+                                        activeEditor.fontSize * 1.25f,
+                                    )
+                                    val worldTopCenter = DocumentLayout.pageLocalToWorld(
+                                        localX = activeEditor.localX + boxW * 0.5f,
+                                        localY = activeEditor.localY,
+                                        pageIndex = editorPageIndex,
+                                    )
+                                    val worldBottomCenter = DocumentLayout.pageLocalToWorld(
+                                        localX = activeEditor.localX + boxW * 0.5f,
+                                        localY = activeEditor.localY + boxH,
+                                        pageIndex = editorPageIndex,
+                                    )
+                                    val screenTop = uiState.viewport.worldToScreen(worldTopCenter.x, worldTopCenter.y)
+                                    val screenBottom = uiState.viewport.worldToScreen(worldBottomCenter.x, worldBottomCenter.y)
+
+                                    val clampedX = (screenTop.x - barWidthPx * 0.5f).coerceIn(
+                                        marginPx,
+                                        (viewportWidthPx - barWidthPx - marginPx).coerceAtLeast(marginPx),
+                                    )
+                                    val aboveY = screenTop.y - barHeightPx - marginPx
+                                    val desiredY = if (aboveY >= marginPx) aboveY else screenBottom.y + marginPx
+                                    val clampedY = desiredY.coerceIn(
+                                        marginPx,
+                                        (viewportHeightPx - barHeightPx - marginPx).coerceAtLeast(marginPx),
+                                    )
+                                    IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+                                }
+                                .onSizeChanged { editorBarSize = it },
+                        )
+                    }
+                }
 
                 // Live fading glowing Laser Pointer overlay when active in Reading Mode
                 if (uiState.isReadingMode && uiState.isLaserPointerActive) {
@@ -521,7 +617,7 @@ fun EditorScreen(
                 val activeBlockRef = uiState.selectedBlock
                 val activeMathBlock = uiState.selectedMathBlock
                 val activeTextBlock = uiState.selectedTextBlock
-                if (activeBlockRef != null && !uiState.hasConversionPreview && (activeMathBlock != null || activeTextBlock != null)) {
+                if (activeBlockRef != null && activeEditor == null && !uiState.hasConversionPreview && (activeMathBlock != null || activeTextBlock != null)) {
                     val blockPageIndex = uiState.pages.indexOfFirst { it.id == activeBlockRef.pageId }
                     if (blockPageIndex >= 0) {
                         val blockLeft = activeMathBlock?.x ?: activeTextBlock!!.x
@@ -572,6 +668,13 @@ fun EditorScreen(
                         BlockFloatingActionBar(
                             kind = activeBlockRef.kind,
                             hasClipboardContent = uiState.hasClipboardStrokes,
+                            colorArgb = if (activeBlockRef.kind == SelectedBlockKind.TEXT) blockColor else null,
+                            paletteColors = uiState.penColors,
+                            onSelectColor = if (activeBlockRef.kind == SelectedBlockKind.TEXT) {
+                                { chosenArgb -> viewModel.updateSelectedTextBlock(colorArgb = chosenArgb) }
+                            } else {
+                                null
+                            },
                             onCut = {
                                 val copied = viewModel.cutSelectedBlock()
                                 if (copied != null) {
@@ -593,7 +696,13 @@ fun EditorScreen(
                                 }
                             },
                             onPaste = { viewModel.pasteClipboardStrokes() },
-                            onEdit = { isEditingSelectedBlock = true },
+                            onEdit = {
+                                if (activeBlockRef.kind == SelectedBlockKind.TEXT) {
+                                    viewModel.startEditingTextBlock(activeBlockRef.pageId, activeBlockRef.blockId)
+                                } else {
+                                    isEditingSelectedBlock = true
+                                }
+                            },
                             onDelete = viewModel::deleteSelectedBlock,
                             modifier = Modifier
                                 .offset {
@@ -723,16 +832,20 @@ fun EditorScreen(
                             onEditSingleBlock = {
                                 if (singleBlockInLasso != null) {
                                     when (singleBlockInLasso.kind) {
-                                        SelectedBlockKind.MATH -> viewModel.selectMathBlock(
-                                            singleBlockInLasso.pageId,
-                                            singleBlockInLasso.blockId,
-                                        )
-                                        SelectedBlockKind.TEXT -> viewModel.selectTextBlock(
-                                            singleBlockInLasso.pageId,
-                                            singleBlockInLasso.blockId,
-                                        )
+                                        SelectedBlockKind.MATH -> {
+                                            viewModel.selectMathBlock(
+                                                singleBlockInLasso.pageId,
+                                                singleBlockInLasso.blockId,
+                                            )
+                                            isEditingSelectedBlock = true
+                                        }
+                                        SelectedBlockKind.TEXT -> {
+                                            viewModel.startEditingTextBlock(
+                                                singleBlockInLasso.pageId,
+                                                singleBlockInLasso.blockId,
+                                            )
+                                        }
                                     }
-                                    isEditingSelectedBlock = true
                                 }
                             },
                             onBeginStyleEdit = viewModel::beginSelectionStyleEdit,
@@ -1496,6 +1609,7 @@ private fun EditorWritingToolbarRow(
     onSelectThicknessSlot: (Int) -> Unit,
     onUpdateThicknessSlot: (slotIndex: Int, thickness: Float) -> Unit,
     onResetThicknessSlot: (Int) -> Unit,
+    onAdjustTextFontSize: (deltaSteps: Int) -> Unit,
     onPasteClipboard: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -1510,7 +1624,8 @@ private fun EditorWritingToolbarRow(
     LaunchedEffect(uiState.selectedTool) {
         if (uiState.selectedTool != ToolType.PEN &&
             uiState.selectedTool != ToolType.HIGHLIGHTER &&
-            uiState.selectedTool != ToolType.SHAPE
+            uiState.selectedTool != ToolType.SHAPE &&
+            uiState.selectedTool != ToolType.TEXT
         ) {
             openThicknessPopoverSlot = null
             openEditColorSlot = null
@@ -1551,6 +1666,25 @@ private fun EditorWritingToolbarRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            ToolToggleButton(
+                tooltipLabel = "文字工具 (點選頁面輸入)",
+                selected = uiState.effectiveTool == ToolType.TEXT,
+                onClick = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = false
+                    isPenPopoverOpen = false
+                    isHighlighterPopoverOpen = false
+                    isEraserPopoverOpen = false
+                    onSelectTool(ToolType.TEXT)
+                },
+            ) { tint ->
+                TextToolIcon(
+                    tint = tint,
+                    contentDescription = "文字工具 (點選頁面輸入)",
+                    modifier = Modifier.size(24.dp),
+                )
+            }
             PenToolButton(
                 selected = uiState.effectiveTool == ToolType.PEN,
                 settings = uiState.penSettings,
@@ -1684,7 +1818,8 @@ private fun EditorWritingToolbarRow(
 
             val isDrawingToolActive = uiState.effectiveTool == ToolType.PEN ||
                 uiState.effectiveTool == ToolType.HIGHLIGHTER ||
-                uiState.effectiveTool == ToolType.SHAPE
+                uiState.effectiveTool == ToolType.SHAPE ||
+                uiState.effectiveTool == ToolType.TEXT
             val paletteTool = uiState.activePaletteTool
             val defaultColorsForTool = InkColorPalette.defaultColorsFor(paletteTool)
 
@@ -1752,44 +1887,52 @@ private fun EditorWritingToolbarRow(
 
             ToolbarDivider()
 
-            val activeThicknessTool = uiState.activeThicknessTool
-            val activeSlots = uiState.activeThicknessSlots
-            val activeTintColor = Color(uiState.selectedColorArgb)
-
-            for (slotIndex in 0 until StrokeThicknessSlots.SLOT_COUNT) {
-                StrokeThicknessSlotButton(
-                    slotIndex = slotIndex,
-                    thickness = activeSlots[slotIndex],
-                    toolType = activeThicknessTool,
-                    selected = uiState.activeThicknessSlotIndex == slotIndex && isDrawingToolActive,
-                    isDrawingToolActive = isDrawingToolActive,
-                    tintColor = activeTintColor,
-                    isPopoverOpen = openThicknessPopoverSlot == slotIndex,
-                    onSelectSlot = {
-                        openThicknessPopoverSlot = null
-                        onSelectThicknessSlot(slotIndex)
-                    },
-                    onOpenPopover = {
-                        openEditColorSlot = null
-                        isAddColorPickerOpen = false
-                        isPenPopoverOpen = false
-                        isHighlighterPopoverOpen = false
-                        isEraserPopoverOpen = false
-                        openThicknessPopoverSlot = slotIndex
-                    },
-                    onDismissPopover = {
-                        if (openThicknessPopoverSlot == slotIndex) {
-                            openThicknessPopoverSlot = null
-                        }
-                    },
-                    onThicknessChange = { updated ->
-                        onUpdateThicknessSlot(slotIndex, updated)
-                    },
-                    onResetToDefault = {
-                        onResetThicknessSlot(slotIndex)
-                    },
-                    penStyle = uiState.activePenStyle,
+            if (uiState.effectiveTool == ToolType.TEXT) {
+                TextFontSizeToolbarControl(
+                    fontSize = uiState.activeTextEditor?.fontSize ?: uiState.textFontSize,
+                    onDecreaseFontSize = { onAdjustTextFontSize(-1) },
+                    onIncreaseFontSize = { onAdjustTextFontSize(1) },
                 )
+            } else {
+                val activeThicknessTool = uiState.activeThicknessTool
+                val activeSlots = uiState.activeThicknessSlots
+                val activeTintColor = Color(uiState.selectedColorArgb)
+
+                for (slotIndex in 0 until StrokeThicknessSlots.SLOT_COUNT) {
+                    StrokeThicknessSlotButton(
+                        slotIndex = slotIndex,
+                        thickness = activeSlots[slotIndex],
+                        toolType = activeThicknessTool,
+                        selected = uiState.activeThicknessSlotIndex == slotIndex && isDrawingToolActive,
+                        isDrawingToolActive = isDrawingToolActive,
+                        tintColor = activeTintColor,
+                        isPopoverOpen = openThicknessPopoverSlot == slotIndex,
+                        onSelectSlot = {
+                            openThicknessPopoverSlot = null
+                            onSelectThicknessSlot(slotIndex)
+                        },
+                        onOpenPopover = {
+                            openEditColorSlot = null
+                            isAddColorPickerOpen = false
+                            isPenPopoverOpen = false
+                            isHighlighterPopoverOpen = false
+                            isEraserPopoverOpen = false
+                            openThicknessPopoverSlot = slotIndex
+                        },
+                        onDismissPopover = {
+                            if (openThicknessPopoverSlot == slotIndex) {
+                                openThicknessPopoverSlot = null
+                            }
+                        },
+                        onThicknessChange = { updated ->
+                            onUpdateThicknessSlot(slotIndex, updated)
+                        },
+                        onResetToDefault = {
+                            onResetThicknessSlot(slotIndex)
+                        },
+                        penStyle = uiState.activePenStyle,
+                    )
+                }
             }
 
             ToolbarDivider()

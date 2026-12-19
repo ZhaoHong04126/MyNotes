@@ -130,6 +130,27 @@ data class SelectedBlockRef(
 )
 
 /**
+ * Active direct on-canvas text editor session for either creating a brand-new [TextBlock]
+ * (`existingBlockId == null`) or editing an existing one inline (`existingBlockId != null`).
+ */
+data class InlineTextEditorState(
+    val pageId: String,
+    val existingBlockId: String? = null,
+    val localX: Float,
+    val localY: Float,
+    val draftText: String = "",
+    val fontSize: Float = DEFAULT_TEXT_FONT_SIZE,
+    val colorArgb: Int = InkColorPalette.BLACK_ARGB,
+) {
+    val isNewBlock: Boolean get() = existingBlockId == null
+}
+
+const val DEFAULT_TEXT_FONT_SIZE = 42f
+const val MIN_TEXT_FONT_SIZE = 16f
+const val MAX_TEXT_FONT_SIZE = 120f
+const val TEXT_FONT_SIZE_STEP = 4f
+
+/**
  * Immutable UI state for the continuous vertical multi-page note editor, collapsible 2-column
  * thumbnail sidebar, Lasso selection, offline Math OCR, and offline Handwritten Text Recognition.
  */
@@ -163,6 +184,8 @@ data class EditorUiState(
     val selectedTextBlockIds: Set<String> = emptySet(),
     val selectionBoundsLocal: WorldBounds? = null,
     val selectedBlock: SelectedBlockRef? = null,
+    val activeTextEditor: InlineTextEditorState? = null,
+    val textFontSize: Float = DEFAULT_TEXT_FONT_SIZE,
     val hasClipboardStrokes: Boolean = StrokeClipboardStore.hasAnyContent,
     val pasteAnchorPageId: String? = null,
     val pasteAnchorLocal: WorldPoint? = null,
@@ -278,6 +301,9 @@ data class EditorUiState(
 
     val hasSelectedBlock: Boolean
         get() = selectedMathBlock != null || selectedTextBlock != null
+
+    val isInlineTextEditing: Boolean
+        get() = activeTextEditor != null
 
     val hasPasteAnchor: Boolean
         get() = hasClipboardStrokes && pasteAnchorPageId != null && pasteAnchorLocal != null
