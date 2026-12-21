@@ -1174,11 +1174,11 @@ class EditorViewModel(
             state.hasSelection -> clearSelection()
             state.hasPasteAnchor -> dismissPasteAnchor()
             pageId.isNotEmpty() -> {
-                // Allow S Pen tap in Lasso mode to directly select a tapped TextBlock or MathBlock
-                val hitText = state.textBlocksByPageId[pageId].orEmpty().lastOrNull { b ->
-                    tapLocal.x in b.x..(b.x + b.width.coerceAtLeast(48f)) &&
-                        tapLocal.y in b.y..(b.y + b.height.coerceAtLeast(32f))
-                }
+                // Allow S Pen tap in Lasso mode to directly select a tapped TextBlock (or its whole group) or MathBlock
+                val hitText = InlineTextEditorLogic.hitTestTextBlock(
+                    state.textBlocksByPageId[pageId].orEmpty(),
+                    tapLocal,
+                )
                 if (hitText != null) {
                     selectTextBlock(pageId, hitText.id)
                     return
@@ -1247,12 +1247,15 @@ class EditorViewModel(
             commitInlineTextEdit()
             return
         }
-        val hitText = InlineTextEditorLogic.hitTestTextBlock(
-            state.textBlocksByPageId[pageId].orEmpty(),
-            tapLocal,
-        )
+        val pageBlocks = state.textBlocksByPageId[pageId].orEmpty()
+        val hitText = InlineTextEditorLogic.hitTestTextBlock(pageBlocks, tapLocal)
         if (hitText != null) {
-            startEditingTextBlock(pageId, hitText.id)
+            val groupMembers = TextBlockGroupManager.getGroupMembers(pageBlocks, hitText.id)
+            if (groupMembers.size >= 2) {
+                selectTextBlock(pageId, hitText.id)
+            } else {
+                startEditingTextBlock(pageId, hitText.id)
+            }
         } else {
             startNewTextAt(pageId, tapLocal)
         }
@@ -1387,12 +1390,24 @@ class EditorViewModel(
         ) {
             InlineTextCommitResult.NoChange -> Unit
             is InlineTextCommitResult.Create -> {
-                val updated = history.commit(current.copy(textBlocks = current.textBlocks + result.block))
+                val updated = history.commit(current.copy(textBlocks = current.textBlocks + result.blocks))
                 applyPageSnapshot(editor.pageId, updated, markDirty = true, clearSelection = false)
             }
             is InlineTextCommitResult.Update -> {
                 val updatedBlocks = current.textBlocks.map {
                     if (it.id == result.block.id) result.block else it
+                }
+                val updated = history.commit(current.copy(textBlocks = updatedBlocks))
+                applyPageSnapshot(editor.pageId, updated, markDirty = true, clearSelection = false)
+            }
+            is InlineTextCommitResult.Replace -> {
+                val updatedBlocks = ArrayList<TextBlock>(current.textBlocks.size + result.blocks.size)
+                for (block in current.textBlocks) {
+                    if (block.id == result.oldBlockId) {
+                        updatedBlocks.addAll(result.blocks)
+                    } else {
+                        updatedBlocks.add(block)
+                    }
                 }
                 val updated = history.commit(current.copy(textBlocks = updatedBlocks))
                 applyPageSnapshot(editor.pageId, updated, markDirty = true, clearSelection = false)
@@ -1504,7 +1519,7 @@ class EditorViewModel(
                 }
             }
         }
-        val newTextBlocks = if (selectedTextIds.isEmpty()) {
+        val movedTextBlocks = if (selectedTextIds.isEmpty()) {
             current.textBlocks
         } else {
             current.textBlocks.map { block ->
@@ -1518,8 +1533,36 @@ class EditorViewModel(
                 }
             }
         }
+        val newTextBlocks = if (selectedTextIds.isEmpty()) {
+            movedTextBlocks
+        } else {
+            TextBlockGroupManager.regroupAfterMove(
+                blocks = movedTextBlocks,
+                movedIds = selectedTextIds,
+                newGroupIdProvider = { UUID.randomUUID().toString() },
+            )
+        }
 
-        val hasRemaining = newSelectedIndices.isNotEmpty() || selectedMathIds.isNotEmpty() || selectedTextIds.isNotEmpty()
+        // If this was a pure text selection and moving caused it to merge into a larger group,
+        // expand selection to the unified merged group immediately so the grouping is obvious.
+        val nextSelectedTextIds = if (
+            selectedTextIds.isNotEmpty() &&
+            newSelectedIndices.isEmpty() &&
+            selectedMathIds.isEmpty()
+        ) {
+            val expanded = LinkedHashSet<String>(selectedTextIds)
+            for (movedId in selectedTextIds) {
+                val members = TextBlockGroupManager.getGroupMembers(newTextBlocks, movedId)
+                if (members.size >= 2) {
+                    members.forEach { expanded.add(it.id) }
+                }
+            }
+            expanded
+        } else {
+            selectedTextIds
+        }
+
+        val hasRemaining = newSelectedIndices.isNotEmpty() || selectedMathIds.isNotEmpty() || nextSelectedTextIds.isNotEmpty()
         val updatedBounds = if (hasRemaining) {
             LassoSelectionManager.computeCombinedUnionBounds(
                 strokes = newStrokes,
@@ -1527,7 +1570,7 @@ class EditorViewModel(
                 mathBlocks = newMathBlocks,
                 selectedMathBlockIds = selectedMathIds,
                 textBlocks = newTextBlocks,
-                selectedTextBlockIds = selectedTextIds,
+                selectedTextBlockIds = nextSelectedTextIds,
             )
         } else {
             null
@@ -1546,7 +1589,7 @@ class EditorViewModel(
                     selectionPageId = pageId,
                     selectedStrokeIndices = newSelectedIndices,
                     selectedMathBlockIds = selectedMathIds,
-                    selectedTextBlockIds = selectedTextIds,
+                    selectedTextBlockIds = nextSelectedTextIds,
                     selectionBoundsLocal = updatedBounds,
                 )
             }
@@ -1725,7 +1768,9 @@ class EditorViewModel(
         val remainingTexts = if (selectedTextIds.isEmpty()) {
             current.textBlocks
         } else {
-            current.textBlocks.filterNot { it.id in selectedTextIds }
+            TextBlockGroupManager.cleanupSingletonGroups(
+                current.textBlocks.filterNot { it.id in selectedTextIds },
+            )
         }
         val updated = history.commit(
             current.copy(
@@ -2033,7 +2078,9 @@ class EditorViewModel(
         val remainingTexts = if (selectedTextIds.isEmpty()) {
             current.textBlocks
         } else {
-            current.textBlocks.filterNot { it.id in selectedTextIds }
+            TextBlockGroupManager.cleanupSingletonGroups(
+                current.textBlocks.filterNot { it.id in selectedTextIds },
+            )
         }
         val updated = history.commit(
             current.copy(
@@ -2596,28 +2643,23 @@ class EditorViewModel(
             newText = cleanText,
             fallbackColorArgb = preview.resolvedColorArgb,
         )
-        val estimatedSize = TextBlockSizeEstimator.estimateWorldSize(
-            content = cleanText,
-            fontSizeWorld = preview.estimatedFontSize,
-            maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - bounds.left).coerceAtLeast(64f),
-        )
-        val newTextBlock = TextBlock(
-            id = UUID.randomUUID().toString(),
+        val maxWidth = (DocumentLayout.PAGE_WIDTH_WORLD - bounds.left).coerceAtLeast(64f)
+        val newTextBlocks = TextUnitSplitter.splitIntoBlocks(
             pageId = preview.pageId,
             text = cleanText,
-            x = bounds.left,
-            y = bounds.top,
-            width = estimatedSize.widthWorld,
-            height = estimatedSize.heightWorld,
+            originX = bounds.left,
+            originY = bounds.top,
             fontSize = preview.estimatedFontSize,
-            color = preview.resolvedColorArgb,
+            defaultColorArgb = preview.resolvedColorArgb,
             colorSpans = finalSpans,
+            maxWidthWorld = maxWidth,
+            idProvider = { UUID.randomUUID().toString() },
         )
 
         val updatedSnapshot = history.commit(
             currentSnapshot.copy(
                 strokes = remainingStrokes,
-                textBlocks = currentSnapshot.textBlocks + newTextBlock,
+                textBlocks = currentSnapshot.textBlocks + newTextBlocks,
             ),
         )
         applyPageSnapshot(preview.pageId, updatedSnapshot, markDirty = true, clearSelection = true)
@@ -2657,22 +2699,21 @@ class EditorViewModel(
             newText = cleanText,
             fallbackColorArgb = preview.resolvedColorArgb,
         )
-        val newTextBlock = TextBlock(
-            id = UUID.randomUUID().toString(),
+        val newTextBlocks = TextUnitSplitter.splitIntoBlocks(
             pageId = preview.pageId,
             text = cleanText,
-            x = placementOrigin.x,
-            y = placementOrigin.y,
-            width = blockWidth,
-            height = blockHeight,
+            originX = placementOrigin.x,
+            originY = placementOrigin.y,
             fontSize = preview.estimatedFontSize,
-            color = preview.resolvedColorArgb,
+            defaultColorArgb = preview.resolvedColorArgb,
             colorSpans = finalSpans,
+            maxWidthWorld = (DocumentLayout.PAGE_WIDTH_WORLD - placementOrigin.x).coerceAtLeast(64f),
+            idProvider = { UUID.randomUUID().toString() },
         )
 
         val updatedSnapshot = history.commit(
             currentSnapshot.copy(
-                textBlocks = currentSnapshot.textBlocks + newTextBlock,
+                textBlocks = currentSnapshot.textBlocks + newTextBlocks,
             ),
         )
         applyPageSnapshot(preview.pageId, updatedSnapshot, markDirty = true, clearSelection = true)
@@ -3158,11 +3199,44 @@ class EditorViewModel(
     fun moveTextBlock(pageId: String, blockId: String, newLocalX: Float, newLocalY: Float) {
         val history = getOrCreateHistory(pageId)
         val current = history.currentState
-        val updatedBlocks = current.textBlocks.map {
+        val movedBlocks = current.textBlocks.map {
             if (it.id == blockId) it.copy(x = newLocalX, y = newLocalY) else it
         }
-        val updated = history.commit(current.copy(textBlocks = updatedBlocks))
+        val regroupedBlocks = TextBlockGroupManager.regroupAfterMove(
+            blocks = movedBlocks,
+            movedIds = setOf(blockId),
+            newGroupIdProvider = { UUID.randomUUID().toString() },
+        )
+        val updated = history.commit(current.copy(textBlocks = regroupedBlocks))
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
+
+        // If this moved block is now part of a merged group (2+ blocks), immediately show the
+        // unified group selection box so the user clearly sees the whole block is now linked.
+        val groupMembers = TextBlockGroupManager.getGroupMembers(regroupedBlocks, blockId)
+        val activeRef = _uiState.value.selectedBlock
+        if (groupMembers.size >= 2 && activeRef?.pageId == pageId && activeRef.blockId == blockId) {
+            val memberIds = groupMembers.map { it.id }.toSet()
+            val unionBounds = LassoSelectionManager.computeCombinedUnionBounds(
+                strokes = updated.strokes,
+                selectedStrokeIndices = emptySet(),
+                mathBlocks = updated.mathBlocks,
+                selectedMathBlockIds = emptySet(),
+                textBlocks = updated.textBlocks,
+                selectedTextBlockIds = memberIds,
+            )
+            if (unionBounds != null) {
+                _uiState.update { state ->
+                    state.copy(
+                        selectionPageId = pageId,
+                        selectedStrokeIndices = emptySet(),
+                        selectedMathBlockIds = emptySet(),
+                        selectedTextBlockIds = memberIds,
+                        selectionBoundsLocal = unionBounds,
+                        selectedBlock = null,
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -3251,15 +3325,46 @@ class EditorViewModel(
     }
 
     fun selectTextBlock(pageId: String, blockId: String) {
-        val exists = _uiState.value.textBlocksByPageId[pageId]?.any { it.id == blockId } == true
-        if (!exists) return
+        val pageBlocks = _uiState.value.textBlocksByPageId[pageId].orEmpty()
+        if (pageBlocks.none { it.id == blockId }) return
         commitSelectionStyleEdit()
         commitInlineTextEdit()
         cancelConversionPreviewsInternal()
+
+        val groupMembers = TextBlockGroupManager.getGroupMembers(pageBlocks, blockId)
+        if (groupMembers.size >= 2) {
+            val memberIds = groupMembers.map { it.id }.toSet()
+            val pageStrokes = _uiState.value.strokesByPageId[pageId].orEmpty()
+            val pageMaths = _uiState.value.mathBlocksByPageId[pageId].orEmpty()
+            val unionBounds = LassoSelectionManager.computeCombinedUnionBounds(
+                strokes = pageStrokes,
+                selectedStrokeIndices = emptySet(),
+                mathBlocks = pageMaths,
+                selectedMathBlockIds = emptySet(),
+                textBlocks = pageBlocks,
+                selectedTextBlockIds = memberIds,
+            )
+            _uiState.update { state ->
+                state.copy(
+                    selectionPageId = pageId,
+                    selectedStrokeIndices = emptySet(),
+                    selectedMathBlockIds = emptySet(),
+                    selectedTextBlockIds = memberIds,
+                    selectionBoundsLocal = unionBounds,
+                    selectedBlock = null,
+                    pasteAnchorPageId = null,
+                    pasteAnchorLocal = null,
+                )
+            }
+            return
+        }
+
         _uiState.update { state ->
             state.copy(
                 selectionPageId = null,
                 selectedStrokeIndices = emptySet(),
+                selectedMathBlockIds = emptySet(),
+                selectedTextBlockIds = emptySet(),
                 selectionBoundsLocal = null,
                 pasteAnchorPageId = null,
                 pasteAnchorLocal = null,
@@ -3270,6 +3375,42 @@ class EditorViewModel(
                 ),
             )
         }
+    }
+
+    fun ungroupSelectedTextBlocks() {
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        val selectedIds = state.selectedTextBlockIds
+        if (selectedIds.isEmpty()) return
+        val history = getOrCreateHistory(pageId)
+        val current = history.currentState
+        val ungrouped = TextBlockGroupManager.ungroupBlocks(current.textBlocks, selectedIds)
+        if (ungrouped === current.textBlocks) return
+        val updated = history.commit(current.copy(textBlocks = ungrouped))
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
+        _uiState.update { it.copy(statusMessage = "已取消群組，可單獨選取各字詞") }
+    }
+
+    fun recolorSelectedTextBlocks(colorArgb: Int) {
+        val state = _uiState.value
+        val pageId = state.selectionPageId ?: return
+        val selectedIds = state.selectedTextBlockIds
+        if (selectedIds.isEmpty()) return
+        val opaque = InkColorPalette.toOpaqueArgb(colorArgb)
+        val history = getOrCreateHistory(pageId)
+        val current = history.currentState
+        var changed = false
+        val updatedBlocks = current.textBlocks.map { block ->
+            if (block.id in selectedIds && (block.color != opaque || block.colorSpans.isNotEmpty())) {
+                changed = true
+                block.copy(color = opaque, colorSpans = emptyList())
+            } else {
+                block
+            }
+        }
+        if (!changed) return
+        val updated = history.commit(current.copy(textBlocks = updatedBlocks))
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
     }
 
     fun clearSelectedBlock() {
@@ -3562,6 +3703,40 @@ class EditorViewModel(
         val updatedBlocks = current.textBlocks.map { if (it.id == ref.blockId) updatedBlock else it }
         val updated = history.commit(current.copy(textBlocks = updatedBlocks))
         applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+    }
+
+    /**
+     * Splits the currently selected multi-character/multi-word [TextBlock] in-place into
+     * individual movable units (one per CJK character, one per English word).
+     */
+    fun splitSelectedTextBlockIntoUnits() {
+        val ref = _uiState.value.selectedBlock ?: return
+        if (ref.kind != SelectedBlockKind.TEXT) return
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+        val existing = current.textBlocks.firstOrNull { it.id == ref.blockId } ?: return
+        val splitUnits = TextUnitSplitter.splitExistingBlock(
+            block = existing,
+            idProvider = { UUID.randomUUID().toString() },
+        )
+        if (splitUnits.size < 2) return
+
+        val updatedBlocks = ArrayList<TextBlock>(current.textBlocks.size + splitUnits.size)
+        for (block in current.textBlocks) {
+            if (block.id == ref.blockId) {
+                updatedBlocks.addAll(splitUnits)
+            } else {
+                updatedBlocks.add(block)
+            }
+        }
+        val updated = history.commit(current.copy(textBlocks = updatedBlocks))
+        applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+        _uiState.update {
+            it.copy(
+                selectedBlock = null,
+                statusMessage = "已拆分為 ${splitUnits.size} 個可獨立移動的字詞",
+            )
+        }
     }
 
     private fun pasteClipboardBlock(

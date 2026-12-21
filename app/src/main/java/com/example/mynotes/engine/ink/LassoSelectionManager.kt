@@ -161,6 +161,8 @@ object LassoSelectionManager {
 
     /**
      * Returns the IDs of [textBlocks] touched or enclosed by the closed [polygon] in page-local coordinates.
+     * Insets each block's visual horizontal/vertical padding so tightly packed individual CJK characters
+     * and English words do not accidentally select their immediate neighbors.
      */
     fun findSelectedTextBlockIds(
         textBlocks: List<TextBlock>,
@@ -169,11 +171,15 @@ object LassoSelectionManager {
         if (textBlocks.isEmpty() || polygon.size < 3) return emptySet()
         val selected = LinkedHashSet<String>()
         for (block in textBlocks) {
+            val w = block.width.coerceAtLeast(1f)
+            val h = block.height.coerceAtLeast(1f)
+            val insetH = min(8f, w * 0.28f)
+            val insetV = min(4f, h * 0.22f)
             val bounds = WorldBounds(
-                left = block.x,
-                top = block.y,
-                right = block.x + block.width.coerceAtLeast(1f),
-                bottom = block.y + block.height.coerceAtLeast(1f),
+                left = block.x + insetH,
+                top = block.y + insetV,
+                right = (block.x + w - insetH).coerceAtLeast(block.x + insetH + 1f),
+                bottom = (block.y + h - insetV).coerceAtLeast(block.y + insetV + 1f),
             )
             if (isBoundsInLasso(bounds, polygon)) {
                 selected.add(block.id)

@@ -53,26 +53,53 @@ class InlineTextEditorLogicTest {
     }
 
     @Test
-    fun resolveCommit_newDraftCreatesTextBlockWithMeasuredSize() {
+    fun resolveCommit_newDraftCreatesSplitTextBlocksWithMeasuredSize() {
         val editor = InlineTextEditorState(
             pageId = "p1",
             existingBlockId = null,
             localX = 120f,
             localY = 180f,
-            draftText = "  你好世界 Hello  ",
+            draftText = "  你好 Hello  ",
             fontSize = 44f,
             colorArgb = 0x1565C0, // RGB without alpha -> should become opaque
         )
-        val result = InlineTextEditorLogic.resolveCommit(editor, existing = null) { "created-1" }
+        var counter = 0
+        val result = InlineTextEditorLogic.resolveCommit(editor, existing = null) { "created-${counter++}" }
         assertTrue(result is InlineTextCommitResult.Create)
-        val created = (result as InlineTextCommitResult.Create).block
-        assertEquals("created-1", created.id)
-        assertEquals("p1", created.pageId)
-        assertEquals("你好世界 Hello", created.text)
-        assertEquals(44f, created.fontSize, 0.01f)
-        assertEquals(0xFF1565C0.toInt(), created.color)
-        assertTrue(created.width > 64f)
-        assertTrue(created.height > 32f)
+        val created = (result as InlineTextCommitResult.Create).blocks
+        assertEquals(listOf("你", "好", "Hello"), created.map { it.text })
+        assertEquals("created-0", created[0].id)
+        assertEquals("p1", created[0].pageId)
+        assertEquals(44f, created[0].fontSize, 0.01f)
+        assertEquals(0xFF1565C0.toInt(), created[0].color)
+        assertTrue(created[0].width > 24f)
+        assertTrue(created[0].height > 32f)
+    }
+
+    @Test
+    fun resolveCommit_editingSingleBlockIntoMultipleUnitsReturnsReplace() {
+        val existing = TextBlock(
+            id = "b1",
+            pageId = "p1",
+            text = "水",
+            x = 100f,
+            y = 100f,
+            width = 58f,
+            height = 58f,
+        )
+        val editor = InlineTextEditorState(
+            pageId = "p1",
+            existingBlockId = "b1",
+            localX = 100f,
+            localY = 100f,
+            draftText = "水晶",
+        )
+        var counter = 0
+        val result = InlineTextEditorLogic.resolveCommit(editor, existing = existing) { "r${counter++}" }
+        assertTrue(result is InlineTextCommitResult.Replace)
+        val replaced = result as InlineTextCommitResult.Replace
+        assertEquals("b1", replaced.oldBlockId)
+        assertEquals(listOf("水", "晶"), replaced.blocks.map { it.text })
     }
 
     @Test
@@ -154,12 +181,18 @@ class InlineTextEditorLogicTest {
     }
 
     @Test
-    fun hitTestTextBlock_returnsTopmostMatchingBlockOrNull() {
-        val bottom = TextBlock("b1", "p1", "底層", x = 100f, y = 100f, width = 200f, height = 80f)
-        val top = TextBlock("b2", "p1", "頂層", x = 150f, y = 120f, width = 200f, height = 80f)
-        val hit = InlineTextEditorLogic.hitTestTextBlock(listOf(bottom, top), WorldPoint(180f, 140f))
-        assertNotNull(hit)
-        assertEquals("b2", hit!!.id)
+    fun hitTestTextBlock_returnsClosestInnerMatchingBlockOrNull() {
+        val bottom = TextBlock("b1", "p1", "底", x = 100f, y = 100f, width = 58f, height = 58f)
+        val top = TextBlock("b2", "p1", "頂", x = 142f, y = 100f, width = 58f, height = 58f)
+        // Inside first character's center
+        val hitFirst = InlineTextEditorLogic.hitTestTextBlock(listOf(bottom, top), WorldPoint(124f, 129f))
+        assertNotNull(hitFirst)
+        assertEquals("b1", hitFirst!!.id)
+
+        // Inside second character's center
+        val hitSecond = InlineTextEditorLogic.hitTestTextBlock(listOf(bottom, top), WorldPoint(171f, 129f))
+        assertNotNull(hitSecond)
+        assertEquals("b2", hitSecond!!.id)
 
         val miss = InlineTextEditorLogic.hitTestTextBlock(listOf(bottom, top), WorldPoint(20f, 20f))
         assertNull(miss)

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -80,6 +81,8 @@ fun BlockFloatingActionBar(
     colorArgb: Int? = null,
     paletteColors: List<Int> = emptyList(),
     onSelectColor: ((Int) -> Unit)? = null,
+    canSplitText: Boolean = false,
+    onSplitText: (() -> Unit)? = null,
     onCut: () -> Unit,
     onCopy: () -> Unit,
     onPaste: () -> Unit,
@@ -171,6 +174,21 @@ fun BlockFloatingActionBar(
                     tooltipLabel = if (kind == SelectedBlockKind.TEXT) "文字顏色" else "公式顏色",
                     onSelectColor = onSelectColor,
                 )
+            }
+
+            if (canSplitText && onSplitText != null) {
+                ToolbarHoverTooltip(label = "拆分字詞", showAbove = true) {
+                    IconButton(
+                        onClick = onSplitText,
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CallSplit,
+                            contentDescription = "拆分字詞",
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
             }
 
             BlockBarDivider()

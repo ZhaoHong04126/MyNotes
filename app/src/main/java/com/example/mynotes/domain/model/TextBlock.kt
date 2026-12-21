@@ -25,4 +25,5 @@ data class TextBlock(
     val fontSize: Float = 42f,
     val color: Int = 0xFF1C1F26.toInt(),
     val colorSpans: List<ColoredTextSpan> = emptyList(),
+    val groupId: String? = null,
 )

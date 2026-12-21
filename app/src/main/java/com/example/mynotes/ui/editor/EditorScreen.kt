@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Functions
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.AlertDialog
@@ -675,6 +676,10 @@ fun EditorScreen(
                             } else {
                                 null
                             },
+                            canSplitText = activeBlockRef.kind == SelectedBlockKind.TEXT &&
+                                activeTextBlock != null &&
+                                TextUnitSplitter.canSplit(activeTextBlock.text),
+                            onSplitText = viewModel::splitSelectedTextBlockIntoUnits,
                             onCut = {
                                 val copied = viewModel.cutSelectedBlock()
                                 if (copied != null) {
@@ -808,6 +813,10 @@ fun EditorScreen(
                         val singleBlockInLasso = uiState.singleLassoSelectedBlockRef
                         LassoActionBar(
                             hasSelectedStrokes = uiState.hasSelectedStrokes,
+                            isTextOnlySelection = uiState.isTextOnlySelection,
+                            hasGroupedTextSelection = uiState.hasGroupedTextSelection,
+                            textSelectionColorArgb = uiState.selectedTextBlocksPrimaryColorArgb,
+                            textPaletteColors = uiState.penColors,
                             singleSelectedBlockKind = singleBlockInLasso?.kind,
                             isRecognizingMath = uiState.isRecognizingMath,
                             isRecognizingText = uiState.isRecognizingText,
@@ -856,6 +865,8 @@ fun EditorScreen(
                             onConvertToMath = viewModel::convertSelectedStrokesToMath,
                             onConvertToText = { viewModel.convertSelectedStrokesToText() },
                             onConvertToMixed = viewModel::convertSelectedStrokesToMixed,
+                            onRecolorTextBlocks = viewModel::recolorSelectedTextBlocks,
+                            onUngroupTextBlocks = viewModel::ungroupSelectedTextBlocks,
                             onDelete = viewModel::deleteSelectedStrokes,
                             modifier = Modifier
                                 .offset {
@@ -1962,6 +1973,10 @@ private fun EditorWritingToolbarRow(
 @Composable
 private fun LassoActionBar(
     hasSelectedStrokes: Boolean,
+    isTextOnlySelection: Boolean,
+    hasGroupedTextSelection: Boolean,
+    textSelectionColorArgb: Int,
+    textPaletteColors: List<Int>,
     singleSelectedBlockKind: SelectedBlockKind?,
     isRecognizingMath: Boolean,
     isRecognizingText: Boolean,
@@ -1984,6 +1999,8 @@ private fun LassoActionBar(
     onConvertToMath: () -> Unit,
     onConvertToText: () -> Unit,
     onConvertToMixed: () -> Unit,
+    onRecolorTextBlocks: (Int) -> Unit,
+    onUngroupTextBlocks: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2262,6 +2279,51 @@ private fun LassoActionBar(
                                     MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                                 },
                                 maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            } else if (isTextOnlySelection) {
+                ToolbarDivider()
+                if (singleSelectedBlockKind == SelectedBlockKind.TEXT) {
+                    ToolbarHoverTooltip(
+                        label = "編輯文字",
+                        showAbove = true,
+                    ) {
+                        IconButton(
+                            onClick = onEditSingleBlock,
+                            modifier = Modifier.size(38.dp),
+                            colors = IconButtonDefaults.iconButtonColors(
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "編輯文字",
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+                BlockColorPickerButton(
+                    currentColorArgb = textSelectionColorArgb,
+                    paletteColors = textPaletteColors,
+                    tooltipLabel = "文字顏色",
+                    onSelectColor = onRecolorTextBlocks,
+                )
+                if (hasGroupedTextSelection) {
+                    ToolbarHoverTooltip(
+                        label = "取消群組",
+                        showAbove = true,
+                    ) {
+                        IconButton(
+                            onClick = onUngroupTextBlocks,
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LinkOff,
+                                contentDescription = "取消群組",
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                     }

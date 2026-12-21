@@ -106,6 +106,9 @@ internal object TextBlockJsonCodec {
                 }
                 sb.append(']')
             }
+            if (!block.groupId.isNullOrEmpty()) {
+                sb.append(",\"groupId\":\"").append(escapeJson(block.groupId)).append('"')
+            }
             sb.append('}')
         }
         sb.append("]}")
@@ -134,6 +137,7 @@ internal object TextBlockJsonCodec {
                 val spanColor = (spanObj["c"] as? Number)?.toInt() ?: return@mapNotNull null
                 if (end > start) ColoredTextSpan(start, end, spanColor) else null
             }.orEmpty()
+            val groupId = (obj["groupId"] as? String)?.takeIf { it.isNotEmpty() }
             TextBlock(
                 id = id,
                 pageId = pageId,
@@ -145,6 +149,7 @@ internal object TextBlockJsonCodec {
                 fontSize = fontSize,
                 color = color,
                 colorSpans = colorSpans,
+                groupId = groupId,
             )
         }
     }

@@ -252,6 +252,25 @@ data class EditorUiState(
     val hasSelectedStrokes: Boolean
         get() = selectedStrokeIndices.isNotEmpty()
 
+    val isTextOnlySelection: Boolean
+        get() = hasSelection &&
+            selectedStrokeIndices.isEmpty() &&
+            selectedMathBlockIds.isEmpty() &&
+            selectedTextBlockIds.isNotEmpty()
+
+    val hasGroupedTextSelection: Boolean
+        get() {
+            val pageId = selectionPageId ?: return false
+            if (selectedTextBlockIds.size < 2) return false
+            return TextBlockGroupManager.hasGroupedSelection(
+                textBlocksByPageId[pageId].orEmpty(),
+                selectedTextBlockIds,
+            )
+        }
+
+    val selectedTextBlocksPrimaryColorArgb: Int
+        get() = selectedTextBlocksInLasso.firstOrNull()?.color ?: selectedPenColorArgb
+
     val selectedMathBlocksInLasso: List<MathBlock>
         get() {
             val pageId = selectionPageId ?: return emptyList()
