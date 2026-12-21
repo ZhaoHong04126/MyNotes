@@ -4,6 +4,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.ColoredTextSpan
+import com.example.mynotes.domain.model.ElementAsset
+import com.example.mynotes.domain.model.ElementBlock
+import com.example.mynotes.domain.model.ElementCollection
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
@@ -41,6 +44,7 @@ data class PageContentSnapshot(
     val strokes: List<Stroke> = emptyList(),
     val mathBlocks: List<MathBlock> = emptyList(),
     val textBlocks: List<TextBlock> = emptyList(),
+    val elementBlocks: List<ElementBlock> = emptyList(),
 )
 
 /**
@@ -130,6 +134,15 @@ data class SelectedBlockRef(
 )
 
 /**
+ * Identifies a tapped/selected [ElementBlock] currently showing its dashed frame, corner resize
+ * handles, and floating action pill (**刪除**, **複製**, **縮放**).
+ */
+data class SelectedElementRef(
+    val pageId: String,
+    val blockId: String,
+)
+
+/**
  * Active direct on-canvas text editor session for either creating a brand-new [TextBlock]
  * (`existingBlockId == null`) or editing an existing one inline (`existingBlockId != null`).
  */
@@ -161,6 +174,10 @@ data class EditorUiState(
     val strokesByPageId: Map<String, List<Stroke>> = emptyMap(),
     val mathBlocksByPageId: Map<String, List<MathBlock>> = emptyMap(),
     val textBlocksByPageId: Map<String, List<TextBlock>> = emptyMap(),
+    val elementBlocksByPageId: Map<String, List<ElementBlock>> = emptyMap(),
+    val recentElementAssets: List<ElementAsset> = emptyList(),
+    val customElementAssets: List<ElementAsset> = emptyList(),
+    val elementCollections: List<ElementCollection> = emptyList(),
     val thumbnailRevisions: Map<String, Long> = emptyMap(),
     val isLoadingInitialPages: Boolean = true,
     val saveStatus: SaveStatus = SaveStatus.SAVED,
@@ -184,6 +201,7 @@ data class EditorUiState(
     val selectedTextBlockIds: Set<String> = emptySet(),
     val selectionBoundsLocal: WorldBounds? = null,
     val selectedBlock: SelectedBlockRef? = null,
+    val selectedElement: SelectedElementRef? = null,
     val activeTextEditor: InlineTextEditorState? = null,
     val textFontSize: Float = DEFAULT_TEXT_FONT_SIZE,
     val hasClipboardStrokes: Boolean = StrokeClipboardStore.hasAnyContent,
@@ -321,6 +339,12 @@ data class EditorUiState(
     val hasSelectedBlock: Boolean
         get() = selectedMathBlock != null || selectedTextBlock != null
 
+    val selectedElementBlock: ElementBlock?
+        get() {
+            val ref = selectedElement ?: return null
+            return elementBlocksByPageId[ref.pageId]?.firstOrNull { it.id == ref.blockId }
+        }
+
     val isInlineTextEditing: Boolean
         get() = activeTextEditor != null
 
@@ -370,7 +394,8 @@ data class EditorUiState(
             if (id.isEmpty()) return false
             return !strokesByPageId[id].isNullOrEmpty() ||
                 !mathBlocksByPageId[id].isNullOrEmpty() ||
-                !textBlocksByPageId[id].isNullOrEmpty()
+                !textBlocksByPageId[id].isNullOrEmpty() ||
+                !elementBlocksByPageId[id].isNullOrEmpty()
         }
 
     /**

@@ -51,6 +51,13 @@ class FinishedStrokesView(context: Context) : View(context) {
     private var selectionDragOffsetLocalY: Float = 0f
     private var selectionResizePreview: ResizePreviewTransform? = null
 
+    // Attached ink transform state while dragging/resizing a selected ElementBlock (sticky note / diagram)
+    private var movingElementPageId: String? = null
+    private var movingElementStrokeIndices: Set<Int> = emptySet()
+    private var movingElementDragOffsetLocalX: Float = 0f
+    private var movingElementDragOffsetLocalY: Float = 0f
+    private var movingElementResizePreview: ResizePreviewTransform? = null
+
     private val lassoPath = Path()
     private val selectionRectF = RectF()
     private val tempPoint = FloatArray(2)
@@ -140,6 +147,28 @@ class FinishedStrokesView(context: Context) : View(context) {
         }
     }
 
+    fun updateMovingElementTransform(
+        pageId: String?,
+        strokeIndices: Set<Int>,
+        dragOffsetLocalX: Float,
+        dragOffsetLocalY: Float,
+        resizePreview: ResizePreviewTransform?,
+    ) {
+        if (movingElementPageId != pageId ||
+            movingElementStrokeIndices != strokeIndices ||
+            movingElementDragOffsetLocalX != dragOffsetLocalX ||
+            movingElementDragOffsetLocalY != dragOffsetLocalY ||
+            movingElementResizePreview != resizePreview
+        ) {
+            movingElementPageId = pageId
+            movingElementStrokeIndices = strokeIndices
+            movingElementDragOffsetLocalX = dragOffsetLocalX
+            movingElementDragOffsetLocalY = dragOffsetLocalY
+            movingElementResizePreview = resizePreview
+            invalidate()
+        }
+    }
+
     fun updateEraserCursor(visible: Boolean, viewX: Float = 0f, viewY: Float = 0f, radiusViewPx: Float = 18f) {
         showEraserCursor = visible
         eraserCursorX = viewX
@@ -180,11 +209,17 @@ class FinishedStrokesView(context: Context) : View(context) {
             val activeResize = if (isSelectedPage) selectionResizePreview else null
             val hasSelectionTransform = hasSelectionDrag || activeResize != null
 
+            val isMovingElementPage = page.id == movingElementPageId && movingElementStrokeIndices.isNotEmpty()
+            val hasElementDrag = movingElementDragOffsetLocalX != 0f || movingElementDragOffsetLocalY != 0f
+            val activeElementResize = if (isMovingElementPage) movingElementResizePreview else null
+            val hasElementTransform = isMovingElementPage && (hasElementDrag || activeElementResize != null)
+
             // Draw non-dragged strokes strictly clipped to this page sheet's world bounds
             canvas.withMatrix(pageToViewMatrix) {
                 clipRect(0f, 0f, DocumentLayout.PAGE_WIDTH_WORLD, DocumentLayout.PAGE_HEIGHT_WORLD)
                 for (index in pageStrokes.indices) {
                     if (isSelectedPage && hasSelectionTransform && index in selectedStrokeIndices) continue
+                    if (hasElementTransform && index in movingElementStrokeIndices) continue
                     strokeRenderer.draw(this, pageStrokes[index], pageToViewMatrix)
                 }
                 if (pendingPageId == page.id) {
@@ -225,6 +260,38 @@ class FinishedStrokesView(context: Context) : View(context) {
                         translate(selectionDragOffsetLocalX, selectionDragOffsetLocalY)
                     }
                     for (index in selectedStrokeIndices) {
+                        val stroke = pageStrokes.getOrNull(index) ?: continue
+                        strokeRenderer.draw(this, stroke, translatedMatrix)
+                    }
+                }
+            }
+
+            // Draw strokes attached to a moving/resizing sticky note or math diagram in lockstep
+            if (hasElementTransform) {
+                translatedMatrix.set(pageToViewMatrix)
+                if (activeElementResize != null) {
+                    translatedMatrix.preScale(
+                        activeElementResize.scale,
+                        activeElementResize.scale,
+                        activeElementResize.anchorX,
+                        activeElementResize.anchorY,
+                    )
+                } else {
+                    translatedMatrix.preTranslate(movingElementDragOffsetLocalX, movingElementDragOffsetLocalY)
+                }
+                canvas.withMatrix(pageToViewMatrix) {
+                    clipRect(0f, 0f, DocumentLayout.PAGE_WIDTH_WORLD, DocumentLayout.PAGE_HEIGHT_WORLD)
+                    if (activeElementResize != null) {
+                        scale(
+                            activeElementResize.scale,
+                            activeElementResize.scale,
+                            activeElementResize.anchorX,
+                            activeElementResize.anchorY,
+                        )
+                    } else {
+                        translate(movingElementDragOffsetLocalX, movingElementDragOffsetLocalY)
+                    }
+                    for (index in movingElementStrokeIndices) {
                         val stroke = pageStrokes.getOrNull(index) ?: continue
                         strokeRenderer.draw(this, stroke, translatedMatrix)
                     }

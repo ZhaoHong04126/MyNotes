@@ -4,6 +4,7 @@ import androidx.ink.strokes.Stroke
 import androidx.room.withTransaction
 import com.example.mynotes.data.local.AppDatabase
 import com.example.mynotes.data.local.BookmarkedPageRow
+import com.example.mynotes.data.local.ElementBlockFileStore
 import com.example.mynotes.data.local.FolderEntity
 import com.example.mynotes.data.local.FolderWithNotebookCount
 import com.example.mynotes.data.local.MathBlockFileStore
@@ -14,6 +15,7 @@ import com.example.mynotes.data.local.PageEntity
 import com.example.mynotes.data.local.StrokeFileStore
 import com.example.mynotes.data.local.TextBlockFileStore
 import com.example.mynotes.domain.model.BookmarkedPageSummary
+import com.example.mynotes.domain.model.ElementBlock
 import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
@@ -33,6 +35,7 @@ class NotebookRepositoryImpl(
     private val strokeFileStore: StrokeFileStore,
     private val mathBlockFileStore: MathBlockFileStore,
     private val textBlockFileStore: TextBlockFileStore,
+    private val elementBlockFileStore: ElementBlockFileStore,
 ) : NotebookRepository {
 
     private val folderDao = database.folderDao()
@@ -163,6 +166,7 @@ class NotebookRepositoryImpl(
             strokeFileStore.deleteStrokes(page.strokeFilePath)
             mathBlockFileStore.deleteMathBlocks(page.id)
             textBlockFileStore.deleteTextBlocks(page.id)
+            elementBlockFileStore.deleteElementBlocks(page.id)
         }
     }
 
@@ -298,6 +302,7 @@ class NotebookRepositoryImpl(
             strokeFileStore.deleteStrokes(target.strokeFilePath)
             mathBlockFileStore.deleteMathBlocks(target.id)
             textBlockFileStore.deleteTextBlocks(target.id)
+            elementBlockFileStore.deleteElementBlocks(target.id)
         }
     }
 
@@ -351,15 +356,20 @@ class NotebookRepositoryImpl(
     override suspend fun loadPageTextBlocks(page: NotePage): List<TextBlock> =
         textBlockFileStore.loadTextBlocks(page.id)
 
+    override suspend fun loadPageElementBlocks(page: NotePage): List<ElementBlock> =
+        elementBlockFileStore.loadElementBlocks(page.id)
+
     override suspend fun savePageContent(
         page: NotePage,
         strokes: List<Stroke>,
         mathBlocks: List<MathBlock>,
         textBlocks: List<TextBlock>,
+        elementBlocks: List<ElementBlock>,
     ) {
         strokeFileStore.saveStrokes(page.strokeFilePath, strokes)
         mathBlockFileStore.saveMathBlocks(page.id, mathBlocks)
         textBlockFileStore.saveTextBlocks(page.id, textBlocks)
+        elementBlockFileStore.saveElementBlocks(page.id, elementBlocks)
         val now = System.currentTimeMillis()
         database.withTransaction {
             pageDao.touchUpdatedAt(page.id, now)

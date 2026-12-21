@@ -1,15 +1,20 @@
 package com.example.mynotes.ui.home
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.mynotes.data.local.ElementLibraryStorage
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
 import com.example.mynotes.domain.model.BookmarkedPageSummary
+import com.example.mynotes.domain.model.ElementAsset
+import com.example.mynotes.domain.model.ElementCollection
 import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.Notebook
 import com.example.mynotes.domain.model.PageTemplate
+import com.example.mynotes.engine.elements.BuiltinElementPresets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +55,7 @@ sealed interface HomeNavDestination {
     data object AllNotebooks : HomeNavDestination
     data object Favorites : HomeNavDestination
     data object BookmarkedPages : HomeNavDestination
+    data object ElementsLibrary : HomeNavDestination
     data class FolderView(val folderId: String) : HomeNavDestination
     data object Trash : HomeNavDestination
 }
@@ -83,6 +89,9 @@ data class HomeUiState(
     val folderBreadcrumbs: List<Folder> = emptyList(),
     val displayedNotebooks: List<Notebook> = emptyList(),
     val bookmarkedPages: List<BookmarkedPageSummary> = emptyList(),
+    val customElements: List<ElementAsset> = emptyList(),
+    val elementCollections: List<ElementCollection> = emptyList(),
+    val totalElementCount: Int = BuiltinElementPresets.all.size,
     val thumbnailRevisions: Map<String, Long> = emptyMap(),
     val allActiveCount: Int = 0,
     val favoriteCount: Int = 0,
@@ -112,19 +121,40 @@ private data class HomeFilterControls(
 class HomeViewModel(
     private val repository: NotebookRepository,
     private val thumbnailManager: NotebookThumbnailManager,
+    private val elementLibraryStorage: ElementLibraryStorage? = null,
 ) : ViewModel() {
 
     private val controls = MutableStateFlow(HomeFilterControls())
     @Volatile
     private var latestTrashedIds: List<String> = emptyList()
 
+    init {
+        if (elementLibraryStorage != null) {
+            viewModelScope.launch {
+                elementLibraryStorage.ensureLoaded()
+            }
+        }
+    }
+
+    private val customElementsFlow: StateFlow<List<ElementAsset>> =
+        elementLibraryStorage?.customAssets ?: MutableStateFlow(emptyList())
+
+    private val customCollectionsFlow: StateFlow<List<ElementCollection>> =
+        elementLibraryStorage?.customCollections ?: MutableStateFlow(emptyList())
+
+    private val elementStateFlow = combine(
+        customElementsFlow,
+        customCollectionsFlow,
+        ::Pair,
+    )
+
     val uiState: StateFlow<HomeUiState> = combine(
         repository.observeNotebooks(),
         repository.observeFolders(),
         repository.observeBookmarkedPages(),
-        controls,
-        thumbnailManager.thumbnailRevisions,
-    ) { allNotebooks, folders, allBookmarkedPages, filter, thumbRevisions ->
+        combine(controls, thumbnailManager.thumbnailRevisions, elementStateFlow, ::Triple),
+    ) { allNotebooks, folders, allBookmarkedPages, (filter, thumbRevisions, elementsPair) ->
+        val (customElements, elementCollections) = elementsPair
         val foldersById = folders.associateBy { it.id }
         val validDestination = when (val dest = filter.destination) {
             is HomeNavDestination.FolderView -> {
@@ -242,7 +272,8 @@ class HomeViewModel(
             HomeNavDestination.Favorites -> favoriteNotebooks
             is HomeNavDestination.FolderView -> activeNotebooks.filter { it.folderId == validDestination.folderId }
             HomeNavDestination.Trash -> trashedNotebooks
-            HomeNavDestination.BookmarkedPages -> emptyList()
+            HomeNavDestination.BookmarkedPages,
+            HomeNavDestination.ElementsLibrary -> emptyList()
         }
 
         val searchedNotebooks = if (query.isEmpty()) {
@@ -284,6 +315,9 @@ class HomeViewModel(
             folderBreadcrumbs = breadcrumbs,
             displayedNotebooks = sortedNotebooks,
             bookmarkedPages = sortedBookmarkedPages,
+            customElements = customElements,
+            elementCollections = elementCollections,
+            totalElementCount = BuiltinElementPresets.all.size + customElements.size,
             thumbnailRevisions = thumbRevisions,
             allActiveCount = activeNotebooks.size,
             favoriteCount = favoriteNotebooks.size,
@@ -486,10 +520,71 @@ class HomeViewModel(
         return chain.asReversed()
     }
 
+    // --- Elements Library Management ---
+
+    fun getCachedElementBitmap(filePath: String?): Bitmap? =
+        elementLibraryStorage?.getCachedBitmap(filePath)
+
+    suspend fun loadElementBitmap(filePath: String?): Bitmap? =
+        elementLibraryStorage?.loadBitmap(filePath)
+
+    fun importElementImage(
+        uri: Uri,
+        collectionId: String = ElementAsset.COLLECTION_CUSTOM,
+    ) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            store.importImageFromUri(uri, collectionId = collectionId)
+        }
+    }
+
+    fun createElementCollection(name: String, parentId: String? = null) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            store.createCollection(name, parentId = parentId)
+        }
+    }
+
+    fun renameElementCollection(collectionId: String, newName: String) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            store.renameCollection(collectionId, newName)
+        }
+    }
+
+    fun deleteElementCollection(collectionId: String) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            store.deleteCollection(collectionId)
+        }
+    }
+
+    fun moveElementToCollection(assetId: String, targetCollectionId: String) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            store.moveAssetToCollection(assetId, targetCollectionId)
+        }
+    }
+
+    fun renameCustomElement(assetId: String, newName: String) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            store.renameCustomAsset(assetId, newName)
+        }
+    }
+
+    fun deleteCustomElement(assetId: String) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            store.deleteCustomAsset(assetId)
+        }
+    }
+
     companion object {
         fun provideFactory(
             repository: NotebookRepository,
             thumbnailManager: NotebookThumbnailManager,
+            elementLibraryStorage: ElementLibraryStorage? = null,
         ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -497,6 +592,7 @@ class HomeViewModel(
                     HomeViewModel(
                         repository = repository,
                         thumbnailManager = thumbnailManager,
+                        elementLibraryStorage = elementLibraryStorage,
                     ) as T
             }
     }

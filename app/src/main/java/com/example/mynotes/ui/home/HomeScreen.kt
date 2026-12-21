@@ -1,6 +1,9 @@
 package com.example.mynotes.ui.home
 
 import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -44,10 +47,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Interests
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkRemove
@@ -110,6 +115,7 @@ import com.example.mynotes.domain.model.BookmarkedPageSummary
 import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.Notebook
 import com.example.mynotes.domain.model.PageTemplate
+import com.example.mynotes.engine.elements.BuiltinElementPresets
 import com.example.mynotes.ui.components.PageTemplatePickerDialog
 import com.example.mynotes.ui.components.PageTemplatePreviewStrip
 import java.text.SimpleDateFormat
@@ -142,6 +148,23 @@ fun HomeScreen(
     var createSubfolderParent by remember { mutableStateOf<Folder?>(null) }
     var editFolderTarget by remember { mutableStateOf<Folder?>(null) }
     var deleteFolderTarget by remember { mutableStateOf<Folder?>(null) }
+    var activeElementCollectionId by remember { mutableStateOf("__all__") }
+
+    val elementPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            val targetCol = if (
+                activeElementCollectionId == "__all__" ||
+                activeElementCollectionId == com.example.mynotes.domain.model.ElementAsset.COLLECTION_SYSTEM
+            ) {
+                com.example.mynotes.domain.model.ElementAsset.COLLECTION_CUSTOM
+            } else {
+                activeElementCollectionId
+            }
+            viewModel.importElementImage(uri, collectionId = targetCol)
+        }
+    }
 
     Row(
         modifier = modifier
@@ -179,7 +202,8 @@ fun HomeScreen(
 
         // Right-Hand Main Content Area
         val showNewNotebookAction = uiState.selectedDestination !is HomeNavDestination.Trash &&
-            uiState.selectedDestination !is HomeNavDestination.BookmarkedPages
+            uiState.selectedDestination !is HomeNavDestination.BookmarkedPages &&
+            uiState.selectedDestination !is HomeNavDestination.ElementsLibrary
 
         Scaffold(
             modifier = Modifier
@@ -202,6 +226,11 @@ fun HomeScreen(
                             showCreateFolderDialog = true
                         }
                     },
+                    onImportElementClick = {
+                        elementPhotoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
                     onRequestEmptyTrash = { showEmptyTrashConfirm = true },
                 )
             },
@@ -218,6 +247,33 @@ fun HomeScreen(
                         onRemoveBookmark = { page ->
                             viewModel.removePageBookmark(page.pageId)
                         },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    )
+                }
+
+                HomeNavDestination.ElementsLibrary -> {
+                    HomeElementsLibraryContent(
+                        customElements = uiState.customElements,
+                        elementCollections = uiState.elementCollections,
+                        searchQuery = uiState.searchQuery,
+                        activeCollectionId = activeElementCollectionId,
+                        onActiveCollectionChange = { activeElementCollectionId = it },
+                        onClearSearch = { viewModel.updateSearchQuery("") },
+                        onImportImageClick = {
+                            elementPhotoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        onCreateCollection = viewModel::createElementCollection,
+                        onRenameCollection = viewModel::renameElementCollection,
+                        onDeleteCollection = viewModel::deleteElementCollection,
+                        onMoveAssetToCollection = viewModel::moveElementToCollection,
+                        onRenameCustomAsset = viewModel::renameCustomElement,
+                        onDeleteCustomAsset = viewModel::deleteCustomElement,
+                        loadBitmap = viewModel::loadElementBitmap,
+                        getCachedBitmap = viewModel::getCachedElementBitmap,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding),
@@ -634,6 +690,15 @@ private fun HomeNavigationSidebar(
                         onClick = { onSelectDestination(HomeNavDestination.BookmarkedPages) },
                     )
                 }
+                item(key = "nav_elements_library") {
+                    SidebarNavItem(
+                        label = "素材庫",
+                        icon = Icons.Outlined.Interests,
+                        badgeCount = uiState.totalElementCount,
+                        selected = uiState.selectedDestination is HomeNavDestination.ElementsLibrary,
+                        onClick = { onSelectDestination(HomeNavDestination.ElementsLibrary) },
+                    )
+                }
 
                 item(key = "divider_folders") {
                     HorizontalDivider(
@@ -980,6 +1045,7 @@ private fun HomeTopSearchSortBar(
     onSelectSortOrder: (NotebookSortOrder) -> Unit,
     onCreateNotebookClick: () -> Unit,
     onCreateSubfolderClick: () -> Unit,
+    onImportElementClick: () -> Unit,
     onRequestEmptyTrash: () -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -988,12 +1054,14 @@ private fun HomeTopSearchSortBar(
         HomeNavDestination.AllNotebooks -> "所有筆記"
         HomeNavDestination.Favorites -> "已加星號"
         HomeNavDestination.BookmarkedPages -> "已標記書籤頁面"
+        HomeNavDestination.ElementsLibrary -> "素材庫"
         is HomeNavDestination.FolderView -> uiState.activeFolder?.name ?: "資料夾"
         HomeNavDestination.Trash -> "最近刪除"
     }
 
     val subtitleText = when (uiState.selectedDestination) {
         HomeNavDestination.BookmarkedPages -> "${uiState.bookmarkedPages.size} 個書籤頁面"
+        HomeNavDestination.ElementsLibrary -> "${uiState.customElements.size} 個自訂 • ${BuiltinElementPresets.all.size} 個系統提供 • ${uiState.elementCollections.size} 個分類"
         HomeNavDestination.Trash -> "${uiState.displayedNotebooks.size} 本已刪除筆記本"
         else -> {
             if (uiState.displayedNotebooks.isEmpty() && uiState.searchQuery.isBlank()) {
@@ -1074,10 +1142,10 @@ private fun HomeTopSearchSortBar(
                         ) {
                             if (uiState.searchQuery.isEmpty()) {
                                 Text(
-                                    text = if (uiState.selectedDestination is HomeNavDestination.BookmarkedPages) {
-                                        "搜尋書籤頁面..."
-                                    } else {
-                                        "搜尋筆記本..."
+                                    text = when (uiState.selectedDestination) {
+                                        is HomeNavDestination.BookmarkedPages -> "搜尋書籤頁面..."
+                                        is HomeNavDestination.ElementsLibrary -> "搜尋素材..."
+                                        else -> "搜尋筆記本..."
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
@@ -1112,7 +1180,8 @@ private fun HomeTopSearchSortBar(
                     }
                 }
 
-                // Sort Order Toggle (Last Modified / Name)
+                // Sort Order Toggle (Last Modified / Name) - hidden in Elements Library
+                if (uiState.selectedDestination !is HomeNavDestination.ElementsLibrary) {
                 Box {
                     Surface(
                         onClick = { sortMenuExpanded = true },
@@ -1175,6 +1244,7 @@ private fun HomeTopSearchSortBar(
                         }
                     }
                 }
+                }
 
                 // "+ 子資料夾" compact action when viewing inside a folder
                 if (uiState.selectedDestination is HomeNavDestination.FolderView) {
@@ -1193,6 +1263,28 @@ private fun HomeTopSearchSortBar(
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "子資料夾",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                // Primary "匯入圖片" Button when viewing Elements Library
+                if (uiState.selectedDestination is HomeNavDestination.ElementsLibrary) {
+                    Button(
+                        onClick = onImportElementClick,
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "匯入圖片",
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                         )
@@ -1935,6 +2027,12 @@ private fun HomeShelfEmptyState(
         HomeNavDestination.BookmarkedPages -> Quadruple(
             Icons.Rounded.Bookmark,
             "尚無已標記書籤頁面",
+            "",
+            false,
+        )
+        HomeNavDestination.ElementsLibrary -> Quadruple(
+            Icons.Outlined.Interests,
+            "尚無自訂素材",
             "",
             false,
         )

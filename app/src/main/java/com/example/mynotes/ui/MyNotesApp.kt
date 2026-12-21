@@ -43,6 +43,7 @@ fun MyNotesApp() {
                 factory = HomeViewModel.provideFactory(
                     repository = app.notebookRepository,
                     thumbnailManager = app.thumbnailManager,
+                    elementLibraryStorage = app.elementLibraryStorage,
                 ),
             )
             HomeScreen(
@@ -74,6 +75,7 @@ fun MyNotesApp() {
                     textRecognizer = app.textRecognizer,
                     persistenceScope = app.applicationScope,
                     thumbnailManager = app.thumbnailManager,
+                    elementLibraryStorage = app.elementLibraryStorage,
                     thicknessStore = app.strokeThicknessStore,
                     colorPaletteStore = app.colorPaletteStore,
                     eraserSettingsStore = app.eraserSettingsStore,

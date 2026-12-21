@@ -2,6 +2,7 @@ package com.example.mynotes.data.local
 
 import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.BookmarkedPageSummary
+import com.example.mynotes.domain.model.ElementBlock
 import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
@@ -38,6 +39,16 @@ interface TextBlockFileStore {
     suspend fun loadTextBlocks(pageId: String): List<TextBlock>
     suspend fun saveTextBlocks(pageId: String, blocks: List<TextBlock>)
     suspend fun deleteTextBlocks(pageId: String)
+}
+
+/**
+ * Local JSON file store for per-page placed GoodNotes-style [ElementBlock] stickers/diagrams
+ * (`context.filesDir/strokes/{pageId}.elements.json`).
+ */
+interface ElementBlockFileStore {
+    suspend fun loadElementBlocks(pageId: String): List<ElementBlock>
+    suspend fun saveElementBlocks(pageId: String, blocks: List<ElementBlock>)
+    suspend fun deleteElementBlocks(pageId: String)
 }
 
 /**
@@ -87,10 +98,12 @@ interface NotebookRepository {
 
     suspend fun loadPageMathBlocks(page: NotePage): List<MathBlock>
     suspend fun loadPageTextBlocks(page: NotePage): List<TextBlock>
+    suspend fun loadPageElementBlocks(page: NotePage): List<ElementBlock> = emptyList()
     suspend fun savePageContent(
         page: NotePage,
         strokes: List<Stroke>,
         mathBlocks: List<MathBlock>,
         textBlocks: List<TextBlock> = emptyList(),
+        elementBlocks: List<ElementBlock> = emptyList(),
     )
 }

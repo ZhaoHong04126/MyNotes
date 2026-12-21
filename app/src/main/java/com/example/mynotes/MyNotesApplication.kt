@@ -2,6 +2,9 @@ package com.example.mynotes
 
 import android.app.Application
 import com.example.mynotes.data.local.AppDatabase
+import com.example.mynotes.data.local.ElementBlockFileStorage
+import com.example.mynotes.data.local.ElementBlockFileStore
+import com.example.mynotes.data.local.ElementLibraryStorage
 import com.example.mynotes.data.local.EraserSettingsStore
 import com.example.mynotes.data.local.HighlighterSettingsStore
 import com.example.mynotes.data.local.InkColorPaletteStore
@@ -60,12 +63,21 @@ class MyNotesApplication : Application() {
         TextBlockFileStorage(this)
     }
 
+    val elementBlockFileStore: ElementBlockFileStore by lazy {
+        ElementBlockFileStorage(this)
+    }
+
+    val elementLibraryStorage: ElementLibraryStorage by lazy {
+        ElementLibraryStorage(this)
+    }
+
     val notebookRepository: NotebookRepository by lazy {
         NotebookRepositoryImpl(
             database = database,
             strokeFileStore = strokeFileStore,
             mathBlockFileStore = mathBlockFileStore,
             textBlockFileStore = textBlockFileStore,
+            elementBlockFileStore = elementBlockFileStore,
         )
     }
 
@@ -84,6 +96,7 @@ class MyNotesApplication : Application() {
         NotebookThumbnailManager(
             context = this,
             backgroundScope = applicationScope,
+            elementBitmapLoader = elementLibraryStorage::loadBitmapBlockingForBackground,
         )
     }
 

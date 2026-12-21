@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.ElementBlock
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
@@ -39,6 +40,7 @@ import kotlin.math.roundToInt
 class NotebookThumbnailManager(
     context: Context,
     private val backgroundScope: CoroutineScope,
+    private val elementBitmapLoader: ((String?) -> Bitmap?)? = null,
 ) {
     private val thumbnailsDir: File = File(context.filesDir, THUMBNAILS_DIR_NAME)
 
@@ -80,6 +82,7 @@ class NotebookThumbnailManager(
         strokes: List<Stroke>,
         mathBlocks: List<MathBlock>,
         textBlocks: List<TextBlock> = emptyList(),
+        elementBlocks: List<ElementBlock> = emptyList(),
     ): Bitmap {
         val lock = lockFor(notebookId)
         return lock.withLock {
@@ -103,6 +106,8 @@ class NotebookThumbnailManager(
                         strokes = strokes,
                         mathBlocks = mathBlocks,
                         textBlocks = textBlocks,
+                        elementBlocks = elementBlocks,
+                        elementBitmapLoader = elementBitmapLoader,
                         widthPx = PREVIEW_WIDTH_PX,
                         heightPx = PREVIEW_HEIGHT_PX,
                         pdfBackground = pdfBg,
@@ -197,12 +202,14 @@ class NotebookThumbnailManager(
         val strokes = repository.loadPageStrokes(firstPage)
         val mathBlocks = repository.loadPageMathBlocks(firstPage)
         val textBlocks = repository.loadPageTextBlocks(firstPage)
+        val elementBlocks = repository.loadPageElementBlocks(firstPage)
         return generateAndSave(
             notebookId = notebookId,
             firstPage = firstPage,
             strokes = strokes,
             mathBlocks = mathBlocks,
             textBlocks = textBlocks,
+            elementBlocks = elementBlocks,
         )
     }
 

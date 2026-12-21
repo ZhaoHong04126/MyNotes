@@ -1,12 +1,14 @@
 package com.example.mynotes.ui.editor
 
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Log
 import androidx.compose.ui.geometry.Offset
 import androidx.ink.strokes.Stroke
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.mynotes.data.local.ElementLibraryStorage
 import com.example.mynotes.data.local.EraserSettingsStore
 import com.example.mynotes.data.local.HighlighterSettingsStore
 import com.example.mynotes.data.local.InMemoryEraserSettingsStore
@@ -21,7 +23,11 @@ import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
 import com.example.mynotes.data.local.PenSettingsStore
 import com.example.mynotes.data.local.StrokeThicknessStore
+import com.example.mynotes.domain.model.ElementAsset
+import com.example.mynotes.domain.model.ElementBlock
+import com.example.mynotes.domain.model.ElementCollection
 import com.example.mynotes.domain.model.MathBlock
+import com.example.mynotes.engine.elements.ElementStrokeBinder
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.RichTextMathBlock
@@ -95,6 +101,7 @@ class EditorViewModel(
     private val persistenceScope: CoroutineScope,
     private val textRecognizer: HandwrittenTextRecognizer? = null,
     private val thumbnailManager: NotebookThumbnailManager? = null,
+    private val elementLibraryStorage: ElementLibraryStorage? = null,
     private val thicknessStore: StrokeThicknessStore = InMemoryStrokeThicknessStore(),
     private val colorPaletteStore: InkColorPaletteStore = InMemoryInkColorPaletteStore(),
     private val eraserSettingsStore: EraserSettingsStore = InMemoryEraserSettingsStore(),
@@ -153,6 +160,31 @@ class EditorViewModel(
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
     init {
+        if (elementLibraryStorage != null) {
+            viewModelScope.launch {
+                elementLibraryStorage.ensureLoaded()
+                combine(
+                    elementLibraryStorage.customAssets,
+                    elementLibraryStorage.recentAssetIds,
+                    elementLibraryStorage.customCollections,
+                ) { custom, recentIds, collections ->
+                    Triple(
+                        custom,
+                        elementLibraryStorage.resolveRecentAssets(custom, recentIds),
+                        collections,
+                    )
+                }.collect { (custom, recents, collections) ->
+                    _uiState.update { state ->
+                        state.copy(
+                            customElementAssets = custom,
+                            recentElementAssets = recents,
+                            elementCollections = collections,
+                        )
+                    }
+                }
+            }
+        }
+
         viewModelScope.launch {
             val notebook = repository.getNotebook(notebookId)
             if (notebook != null) {
@@ -207,6 +239,7 @@ class EditorViewModel(
                         strokesByPageId = state.strokesByPageId.filterKeys { it in validPageIds },
                         mathBlocksByPageId = state.mathBlocksByPageId.filterKeys { it in validPageIds },
                         textBlocksByPageId = state.textBlocksByPageId.filterKeys { it in validPageIds },
+                        elementBlocksByPageId = state.elementBlocksByPageId.filterKeys { it in validPageIds },
                         isLoadingInitialPages = false,
                         canUndo = activeHistory?.canUndo ?: false,
                         canRedo = activeHistory?.canRedo ?: false,
@@ -468,6 +501,7 @@ class EditorViewModel(
                     strokesByPageId = s.strokesByPageId + (newPage.id to emptyList()),
                     mathBlocksByPageId = s.mathBlocksByPageId + (newPage.id to emptyList()),
                     textBlocksByPageId = s.textBlocksByPageId + (newPage.id to emptyList()),
+                    elementBlocksByPageId = s.elementBlocksByPageId + (newPage.id to emptyList()),
                 )
             }
             scrollToPage(newPage.pageIndex)
@@ -546,12 +580,18 @@ class EditorViewModel(
                 } else {
                     repository.loadPageTextBlocks(updatedPage)
                 }
+                val elementBlocks = if (page.id in loadedPageIds) {
+                    _uiState.value.elementBlocksByPageId[page.id].orEmpty()
+                } else {
+                    repository.loadPageElementBlocks(updatedPage)
+                }
                 thumbnailManager?.generateAndSave(
                     notebookId = notebookId,
                     firstPage = updatedPage,
                     strokes = strokes,
                     mathBlocks = mathBlocks,
                     textBlocks = textBlocks,
+                    elementBlocks = elementBlocks,
                 )
             }
         }
@@ -567,21 +607,26 @@ class EditorViewModel(
         val strokes: List<Stroke>
         val mathBlocks: List<MathBlock>
         val textBlocks: List<TextBlock>
+        val elementBlocks: List<ElementBlock>
         if (page.id in loadedPageIds) {
             val state = _uiState.value
             strokes = state.strokesByPageId[page.id].orEmpty()
             mathBlocks = state.mathBlocksByPageId[page.id].orEmpty()
             textBlocks = state.textBlocksByPageId[page.id].orEmpty()
+            elementBlocks = state.elementBlocksByPageId[page.id].orEmpty()
         } else {
             strokes = repository.loadPageStrokes(page)
             mathBlocks = repository.loadPageMathBlocks(page)
             textBlocks = repository.loadPageTextBlocks(page)
+            elementBlocks = repository.loadPageElementBlocks(page)
         }
         return thumbnailCache.getOrRender(
             page = page,
             strokes = strokes,
             mathBlocks = mathBlocks,
             textBlocks = textBlocks,
+            elementBlocks = elementBlocks,
+            elementBitmapLoader = elementLibraryStorage?.let { it::loadBitmapBlockingForBackground },
             revision = revision,
         )
     }
@@ -602,6 +647,7 @@ class EditorViewModel(
                 selectedStrokeIndices = if (clearSel) emptySet() else state.selectedStrokeIndices,
                 selectionBoundsLocal = if (clearSel) null else state.selectionBoundsLocal,
                 selectedBlock = if (clearSel) null else state.selectedBlock,
+                selectedElement = if (clearSel) null else state.selectedElement,
                 mathPreviewState = if (clearSel) null else state.mathPreviewState,
                 isRecognizingMath = if (clearSel) false else state.isRecognizingMath,
                 textPreviewState = if (clearSel) null else state.textPreviewState,
@@ -1062,8 +1108,18 @@ class EditorViewModel(
         val trimmed = newlyFinished.flatMap { PageStrokeClipper.trimStrokeToPage(it) }
         if (trimmed.isEmpty()) return
         val history = getOrCreateHistory(pageId)
+        val current = history.currentState
+        val startIndex = current.strokes.size
+        val updatedElements = ElementStrokeBinder.attachNewStrokes(
+            elements = current.elementBlocks,
+            newStrokes = trimmed,
+            startIndex = startIndex,
+        )
         val updated = history.commit(
-            history.currentState.copy(strokes = history.currentState.strokes + trimmed),
+            current.copy(
+                strokes = current.strokes + trimmed,
+                elementBlocks = updatedElements,
+            ),
         )
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
     }
@@ -1095,11 +1151,21 @@ class EditorViewModel(
             radiusOverrideWorld = radiusWorld,
         )
         if (remaining !== current.strokes) {
-            val transient = current.copy(strokes = remaining)
+            val remappedElements = ElementStrokeBinder.remapAfterStrokeListChange(
+                oldStrokes = current.strokes,
+                oldElements = current.elementBlocks,
+                newStrokes = remaining,
+                allowRebindNewPieces = true,
+            )
+            val transient = current.copy(
+                strokes = remaining,
+                elementBlocks = remappedElements,
+            )
             history.updateTransient(transient)
             _uiState.update { state ->
                 state.copy(
                     strokesByPageId = state.strokesByPageId + (pageId to remaining),
+                    elementBlocksByPageId = state.elementBlocksByPageId + (pageId to remappedElements),
                     selectionPageId = null,
                     selectedStrokeIndices = emptySet(),
                     selectionBoundsLocal = null,
@@ -1191,6 +1257,14 @@ class EditorViewModel(
                     selectMathBlock(pageId, hitMath.id)
                     return
                 }
+                val hitElement = state.elementBlocksByPageId[pageId].orEmpty().lastOrNull { el ->
+                    tapLocal.x in el.x..(el.x + el.width.coerceAtLeast(32f)) &&
+                        tapLocal.y in el.y..(el.y + el.height.coerceAtLeast(32f))
+                }
+                if (hitElement != null) {
+                    selectElementBlock(pageId, hitElement.id)
+                    return
+                }
                 if (state.hasClipboardStrokes) {
                     _uiState.update {
                         it.copy(
@@ -1234,6 +1308,16 @@ class EditorViewModel(
             }
             if (hitMath != null) {
                 selectMathBlock(pageId, hitMath.id)
+                return
+            }
+        }
+        if (pageId.isNotEmpty() && !state.hasConversionPreview && state.effectiveTool != ToolType.ERASER) {
+            val hitElement = state.elementBlocksByPageId[pageId].orEmpty().lastOrNull { el ->
+                tapLocal.x in el.x..(el.x + el.width.coerceAtLeast(32f)) &&
+                    tapLocal.y in el.y..(el.y + el.height.coerceAtLeast(32f))
+            }
+            if (hitElement != null) {
+                selectElementBlock(pageId, hitElement.id)
                 return
             }
         }
@@ -1447,6 +1531,7 @@ class EditorViewModel(
                 it.selectedMathBlockIds.isEmpty() &&
                 it.selectedTextBlockIds.isEmpty() &&
                 it.selectedBlock == null &&
+                it.selectedElement == null &&
                 it.pasteAnchorPageId == null &&
                 it.mathPreviewState == null &&
                 it.textPreviewState == null &&
@@ -1461,6 +1546,7 @@ class EditorViewModel(
                     selectedTextBlockIds = emptySet(),
                     selectionBoundsLocal = null,
                     selectedBlock = null,
+                    selectedElement = null,
                     mathPreviewState = null,
                     isRecognizingMath = false,
                     textPreviewState = null,
@@ -1575,11 +1661,18 @@ class EditorViewModel(
         } else {
             null
         }
+        val remappedElements = ElementStrokeBinder.remapAfterStrokeListChange(
+            oldStrokes = current.strokes,
+            oldElements = current.elementBlocks,
+            newStrokes = newStrokes,
+            allowRebindNewPieces = false,
+        )
         val updated = history.commit(
             current.copy(
                 strokes = newStrokes,
                 mathBlocks = newMathBlocks,
                 textBlocks = newTextBlocks,
+                elementBlocks = remappedElements,
             ),
         )
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = !hasRemaining)
@@ -1686,11 +1779,18 @@ class EditorViewModel(
         } else {
             null
         }
+        val remappedElements = ElementStrokeBinder.remapAfterStrokeListChange(
+            oldStrokes = current.strokes,
+            oldElements = current.elementBlocks,
+            newStrokes = newStrokes,
+            allowRebindNewPieces = false,
+        )
         val updated = history.commit(
             current.copy(
                 strokes = newStrokes,
                 mathBlocks = newMathBlocks,
                 textBlocks = newTextBlocks,
+                elementBlocks = remappedElements,
             ),
         )
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = !hasRemaining)
@@ -1772,11 +1872,18 @@ class EditorViewModel(
                 current.textBlocks.filterNot { it.id in selectedTextIds },
             )
         }
+        val remappedElements = ElementStrokeBinder.remapAfterStrokeListChange(
+            oldStrokes = current.strokes,
+            oldElements = current.elementBlocks,
+            newStrokes = remainingStrokes,
+            allowRebindNewPieces = false,
+        )
         val updated = history.commit(
             current.copy(
                 strokes = remainingStrokes,
                 mathBlocks = remainingMaths,
                 textBlocks = remainingTexts,
+                elementBlocks = remappedElements,
             ),
         )
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
@@ -1909,11 +2016,18 @@ class EditorViewModel(
             textBlocks = newTextBlocks,
             selectedTextBlockIds = pastedTextIds,
         )
+        val remappedElements = ElementStrokeBinder.remapAfterStrokeListChange(
+            oldStrokes = current.strokes,
+            oldElements = current.elementBlocks,
+            newStrokes = newStrokes,
+            allowRebindNewPieces = false,
+        )
         val updated = history.commit(
             current.copy(
                 strokes = newStrokes,
                 mathBlocks = newMathBlocks,
                 textBlocks = newTextBlocks,
+                elementBlocks = remappedElements,
             ),
         )
         applyPageSnapshot(resolvedPageId, updated, markDirty = true, clearSelection = false)
@@ -2082,11 +2196,18 @@ class EditorViewModel(
                 current.textBlocks.filterNot { it.id in selectedTextIds },
             )
         }
+        val remappedElements = ElementStrokeBinder.remapAfterStrokeListChange(
+            oldStrokes = current.strokes,
+            oldElements = current.elementBlocks,
+            newStrokes = remainingStrokes,
+            allowRebindNewPieces = false,
+        )
         val updated = history.commit(
             current.copy(
                 strokes = remainingStrokes,
                 mathBlocks = remainingMaths,
                 textBlocks = remainingTexts,
+                elementBlocks = remappedElements,
             ),
         )
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = true)
@@ -3320,6 +3441,7 @@ class EditorViewModel(
                     blockId = blockId,
                     kind = SelectedBlockKind.MATH,
                 ),
+                selectedElement = null,
             )
         }
     }
@@ -3854,6 +3976,241 @@ class EditorViewModel(
         _uiState.update { it.copy(statusMessage = null) }
     }
 
+    // --- Elements (Stickers / Reusable Math Diagrams & Custom Assets) ---
+
+    fun getCachedElementBitmap(filePath: String?): Bitmap? =
+        elementLibraryStorage?.getCachedBitmap(filePath)
+
+    suspend fun loadElementBitmap(filePath: String?): Bitmap? =
+        elementLibraryStorage?.loadBitmap(filePath)
+
+    fun insertElementAsset(asset: ElementAsset) {
+        val state = _uiState.value
+        val page = state.currentPage ?: return
+        val pageIndex = state.currentPageIndex
+        commitSelectionStyleEdit()
+        commitInlineTextEdit()
+        cancelConversionPreviewsInternal()
+
+        val centerLocal = computeViewportCenterLocalForPage(
+            pageIndex = pageIndex,
+            viewport = state.viewport,
+        )
+        val w = asset.defaultWidth.coerceIn(48f, DocumentLayout.PAGE_WIDTH_WORLD - 40f)
+        val h = asset.defaultHeight.coerceIn(48f, DocumentLayout.PAGE_HEIGHT_WORLD - 40f)
+        val left = (centerLocal.x - w * 0.5f)
+            .coerceIn(16f, (DocumentLayout.PAGE_WIDTH_WORLD - 16f - w).coerceAtLeast(16f))
+        val top = (centerLocal.y - h * 0.5f)
+            .coerceIn(16f, (DocumentLayout.PAGE_HEIGHT_WORLD - 16f - h).coerceAtLeast(16f))
+
+        val newBlock = ElementBlock(
+            id = UUID.randomUUID().toString(),
+            assetId = asset.id,
+            filePath = asset.filePath,
+            presetKey = asset.presetKey,
+            x = left,
+            y = top,
+            width = w,
+            height = h,
+            rotation = 0f,
+        )
+
+        val history = getOrCreateHistory(page.id)
+        val current = history.currentState
+        val updated = history.commit(current.copy(elementBlocks = current.elementBlocks + newBlock))
+        applyPageSnapshot(page.id, updated, markDirty = true, clearSelection = true)
+        _uiState.update {
+            it.copy(
+                selectedElement = SelectedElementRef(pageId = page.id, blockId = newBlock.id),
+                selectedBlock = null,
+            )
+        }
+        elementLibraryStorage?.let { store ->
+            viewModelScope.launch {
+                store.recordRecent(asset.id)
+            }
+        }
+    }
+
+    fun importCustomElementImage(
+        uri: Uri,
+        collectionId: String = ElementAsset.COLLECTION_CUSTOM,
+    ) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            val asset = store.importImageFromUri(uri, collectionId = collectionId)
+            if (asset != null) {
+                _uiState.update { it.copy(statusMessage = "已加入自訂素材") }
+            } else {
+                _uiState.update { it.copy(statusMessage = "匯入圖片失敗") }
+            }
+        }
+    }
+
+    fun createElementCollection(name: String, parentId: String? = null) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            val created = store.createCollection(name, parentId = parentId)
+            if (created != null) {
+                _uiState.update { it.copy(statusMessage = "已新增「${created.name}」分類") }
+            }
+        }
+    }
+
+    fun deleteCustomElementAsset(assetId: String) {
+        val store = elementLibraryStorage ?: return
+        viewModelScope.launch {
+            store.deleteCustomAsset(assetId)
+        }
+    }
+
+    fun saveSelectedStrokesAsElement() {
+        val store = elementLibraryStorage ?: return
+        val state = _uiState.value
+        val selectedStrokes = state.selectedStrokes
+        if (selectedStrokes.isEmpty()) return
+
+        viewModelScope.launch {
+            val rendered = withContext(Dispatchers.Default) {
+                StrokeBitmapRenderer.renderToTransparentStickerBitmap(selectedStrokes)
+            }
+            if (rendered == null) {
+                _uiState.update { it.copy(statusMessage = "無法產生素材圖片") }
+                return@launch
+            }
+            val aspect = rendered.width.toFloat() / rendered.height.coerceAtLeast(1)
+            val asset = store.saveBitmapAsCustomElement(
+                bitmap = rendered,
+                displayName = "手繪素材",
+                preferredAspectRatio = aspect,
+            )
+            if (asset != null) {
+                _uiState.update { it.copy(statusMessage = "已存為自訂素材") }
+            } else {
+                rendered.recycle()
+                _uiState.update { it.copy(statusMessage = "儲存素材失敗") }
+            }
+        }
+    }
+
+    fun selectElementBlock(pageId: String, blockId: String) {
+        val exists = _uiState.value.elementBlocksByPageId[pageId]?.any { it.id == blockId } == true
+        if (!exists) return
+        commitSelectionStyleEdit()
+        commitInlineTextEdit()
+        cancelConversionPreviewsInternal()
+        _uiState.update { state ->
+            state.copy(
+                selectionPageId = null,
+                selectedStrokeIndices = emptySet(),
+                selectedMathBlockIds = emptySet(),
+                selectedTextBlockIds = emptySet(),
+                selectionBoundsLocal = null,
+                selectedBlock = null,
+                pasteAnchorPageId = null,
+                pasteAnchorLocal = null,
+                selectedElement = SelectedElementRef(pageId = pageId, blockId = blockId),
+            )
+        }
+    }
+
+    fun moveElementBlock(pageId: String, blockId: String, newLocalX: Float, newLocalY: Float) {
+        val history = getOrCreateHistory(pageId)
+        val current = history.currentState
+        val mutated = ElementStrokeBinder.moveElementAndAttachedStrokes(
+            strokes = current.strokes,
+            elements = current.elementBlocks,
+            elementId = blockId,
+            targetLocalX = newLocalX,
+            targetLocalY = newLocalY,
+        ) ?: return
+
+        val updated = history.commit(
+            current.copy(
+                strokes = mutated.strokes,
+                elementBlocks = mutated.elementBlocks,
+            ),
+        )
+        applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
+    }
+
+    fun resizeSelectedElementBlock(anchorX: Float, anchorY: Float, scale: Float) {
+        val ref = _uiState.value.selectedElement ?: return
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+        val mutated = ElementStrokeBinder.resizeElementAndAttachedStrokes(
+            strokes = current.strokes,
+            elements = current.elementBlocks,
+            elementId = ref.blockId,
+            anchorX = anchorX,
+            anchorY = anchorY,
+            requestedScale = scale,
+        ) ?: return
+
+        val updated = history.commit(
+            current.copy(
+                strokes = mutated.strokes,
+                elementBlocks = mutated.elementBlocks,
+            ),
+        )
+        applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+    }
+
+    fun scaleSelectedElementByFactor(factor: Float) {
+        val ref = _uiState.value.selectedElement ?: return
+        val existing = _uiState.value.elementBlocksByPageId[ref.pageId]
+            ?.firstOrNull { it.id == ref.blockId } ?: return
+        val centerX = existing.x + existing.width * 0.5f
+        val centerY = existing.y + existing.height * 0.5f
+        resizeSelectedElementBlock(anchorX = centerX, anchorY = centerY, scale = factor)
+    }
+
+    fun duplicateSelectedElementBlock() {
+        val ref = _uiState.value.selectedElement ?: return
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+        val mutated = ElementStrokeBinder.duplicateElementAndAttachedStrokes(
+            strokes = current.strokes,
+            elements = current.elementBlocks,
+            elementId = ref.blockId,
+        ) ?: return
+        val newId = mutated.targetElementId ?: return
+
+        val updated = history.commit(
+            current.copy(
+                strokes = mutated.strokes,
+                elementBlocks = mutated.elementBlocks,
+            ),
+        )
+        applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+        _uiState.update {
+            it.copy(
+                selectedElement = SelectedElementRef(pageId = ref.pageId, blockId = newId),
+                statusMessage = "已複製素材",
+            )
+        }
+    }
+
+    fun deleteSelectedElementBlock() {
+        val ref = _uiState.value.selectedElement ?: return
+        val history = getOrCreateHistory(ref.pageId)
+        val current = history.currentState
+        val mutated = ElementStrokeBinder.deleteElementAndAttachedStrokes(
+            strokes = current.strokes,
+            elements = current.elementBlocks,
+            elementId = ref.blockId,
+        ) ?: return
+
+        val updated = history.commit(
+            current.copy(
+                strokes = mutated.strokes,
+                elementBlocks = mutated.elementBlocks,
+            ),
+        )
+        applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
+        _uiState.update { it.copy(selectedElement = null) }
+    }
+
     // --- Undo / Redo / Clear Current Page ---
 
     fun undo() {
@@ -3886,7 +4243,7 @@ class EditorViewModel(
         if (pageId.isEmpty()) return
         val history = getOrCreateHistory(pageId)
         val current = history.currentState
-        if (current.strokes.isEmpty() && current.mathBlocks.isEmpty() && current.textBlocks.isEmpty()) return
+        if (current.strokes.isEmpty() && current.mathBlocks.isEmpty() && current.textBlocks.isEmpty() && current.elementBlocks.isEmpty()) return
         val cleared = history.commit(PageContentSnapshot())
         applyPageSnapshot(pageId, cleared, markDirty = true, clearSelection = true)
     }
@@ -3921,11 +4278,13 @@ class EditorViewModel(
                 val strokes = repository.loadPageStrokes(page)
                 val mathBlocks = repository.loadPageMathBlocks(page)
                 val textBlocks = repository.loadPageTextBlocks(page)
+                val elementBlocks = repository.loadPageElementBlocks(page)
                 loadedPageIds.add(page.id)
                 val snapshot = PageContentSnapshot(
                     strokes = strokes,
                     mathBlocks = mathBlocks,
                     textBlocks = textBlocks,
+                    elementBlocks = elementBlocks,
                 )
                 if (page.id !in historiesByPageId) {
                     historiesByPageId[page.id] = UndoRedoManager(snapshot)
@@ -3936,6 +4295,7 @@ class EditorViewModel(
                         strokesByPageId = state.strokesByPageId + (page.id to strokes),
                         mathBlocksByPageId = state.mathBlocksByPageId + (page.id to mathBlocks),
                         textBlocksByPageId = state.textBlocksByPageId + (page.id to textBlocks),
+                        elementBlocksByPageId = state.elementBlocksByPageId + (page.id to elementBlocks),
                         canUndo = activeHistory?.canUndo ?: state.canUndo,
                         canRedo = activeHistory?.canRedo ?: state.canRedo,
                     )
@@ -3954,6 +4314,7 @@ class EditorViewModel(
                     strokes = state.strokesByPageId[pageId].orEmpty(),
                     mathBlocks = state.mathBlocksByPageId[pageId].orEmpty(),
                     textBlocks = state.textBlocksByPageId[pageId].orEmpty(),
+                    elementBlocks = state.elementBlocksByPageId[pageId].orEmpty(),
                 ),
             )
         }
@@ -3984,10 +4345,19 @@ class EditorViewModel(
                 }
                 else -> state.selectedBlock
             }
+            val nextSelectedElement = when {
+                clearSelection -> null
+                state.selectedElement?.pageId == pageId -> {
+                    val stillExists = snapshot.elementBlocks.any { it.id == state.selectedElement.blockId }
+                    if (stillExists) state.selectedElement else null
+                }
+                else -> state.selectedElement
+            }
             state.copy(
                 strokesByPageId = state.strokesByPageId + (pageId to snapshot.strokes),
                 mathBlocksByPageId = state.mathBlocksByPageId + (pageId to snapshot.mathBlocks),
                 textBlocksByPageId = state.textBlocksByPageId + (pageId to snapshot.textBlocks),
+                elementBlocksByPageId = state.elementBlocksByPageId + (pageId to snapshot.elementBlocks),
                 thumbnailRevisions = if (markDirty) {
                     state.thumbnailRevisions + (pageId to nextRev)
                 } else {
@@ -3999,6 +4369,7 @@ class EditorViewModel(
                 selectedTextBlockIds = if (clearSelection) emptySet() else state.selectedTextBlockIds,
                 selectionBoundsLocal = if (clearSelection) null else state.selectionBoundsLocal,
                 selectedBlock = nextSelectedBlock,
+                selectedElement = nextSelectedElement,
                 mathPreviewState = if (clearSelection) null else state.mathPreviewState,
                 isRecognizingMath = if (clearSelection) false else state.isRecognizingMath,
                 textPreviewState = if (clearSelection) null else state.textPreviewState,
@@ -4030,6 +4401,7 @@ class EditorViewModel(
         val strokes: List<Stroke>,
         val mathBlocks: List<MathBlock>,
         val textBlocks: List<TextBlock>,
+        val elementBlocks: List<ElementBlock>,
     )
 
     fun flushSaveImmediate() {
@@ -4047,6 +4419,7 @@ class EditorViewModel(
                 strokes = snap.strokes.toList(),
                 mathBlocks = snap.mathBlocks.toList(),
                 textBlocks = snap.textBlocks.toList(),
+                elementBlocks = snap.elementBlocks.toList(),
             )
         }
         dirtyPageIds.clear()
@@ -4057,7 +4430,13 @@ class EditorViewModel(
         persistenceScope.launch {
             try {
                 for (item in toSave) {
-                    repository.savePageContent(item.page, item.strokes, item.mathBlocks, item.textBlocks)
+                    repository.savePageContent(
+                        item.page,
+                        item.strokes,
+                        item.mathBlocks,
+                        item.textBlocks,
+                        item.elementBlocks,
+                    )
                     if (item.page.pageIndex == 0) {
                         thumbnailManager?.generateAndSave(
                             notebookId = notebookId,
@@ -4065,6 +4444,7 @@ class EditorViewModel(
                             strokes = item.strokes,
                             mathBlocks = item.mathBlocks,
                             textBlocks = item.textBlocks,
+                            elementBlocks = item.elementBlocks,
                         )
                     }
                 }
@@ -4094,6 +4474,7 @@ class EditorViewModel(
                 strokes = snap.strokes.toList(),
                 mathBlocks = snap.mathBlocks.toList(),
                 textBlocks = snap.textBlocks.toList(),
+                elementBlocks = snap.elementBlocks.toList(),
             )
         }
         dirtyPageIds.clear()
@@ -4103,7 +4484,13 @@ class EditorViewModel(
         try {
             withContext(NonCancellable) {
                 for (item in toSave) {
-                    repository.savePageContent(item.page, item.strokes, item.mathBlocks, item.textBlocks)
+                    repository.savePageContent(
+                        item.page,
+                        item.strokes,
+                        item.mathBlocks,
+                        item.textBlocks,
+                        item.elementBlocks,
+                    )
                     if (item.page.pageIndex == 0) {
                         thumbnailManager?.generateAndSave(
                             notebookId = notebookId,
@@ -4111,6 +4498,7 @@ class EditorViewModel(
                             strokes = item.strokes,
                             mathBlocks = item.mathBlocks,
                             textBlocks = item.textBlocks,
+                            elementBlocks = item.elementBlocks,
                         )
                     }
                 }
@@ -4164,6 +4552,7 @@ class EditorViewModel(
             persistenceScope: CoroutineScope,
             textRecognizer: HandwrittenTextRecognizer? = null,
             thumbnailManager: NotebookThumbnailManager? = null,
+            elementLibraryStorage: ElementLibraryStorage? = null,
             thicknessStore: StrokeThicknessStore = InMemoryStrokeThicknessStore(),
             colorPaletteStore: InkColorPaletteStore = InMemoryInkColorPaletteStore(),
             eraserSettingsStore: EraserSettingsStore = InMemoryEraserSettingsStore(),
@@ -4181,6 +4570,7 @@ class EditorViewModel(
                     persistenceScope = persistenceScope,
                     textRecognizer = textRecognizer,
                     thumbnailManager = thumbnailManager,
+                    elementLibraryStorage = elementLibraryStorage,
                     thicknessStore = thicknessStore,
                     colorPaletteStore = colorPaletteStore,
                     eraserSettingsStore = eraserSettingsStore,

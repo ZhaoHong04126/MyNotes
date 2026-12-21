@@ -109,6 +109,44 @@ object StrokeBitmapRenderer {
     }
 
     /**
+     * Renders [selectedStrokes] onto a transparent `ARGB_8888` [Bitmap] preserving each stroke's
+     * original ink color, family, and relative thickness — used by "存為素材" to save lasso-selected
+     * drawings as reusable custom stickers.
+     */
+    fun renderToTransparentStickerBitmap(
+        selectedStrokes: List<Stroke>,
+        maxOutputDimPx: Int = 640,
+        paddingPx: Float = 20f,
+    ): Bitmap? {
+        if (selectedStrokes.isEmpty()) return null
+        val bounds = computeUnionRectF(selectedStrokes) ?: return null
+        val contentW = bounds.width().coerceAtLeast(1f)
+        val contentH = bounds.height().coerceAtLeast(1f)
+        val innerMax = (maxOutputDimPx - paddingPx * 2f).coerceAtLeast(64f)
+        val scale = min(innerMax / contentW, innerMax / contentH).coerceIn(0.25f, 4.0f)
+
+        val outW = (contentW * scale + paddingPx * 2f).roundToInt().coerceIn(32, maxOutputDimPx)
+        val outH = (contentH * scale + paddingPx * 2f).roundToInt().coerceIn(32, maxOutputDimPx)
+
+        val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.TRANSPARENT)
+        val canvas = Canvas(bitmap)
+
+        val matrix = Matrix().apply {
+            setTranslate(-bounds.left, -bounds.top)
+            postScale(scale, scale)
+            postTranslate(paddingPx, paddingPx)
+        }
+        val renderer = CanvasStrokeRenderer.create()
+        canvas.withMatrix(matrix) {
+            for (stroke in selectedStrokes) {
+                renderer.draw(this, stroke, matrix)
+            }
+        }
+        return bitmap
+    }
+
+    /**
      * Clamps a stroke's world width so its final pixel width on the rasterized OCR bitmap stays
      * within `[MIN_RENDERED_STROKE_PX, MAX_RENDERED_STROKE_PX]`.
      */

@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.text.Layout
 import android.text.SpannableString
 import android.text.Spanned
@@ -16,12 +17,14 @@ import android.util.LruCache
 import androidx.core.graphics.withMatrix
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.domain.model.ElementBlock
 import com.example.mynotes.domain.model.InlineContentSegment
 import com.example.mynotes.domain.model.InlineMathContentParser
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.TextBlock
+import com.example.mynotes.engine.elements.BuiltinElementPresets
 import com.example.mynotes.engine.ocr.LatexDrawableRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -66,6 +69,8 @@ class PageThumbnailCache(
         strokes: List<Stroke>,
         mathBlocks: List<MathBlock>,
         textBlocks: List<TextBlock> = emptyList(),
+        elementBlocks: List<ElementBlock> = emptyList(),
+        elementBitmapLoader: ((String?) -> Bitmap?)? = null,
         revision: Long = 0L,
     ): Bitmap {
         val key = cacheKey(page, revision)
@@ -77,6 +82,8 @@ class PageThumbnailCache(
                 strokes = strokes,
                 mathBlocks = mathBlocks,
                 textBlocks = textBlocks,
+                elementBlocks = elementBlocks,
+                elementBitmapLoader = elementBitmapLoader,
             )
         }
         cache.put(key, rendered)
@@ -99,6 +106,8 @@ class PageThumbnailCache(
             strokes: List<Stroke>,
             mathBlocks: List<MathBlock>,
             textBlocks: List<TextBlock> = emptyList(),
+            elementBlocks: List<ElementBlock> = emptyList(),
+            elementBitmapLoader: ((String?) -> Bitmap?)? = null,
             widthPx: Int = THUMB_WIDTH_PX,
             heightPx: Int = THUMB_HEIGHT_PX,
             pdfBackground: Bitmap? = null,
@@ -126,6 +135,34 @@ class PageThumbnailCache(
                     heightPx = safeHeight,
                     scale = scale,
                 )
+            }
+
+            // 1b. Placed Elements (stickers / math diagrams) rendered right above template & below ink
+            if (elementBlocks.isNotEmpty()) {
+                val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                for (el in elementBlocks) {
+                    val left = el.x * scale
+                    val top = el.y * scale
+                    val w = (el.width * scale).coerceAtLeast(2f)
+                    val h = (el.height * scale).coerceAtLeast(2f)
+                    canvas.save()
+                    if (el.rotation != 0f) {
+                        canvas.rotate(el.rotation, left + w * 0.5f, top + h * 0.5f)
+                    }
+                    canvas.translate(left, top)
+                    when {
+                        !el.presetKey.isNullOrEmpty() -> {
+                            BuiltinElementPresets.drawPreset(canvas, el.presetKey, w, h)
+                        }
+                        !el.filePath.isNullOrEmpty() -> {
+                            val bmp = elementBitmapLoader?.invoke(el.filePath)
+                            if (bmp != null && !bmp.isRecycled) {
+                                canvas.drawBitmap(bmp, null, RectF(0f, 0f, w, h), bmpPaint)
+                            }
+                        }
+                    }
+                    canvas.restore()
+                }
             }
 
             // 2. Vector ink strokes

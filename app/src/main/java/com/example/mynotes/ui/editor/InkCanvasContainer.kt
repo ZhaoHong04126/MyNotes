@@ -93,6 +93,11 @@ fun InkCanvasContainer(
     onTextToolTap: (pageId: String, WorldPoint) -> Unit = { _, _ -> },
     onSelectionDragPreview: (dxLocal: Float, dyLocal: Float) -> Unit,
     onMoveSelectedStrokes: (dxLocal: Float, dyLocal: Float) -> Unit,
+    movingElementPageId: String? = null,
+    movingElementStrokeIndices: Set<Int> = emptySet(),
+    movingElementDragOffsetLocal: Offset = Offset.Zero,
+    movingElementResizePreview: ResizePreviewTransform? = null,
+    elementOverlayContent: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val latestPages by rememberUpdatedState(pages)
@@ -287,6 +292,9 @@ fun InkCanvasContainer(
             modifier = Modifier.fillMaxSize(),
         )
 
+        // Layer 1b Visuals: Placed Elements (stickers & math diagrams) above template, below ink
+        elementOverlayContent()
+
         // Layers 2 & 3: FinishedStrokesView (Dry Ink) + InProgressStrokesView (Wet Ink)
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -338,6 +346,10 @@ fun InkCanvasContainer(
                     highlighterStraightLine = highlighterStraightLine,
                     isReadingMode = isReadingMode,
                     viewport = viewport,
+                    movingElementPageId = movingElementPageId,
+                    movingElementStrokeIndices = movingElementStrokeIndices,
+                    movingElementDragOffsetLocal = movingElementDragOffsetLocal,
+                    movingElementResizePreview = movingElementResizePreview,
                 )
             },
         )
@@ -554,6 +566,10 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         highlighterStraightLine: Boolean,
         isReadingMode: Boolean,
         viewport: CanvasViewportTransform,
+        movingElementPageId: String? = null,
+        movingElementStrokeIndices: Set<Int> = emptySet(),
+        movingElementDragOffsetLocal: Offset = Offset.Zero,
+        movingElementResizePreview: ResizePreviewTransform? = null,
     ) {
         this.pages = pages
         currentSelectedTool = selectedTool
@@ -572,6 +588,13 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         currentSelectionPageId = selectionPageId
         currentSelectionBoundsLocal = selectionBoundsLocal
         finishedStrokesView.updateSelectionResizePreview(selectionResizePreview)
+        finishedStrokesView.updateMovingElementTransform(
+            pageId = movingElementPageId,
+            strokeIndices = movingElementStrokeIndices,
+            dragOffsetLocalX = movingElementDragOffsetLocal.x,
+            dragOffsetLocalY = movingElementDragOffsetLocal.y,
+            resizePreview = movingElementResizePreview,
+        )
 
         finishedStrokesView.setDocumentState(
             pages = pages,

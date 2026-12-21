@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.AddToPhotos
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -133,7 +136,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.mynotes.domain.model.ElementAsset
 import com.example.mynotes.domain.model.ToolType
+import com.example.mynotes.engine.elements.ElementStrokeBinder
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.EraserMode
 import com.example.mynotes.engine.ink.EraserSizePreset
@@ -373,6 +378,12 @@ fun EditorScreen(
                 onPasteClipboard = { viewModel.pasteClipboardStrokes() },
                 onUndo = viewModel::undo,
                 onRedo = viewModel::redo,
+                loadElementBitmap = viewModel::loadElementBitmap,
+                getCachedElementBitmap = viewModel::getCachedElementBitmap,
+                onInsertElementAsset = viewModel::insertElementAsset,
+                onImportElementImageUri = viewModel::importCustomElementImage,
+                onCreateElementCollection = viewModel::createElementCollection,
+                onDeleteCustomElementAsset = viewModel::deleteCustomElementAsset,
             )
         }
 
@@ -428,6 +439,8 @@ fun EditorScreen(
                 var liveSelectionDragOffsetLocal by remember { mutableStateOf(Offset.Zero) }
                 var liveBlockDragOffsetLocal by remember { mutableStateOf(Offset.Zero) }
                 var liveBlockResizePreview by remember { mutableStateOf<ResizePreviewTransform?>(null) }
+                var liveElementDragOffsetLocal by remember { mutableStateOf(Offset.Zero) }
+                var liveElementResizePreview by remember { mutableStateOf<ResizePreviewTransform?>(null) }
                 var liveLassoResizePreview by remember { mutableStateOf<ResizePreviewTransform?>(null) }
                 var isEditingSelectedBlock by remember { mutableStateOf(false) }
                 var activeEditorSizeLocal by remember { mutableStateOf(Size(220f, 64f)) }
@@ -443,12 +456,31 @@ fun EditorScreen(
                         isEditingSelectedBlock = false
                     }
                 }
+                LaunchedEffect(uiState.selectedElement) {
+                    liveElementDragOffsetLocal = Offset.Zero
+                    liveElementResizePreview = null
+                }
 
                 // React immediately whenever the right-pane width changes (e.g., sidebar opens/closes)
                 LaunchedEffect(viewportWidthPx, viewportHeightPx, topPaddingPx) {
                     if (viewportWidthPx > 0f && viewportHeightPx > 0f) {
                         viewModel.onViewportSizeChanged(viewportWidthPx, viewportHeightPx, topPaddingPx)
                     }
+                }
+
+                val selectedElementRef = uiState.selectedElement
+                val selectedElementStrokeIndices = remember(
+                    selectedElementRef,
+                    uiState.elementBlocksByPageId,
+                    uiState.strokesByPageId,
+                ) {
+                    val ref = selectedElementRef ?: return@remember emptySet()
+                    val strokeCount = uiState.strokesByPageId[ref.pageId]?.size ?: 0
+                    ElementStrokeBinder.attachedIndicesForElementId(
+                        elements = uiState.elementBlocksByPageId[ref.pageId].orEmpty(),
+                        elementId = ref.blockId,
+                        strokeCount = strokeCount,
+                    )
                 }
 
                 InkCanvasContainer(
@@ -481,6 +513,25 @@ fun EditorScreen(
                         liveSelectionDragOffsetLocal = Offset(dxLocal, dyLocal)
                     },
                     onMoveSelectedStrokes = viewModel::moveSelectedStrokes,
+                    movingElementPageId = selectedElementRef?.pageId,
+                    movingElementStrokeIndices = selectedElementStrokeIndices,
+                    movingElementDragOffsetLocal = liveElementDragOffsetLocal,
+                    movingElementResizePreview = liveElementResizePreview,
+                    elementOverlayContent = {
+                        ElementBlockCanvasLayer(
+                            pages = uiState.pages,
+                            elementBlocksByPageId = uiState.elementBlocksByPageId,
+                            selectedElementPageId = uiState.selectedElement?.pageId,
+                            selectedElementBlockId = uiState.selectedElement?.blockId,
+                            liveDragOffsetLocal = liveElementDragOffsetLocal,
+                            liveResizePreview = liveElementResizePreview,
+                            viewport = uiState.viewport,
+                            viewportHeightPx = viewportHeightPx,
+                            loadBitmap = viewModel::loadElementBitmap,
+                            getCachedBitmap = viewModel::getCachedElementBitmap,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -612,6 +663,45 @@ fun EditorScreen(
                         onTransformGesture = viewModel::onTransformGesture,
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
+
+                // Interactive selection frame, resize handles & floating pill for selected ElementBlock
+                val activeElementRef = uiState.selectedElement
+                val activeElementBlock = uiState.selectedElementBlock
+                if (activeElementRef != null && activeElementBlock != null && !uiState.isReadingMode && activeEditor == null && !uiState.hasConversionPreview) {
+                    val elementPageIndex = uiState.pages.indexOfFirst { it.id == activeElementRef.pageId }
+                    if (elementPageIndex >= 0) {
+                        ElementBlockSelectionOverlay(
+                            element = activeElementBlock,
+                            pageIndex = elementPageIndex,
+                            viewport = uiState.viewport,
+                            viewportWidthPx = viewportWidthPx,
+                            viewportHeightPx = viewportHeightPx,
+                            liveDragOffsetLocal = liveElementDragOffsetLocal,
+                            liveResizePreview = liveElementResizePreview,
+                            onLiveDragOffsetChange = { liveElementDragOffsetLocal = it },
+                            onMoveCommit = { newX, newY ->
+                                viewModel.moveElementBlock(
+                                    pageId = activeElementRef.pageId,
+                                    blockId = activeElementRef.blockId,
+                                    newLocalX = newX,
+                                    newLocalY = newY,
+                                )
+                            },
+                            onResizePreviewChange = { liveElementResizePreview = it },
+                            onResizeCommit = { transform ->
+                                viewModel.resizeSelectedElementBlock(
+                                    anchorX = transform.anchorX,
+                                    anchorY = transform.anchorY,
+                                    scale = transform.scale,
+                                )
+                            },
+                            onDuplicate = viewModel::duplicateSelectedElementBlock,
+                            onApplyScaleFactor = viewModel::scaleSelectedElementByFactor,
+                            onDelete = viewModel::deleteSelectedElementBlock,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
 
                 // Floating Contextual Action Bar for any tapped/selected MathBlock or TextBlock
@@ -865,6 +955,7 @@ fun EditorScreen(
                             onConvertToMath = viewModel::convertSelectedStrokesToMath,
                             onConvertToText = { viewModel.convertSelectedStrokesToText() },
                             onConvertToMixed = viewModel::convertSelectedStrokesToMixed,
+                            onSaveAsElement = viewModel::saveSelectedStrokesAsElement,
                             onRecolorTextBlocks = viewModel::recolorSelectedTextBlocks,
                             onUngroupTextBlocks = viewModel::ungroupSelectedTextBlocks,
                             onDelete = viewModel::deleteSelectedStrokes,
@@ -1303,7 +1394,7 @@ fun EditorScreen(
             title = { Text("清除整頁內容？") },
             text = {
                 Text(
-                    "第 ${uiState.currentPageIndex + 1} 頁的所有手寫筆跡、公式與文字區塊將被清除，仍可透過「復原」還原。",
+                    "第 ${uiState.currentPageIndex + 1} 頁的所有手寫筆跡、公式、文字區塊與素材將被清除，仍可透過「復原」還原。",
                 )
             },
             confirmButton = {
@@ -1624,6 +1715,12 @@ private fun EditorWritingToolbarRow(
     onPasteClipboard: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    loadElementBitmap: suspend (String?) -> Bitmap?,
+    getCachedElementBitmap: (String?) -> Bitmap?,
+    onInsertElementAsset: (ElementAsset) -> Unit,
+    onImportElementImageUri: (Uri, String) -> Unit,
+    onCreateElementCollection: (String, String?) -> Unit,
+    onDeleteCustomElementAsset: (String) -> Unit,
 ) {
     var openThicknessPopoverSlot by remember { mutableStateOf<Int?>(null) }
     var openEditColorSlot by remember { mutableStateOf<Int?>(null) }
@@ -1631,6 +1728,7 @@ private fun EditorWritingToolbarRow(
     var isPenPopoverOpen by remember { mutableStateOf(false) }
     var isHighlighterPopoverOpen by remember { mutableStateOf(false) }
     var isEraserPopoverOpen by remember { mutableStateOf(false) }
+    var isElementsPopoverOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.selectedTool) {
         if (uiState.selectedTool != ToolType.PEN &&
@@ -1807,6 +1905,29 @@ private fun EditorWritingToolbarRow(
                     modifier = Modifier.size(24.dp),
                 )
             }
+            // GoodNotes-style Elements (素材 / 貼紙 / 數學圖表) button right next to Shape tool
+            ElementsToolButton(
+                isPopoverOpen = isElementsPopoverOpen,
+                recentAssets = uiState.recentElementAssets,
+                customAssets = uiState.customElementAssets,
+                elementCollections = uiState.elementCollections,
+                loadBitmap = loadElementBitmap,
+                getCachedBitmap = getCachedElementBitmap,
+                onOpenPopover = {
+                    openThicknessPopoverSlot = null
+                    openEditColorSlot = null
+                    isAddColorPickerOpen = false
+                    isPenPopoverOpen = false
+                    isHighlighterPopoverOpen = false
+                    isEraserPopoverOpen = false
+                    isElementsPopoverOpen = true
+                },
+                onDismissPopover = { isElementsPopoverOpen = false },
+                onInsertAsset = onInsertElementAsset,
+                onImportImageUri = onImportElementImageUri,
+                onCreateCollection = onCreateElementCollection,
+                onDeleteCustomAsset = onDeleteCustomElementAsset,
+            )
             if (uiState.hasClipboardStrokes) {
                 ToolbarHoverTooltip(label = "貼上") {
                     IconButton(
@@ -1999,6 +2120,7 @@ private fun LassoActionBar(
     onConvertToMath: () -> Unit,
     onConvertToText: () -> Unit,
     onConvertToMixed: () -> Unit,
+    onSaveAsElement: () -> Unit,
     onRecolorTextBlocks: (Int) -> Unit,
     onUngroupTextBlocks: () -> Unit,
     onDelete: () -> Unit,
@@ -2281,6 +2403,33 @@ private fun LassoActionBar(
                                 maxLines = 1,
                             )
                         }
+                    }
+                }
+
+                // Bonus: Save lasso-selected strokes as reusable custom element ("存為素材")
+                ToolbarHoverTooltip(
+                    label = "存為素材",
+                    showAbove = true,
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (isStylePopoverOpen) {
+                                isStylePopoverOpen = false
+                                onCommitStyleEdit()
+                            }
+                            onSaveAsElement()
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.size(38.dp),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddToPhotos,
+                            contentDescription = "存為素材",
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
                 }
             } else if (isTextOnlySelection) {
