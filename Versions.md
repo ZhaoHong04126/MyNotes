@@ -4,6 +4,46 @@
 
 ---
 
+## v0.32.0 — 2026-12-21 (`22305a5`)
+**MyScript Notes 風格字詞拆塊（`TextUnitSplitter`）與鄰近自動群組管理（`TextBlockGroupManager`）**
+
+### 新增
+- **純 Kotlin 字詞拆分與對齊排版引擎（`TextUnitSplitter.kt` & `InlineTextEditorHelper.kt`）**：
+  - 導入 MyScript Notes 風格獨立文字拆塊：於文字工具輸入多字元／多單詞或編輯既有文字為多字詞時，自動依單位拆分為獨立可選取與可移動的 `TextBlock`（`InlineTextCommitResult.Replace`）：
+    - **中／日／韓 CJK 字元與全形符號**：每字獨立成塊。
+    - **英文單詞與數字**（支援 `don't`、`well-known`、`3.14` 等）：每詞獨立成塊。
+    - **行內 `$ ... $` LaTeX 公式**：保持完整單塊並依字距精準排版，無縫對齊視覺基線。
+  - 於 `BlockFloatingActionBar` 新增 **`拆分字詞`** 按鈕（`CallSplit`），可隨時將既有整段文字區塊一鍵拆分為獨立字詞單元。
+- **鄰近／同行自動群組與解散群組（`TextBlockGroupManager.kt`、`TextBlock.kt`、`TextBlockFileStorage.kt`、`EditorScreen.kt`）**：
+  - 於 `TextBlock` 新增可選欄位 `groupId: String?` 並擴充 `TextBlockFileStorage` JSON 編解碼持久化。
+  - 拖曳文字區塊靠近、接觸或對齊至其他文字區塊同一視覺行時，`TextBlockGroupManager.regroupAfterMove` 自動賦予共同 `groupId` 形成群組；拖離至空白處則自動脫離並自動清理只剩單一成員的殘留群組。
+  - 點選群組內任一字塊即可選取整個群組，支援同步移動、四角等比縮放、批次調色、複製與刪除；使用 **套索工具** 時仍可單獨圈選拉出任一字元或單詞；群組選取狀態下浮動操作列提供 **`取消群組`** 按鈕可一鍵解除連結。
+- **單元測試擴充**：
+  - 新增 `TextUnitSplitterTest` 與 `TextBlockGroupManagerTest`，並擴充 `InlineTextEditorLogicTest`，完整覆蓋 CJK／英文／行內公式分詞排版、鄰近自動合併、拖離解散、單成員清理與多區塊替換。
+
+### 變更
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.32.0`**。
+
+---
+
+## v0.31.0 — 2026-12-19 (`988cf45`)
+**畫布直接文字輸入工具（`ToolType.TEXT`）、行內即時編輯與區塊快速調色**
+
+### 新增
+- **文字工具與畫布原地行內輸入（`InlineTextEditorHelper.kt`、`TextBlockOverlay.kt`、`EditorScreen.kt`、`EditorViewModel.kt`、`InkCanvasContainer.kt`、`ToolIcons.kt`）**：
+  - 書寫工具列新增 **`文字工具 (點選頁面輸入)`**（`ToolType.TEXT`，搭配自訂向量圖示 `TextToolIcon`），並於工具列動態顯示 **`TextFontSizeToolbarControl`** 字級控制與共用色票。
+  - 點擊頁面空白處即可直接開啟透明虛線行內編輯框輸入純文字或 `$ ... $` 行內公式；點擊既有文字區塊或於浮動列點擊編輯可直接原地修改（清空文字後提交自動刪除該區塊）。
+  - 新增 `InlineTextEditorActionBar`（字級增減、顏色選擇、取消與確認按鈕）與純 Kotlin `InlineTextEditorLogic`（頁界安全插入點、字級步進夾限、提交結果判定與內框優先命中測試 `hitTestTextBlock`）。
+- **公式／文字區塊快速調色（`BlockFloatingActionBar.kt`）**：
+  - 於 `BlockFloatingActionBar` 新增 `BlockColorPickerButton`（`文字顏色`／`公式顏色`），點選選取區塊後即可直接套用色票即時變色。
+- **單元測試擴充**：
+  - 新增 `InlineTextEditorLogicTest`，驗證頁界插入點限制、字級步進、新建／更新／刪除提交邏輯與緊密字塊點擊命中測試。
+
+### 變更
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.31.0`**。
+
+---
+
 ## v0.30.0 — 2026-12-19 (`1e2fcce`)
 **編輯器頂部筆記本名稱原地編輯與書架側邊欄版本資訊顯示**
 
