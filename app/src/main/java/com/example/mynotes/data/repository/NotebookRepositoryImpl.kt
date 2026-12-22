@@ -290,10 +290,10 @@ class NotebookRepositoryImpl(
                     ),
                 )
             } else {
-                val reindexed = remaining.mapIndexed { idx, page ->
+                val updatedPages = remaining.mapIndexed { idx, page ->
                     if (page.pageIndex == idx) page else page.copy(pageIndex = idx)
                 }
-                pageDao.updateAll(reindexed)
+                pageDao.updateAll(updatedPages)
             }
             notebookDao.touchUpdatedAt(notebookId, now)
         }

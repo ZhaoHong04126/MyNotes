@@ -2,7 +2,7 @@ package com.example.mynotes.domain.model
 
 /**
  * Contiguous character range `[start, end)` within [TextBlock.text] colored with [colorArgb]
- * so multi-color handwritten sentences preserve each word/segment's original ink color.
+ * so multicolor handwritten sentences preserve each word/segment's original ink color.
  */
 data class ColoredTextSpan(
     val start: Int,

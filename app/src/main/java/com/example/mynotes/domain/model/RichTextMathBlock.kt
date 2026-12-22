@@ -90,8 +90,7 @@ object InlineMathContentParser {
      * inline math segment.
      */
     fun containsInlineMath(content: String): Boolean {
-        if (!content.contains('$')) return false
-        return parse(content).any { it is InlineContentSegment.Math }
+        return content.contains('$') && parse(content).any { it is InlineContentSegment.Math }
     }
 
     /**
@@ -141,15 +140,15 @@ object InlineMathContentParser {
 
             if (ch == '$') {
                 val isDouble = (i + 1 < n && content[i + 1] == '$')
-                val delimLen = if (isDouble) 2 else 1
-                val mathContentStart = i + delimLen
+                val delimiterLength = if (isDouble) 2 else 1
+                val mathContentStart = i + delimiterLength
                 val closingIndex = findClosingDollar(content, mathContentStart, isDouble)
 
                 if (closingIndex != -1) {
                     val rawLatex = content.substring(mathContentStart, closingIndex).trim()
                     if (rawLatex.isNotEmpty()) {
                         flushText(i)
-                        val tokenEnd = closingIndex + delimLen
+                        val tokenEnd = closingIndex + delimiterLength
                         segments.add(
                             InlineContentSegment.Math(
                                 latex = rawLatex,

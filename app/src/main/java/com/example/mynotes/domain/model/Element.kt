@@ -95,7 +95,6 @@ data class ElementAsset(
 ) {
     companion object {
         const val COLLECTION_RECENTS = "recents"
-        const val COLLECTION_MATH = "math"
         const val COLLECTION_STICKERS = "stickers"
         const val COLLECTION_SYSTEM = "system"
         const val COLLECTION_CUSTOM = "custom"
