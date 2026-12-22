@@ -107,7 +107,7 @@ object ShapeStrokeBuilder {
         }
 
         if (batch.isEmpty()) return null
-        return Stroke(brush = brush, inputs = batch.toImmutable())
+        return Stroke(brush = brush, inputs = batch)
     }
 
     private fun clampToPage(pt: Offset): Offset = Offset(

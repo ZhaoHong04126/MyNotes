@@ -76,7 +76,7 @@ sealed interface RecognizedShape {
  * hand-drawn stroke (`List<Offset>`).
  *
  * Supported shapes:
- * - [RecognizedShape.StraightLine] (open stroke with optional `±5°` horizontal/vertical snap)
+ * - [RecognizedShape.StraightLine] — open stroke with optional `±5°` horizontal/vertical snap
  * - [RecognizedShape.Star] (5-pointed star via 1-stroke pentagram OR 10-vertex outline)
  * - [RecognizedShape.Triangle] (3 dominant vertices)
  * - [RecognizedShape.Rectangle] (4 near-right-angle vertices; snaps to Square within `0.85..1.15`)
@@ -85,7 +85,7 @@ sealed interface RecognizedShape {
 object ShapeRecognizer {
 
     const val CLOSED_DISTANCE_RATIO = 0.28f
-    const val LINE_PERP_DISTANCE_RATIO = 0.08f
+    const val LINE_PERPENDICULAR_DISTANCE_RATIO = 0.08f
     const val LINE_AXIS_SNAP_DEGREES = 5f
     const val SQUARE_RATIO_MIN = 0.85f
     const val SQUARE_RATIO_MAX = 1.15f
@@ -121,11 +121,7 @@ object ShapeRecognizer {
 
         val startEndDist = distance(cleaned.first(), cleaned.last())
         val closedContour = extractClosedContourOrNull(cleaned, bounds, pathLength, startEndDist)
-
-        // 1. Open stroke -> Straight Line check
-        if (closedContour == null) {
-            return recognizeStraightLine(cleaned, pathLength)
-        }
+            ?: return recognizeStraightLine(cleaned, pathLength)
 
         // 2. Closed stroke -> Resample evenly for consistent geometry analysis
         val closedBounds = computeBounds(closedContour)
@@ -193,18 +189,18 @@ object ShapeRecognizer {
         // Reject folded/doubled-back strokes whose path length far exceeds start-to-end distance
         if (pathLength > length * 1.18f) return null
 
-        var maxPerpDist = 0f
+        var maxPerpendicularDist = 0f
         for (i in 1 until points.lastIndex) {
             val d = pointToSegmentDistance(points[i], start, rawEnd)
-            if (d > maxPerpDist) maxPerpDist = d
+            if (d > maxPerpendicularDist) maxPerpendicularDist = d
         }
-        if (maxPerpDist >= length * LINE_PERP_DISTANCE_RATIO) return null
+        if (maxPerpendicularDist >= length * LINE_PERPENDICULAR_DISTANCE_RATIO) return null
 
         val dx = rawEnd.x - start.x
         val dy = rawEnd.y - start.y
         val angleFromHorizontalDeg = Math.toDegrees(atan2(abs(dy).toDouble(), abs(dx).toDouble())).toFloat()
 
-        val (snappedEnd, axisSnapped) = when {
+        val [snappedEnd, axisSnapped] = when {
             angleFromHorizontalDeg <= LINE_AXIS_SNAP_DEGREES -> {
                 Offset(rawEnd.x, start.y) to true
             }
@@ -327,7 +323,7 @@ object ShapeRecognizer {
         bounds: Bounds,
     ): RecognizedShape.Star? {
         // Guard: an outline star should not have heavy self-intersections
-        val coarseVerts = simplifyClosedPolygon(
+        val coarseVertices = simplifyClosedPolygon(
             points = resampled,
             epsilon = bounds.diagonal * 0.032f,
             mergeThreshold = bounds.diagonal * 0.06f,
@@ -335,14 +331,14 @@ object ShapeRecognizer {
         )
 
         // Subcase B1: RDP directly found ~10 alternating outer/inner vertices
-        if (coarseVerts.size == 10 && countCyclicProperIntersections(coarseVerts) <= 1) {
-            val center = averagePoint(coarseVerts)
-            val evenRadii = (0 until 10 step 2).map { distance(coarseVerts[it], center) }
-            val oddRadii = (1 until 10 step 2).map { distance(coarseVerts[it], center) }
+        if (coarseVertices.size == 10 && countCyclicProperIntersections(coarseVertices) <= 1) {
+            val center = averagePoint(coarseVertices)
+            val evenRadii = (0 until 10 step 2).map { distance(coarseVertices[it], center) }
+            val oddRadii = (1 until 10 step 2).map { distance(coarseVertices[it], center) }
             val evenMean = evenRadii.average().toFloat()
             val oddMean = oddRadii.average().toFloat()
 
-            val (outerIndices, innerMean, outerMean) = if (evenMean > oddMean) {
+            val [outerIndices, innerMean, outerMean] = if (evenMean > oddMean) {
                 Triple((0 until 10 step 2).toList(), oddMean, evenMean)
             } else {
                 Triple((1 until 10 step 2).toList(), evenMean, oddMean)
@@ -350,8 +346,8 @@ object ShapeRecognizer {
 
             val ratio = if (outerMean > 1e-3f) innerMean / outerMean else 1f
             if (ratio in 0.20f..0.72f) {
-                val outerTips = outerIndices.map { coarseVerts[it] }
-                val innerValleys = (0 until 10).filter { it !in outerIndices }.map { coarseVerts[it] }
+                val outerTips = outerIndices.map { coarseVertices[it] }
+                val innerValleys = (0 until 10).filter { it !in outerIndices }.map { coarseVertices[it] }
                 val strictlyAlternating = outerTips.minOf { distance(it, center) } >
                     innerValleys.maxOf { distance(it, center) } * 0.92f
                 if (strictlyAlternating && hasFiveWellDistributedAngles(outerTips, center)) {
@@ -491,11 +487,11 @@ object ShapeRecognizer {
         if (minSide < bounds.diagonal * 0.18f) return null
 
         val area = abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * 0.5f
-        val bboxArea = (bounds.width * bounds.height).coerceAtLeast(1f)
-        if (area < bboxArea * 0.12f) return null
+        val boundingBoxArea = (bounds.width * bounds.height).coerceAtLeast(1f)
+        if (area < boundingBoxArea * 0.12f) return null
 
         val closedPoly = listOf(a, b, c, a)
-        val (meanDist, maxDist) = polygonFitDistances(resampled, closedPoly)
+        val [meanDist, maxDist] = polygonFitDistances(resampled, closedPoly)
         if (meanDist > bounds.diagonal * 0.068f || maxDist > bounds.diagonal * 0.16f) {
             return null
         }
@@ -533,14 +529,14 @@ object ShapeRecognizer {
             }
         }
 
-        for (verts in candidateVertexSets) {
-            if (countCyclicProperIntersections(verts) > 0) continue
+        for (vertices in candidateVertexSets) {
+            if (countCyclicProperIntersections(vertices) > 0) continue
 
             // All 4 interior angles should be roughly near 90°
             var angleErrorSum = 0f
             var anglesValid = true
             for (i in 0 until 4) {
-                val angle = interiorAngleDegrees(verts[(i + 3) % 4], verts[i], verts[(i + 1) % 4])
+                val angle = interiorAngleDegrees(vertices[(i + 3) % 4], vertices[i], vertices[(i + 1) % 4])
                 val err = abs(angle - 90f)
                 if (err > 32f) {
                     anglesValid = false
@@ -551,13 +547,13 @@ object ShapeRecognizer {
             if (!anglesValid || (angleErrorSum / 4f) > 19f) continue
 
             // Verify edges are non-degenerate and stroke tightly hugs the 4-sided quad
-            val quadClosed = listOf(verts[0], verts[1], verts[2], verts[3], verts[0])
-            val (quadMeanDist, quadMaxDist) = polygonFitDistances(resampled, quadClosed)
+            val quadClosed = listOf(vertices[0], vertices[1], vertices[2], vertices[3], vertices[0])
+            val [quadMeanDist, quadMaxDist] = polygonFitDistances(resampled, quadClosed)
             if (quadMeanDist > bounds.diagonal * 0.068f || quadMaxDist > bounds.diagonal * 0.16f) {
                 continue
             }
 
-            val rectBounds = computeBounds(verts)
+            val rectBounds = computeBounds(vertices)
             val rawW = rectBounds.width
             val rawH = rectBounds.height
             if (rawW < 10f || rawH < 10f) continue
@@ -606,7 +602,7 @@ object ShapeRecognizer {
         if (rxRaw < 8f || ryRaw < 8f) return null
 
         val aspectRatio = rxRaw / ryRaw
-        if (aspectRatio < 0.28f || aspectRatio > 3.5f) return null
+        if (aspectRatio !in 0.28f..3.5f) return null
 
         val center = Offset(
             x = (bounds.minX + bounds.maxX) * 0.5f,
@@ -615,23 +611,23 @@ object ShapeRecognizer {
 
         // Ensure stroke sweeps roughly one full revolution (~360°), rejecting spirals & figure-8s
         val totalSweepDeg = abs(computeSignedAngularSweepDegrees(resampled, center))
-        if (totalSweepDeg < 275f || totalSweepDeg > 475f) return null
+        if (totalSweepDeg !in 275f..475f) return null
 
         // Normalized elliptical radial distance: 1.0 everywhere on a true ellipse
-        val normalizedDists = FloatArray(resampled.size) { i ->
+        val normalizedDistances = FloatArray(resampled.size) { i ->
             val nx = (resampled[i].x - center.x) / rxRaw
             val ny = (resampled[i].y - center.y) / ryRaw
             hypot(nx, ny)
         }
 
-        val meanD = normalizedDists.average().toFloat()
-        if (meanD < 0.78f || meanD > 1.20f) return null
+        val meanD = normalizedDistances.average().toFloat()
+        if (meanD !in 0.78f..1.20f) return null
 
         var sumSq = 0f
         var maxDev = 0f
         var euclideanErrSum = 0f
         for (i in resampled.indices) {
-            val d = normalizedDists[i]
+            val d = normalizedDistances[i]
             val dev = abs(d - meanD)
             if (dev > maxDev) maxDev = dev
             sumSq += dev * dev
@@ -769,7 +765,7 @@ object ShapeRecognizer {
     }
 
     /**
-     * Simplifies a closed stroke via Ramer-Douglas-Peucker, merges closely adjacent vertices,
+     * Simplifies a closed stroke via recursive polyline simplification (RDP), merges closely adjacent vertices,
      * and cyclically removes nearly collinear seam points (so shapes started mid-edge still yield
      * exact corner counts).
      */
