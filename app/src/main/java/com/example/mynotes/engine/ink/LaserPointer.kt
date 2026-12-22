@@ -157,17 +157,14 @@ object LaserPointerMath {
                 ),
             )
         }
-        val last = points.lastOrNull()
-        if (last == null) {
-            return listOf(
-                LaserTrailPoint(
-                    worldX = worldX,
-                    worldY = worldY,
-                    timestampMs = nowMs,
-                    cumulativeDistWorld = 0f,
-                ),
-            )
-        }
+        val last = points.lastOrNull() ?: return listOf(
+            LaserTrailPoint(
+                worldX = worldX,
+                worldY = worldY,
+                timestampMs = nowMs,
+                cumulativeDistWorld = 0f,
+            ),
+        )
         val dist = hypot(worldX - last.worldX, worldY - last.worldY)
         if (dist < MIN_SAMPLE_DISTANCE_WORLD) {
             // Refresh timestamp of latest point if user holds the stylus stationary so the tip stays lit
@@ -245,7 +242,7 @@ object LaserPointerMath {
         val c = v * s
         val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
         val m = v - c
-        val (rf, gf, bf) = when {
+        val [rf, gf, bf] = when {
             h < 60f -> Triple(c, x, 0f)
             h < 120f -> Triple(x, c, 0f)
             h < 180f -> Triple(0f, c, x)

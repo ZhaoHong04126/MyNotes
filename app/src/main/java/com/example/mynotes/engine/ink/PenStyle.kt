@@ -64,8 +64,6 @@ enum class PenStyle(
     );
 
     companion object {
-        const val PENCIL_ALPHA: Float = 0.72f
-
         const val STORAGE_ID_FOUNTAIN: Byte = 0
         const val STORAGE_ID_BALLPOINT: Byte = 2
         const val STORAGE_ID_CALLIGRAPHY: Byte = 3

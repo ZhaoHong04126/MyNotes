@@ -1,6 +1,5 @@
 package com.example.mynotes.engine.ink
 
-import android.graphics.Matrix
 import androidx.compose.ui.geometry.Offset
 
 /**
@@ -14,9 +13,6 @@ data class CanvasViewportTransform(
     val scale: Float = 1f,
     val offset: Offset = Offset.Zero,
 ) {
-    val isIdentity: Boolean
-        get() = scale == 1f && offset == Offset.Zero
-
     fun worldToScreen(worldX: Float, worldY: Float): Offset = Offset(
         x = worldX * scale + offset.x,
         y = worldY * scale + offset.y,
@@ -26,24 +22,6 @@ data class CanvasViewportTransform(
         x = (screenX - offset.x) / scale,
         y = (screenY - offset.y) / scale,
     )
-
-    /**
-     * Populates [outMatrix] with `world -> view`: `scale(s, s)` followed by `postTranslate(ox, oy)`.
-     */
-    fun populateWorldToViewMatrix(outMatrix: Matrix) {
-        outMatrix.reset()
-        outMatrix.setScale(scale, scale)
-        outMatrix.postTranslate(offset.x, offset.y)
-    }
-
-    /**
-     * Populates [outMatrix] with `view -> world`: `translate(-ox, -oy)` followed by `postScale(1/s, 1/s)`.
-     */
-    fun populateViewToWorldMatrix(outMatrix: Matrix) {
-        outMatrix.reset()
-        outMatrix.setTranslate(-offset.x, -offset.y)
-        outMatrix.postScale(1f / scale, 1f / scale)
-    }
 
     /**
      * Applies a finger pinch-to-zoom + pan gesture anchored at [centroid] in screen coordinates.

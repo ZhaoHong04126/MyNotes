@@ -86,9 +86,9 @@ object SelectionResizeTransform {
         val curVecX = (initCornerX + dragDeltaLocalX) - anchorX
         val curVecY = (initCornerY + dragDeltaLocalY) - anchorY
 
-        val diagLenSq = origVecX * origVecX + origVecY * origVecY
-        val rawScale = if (diagLenSq > 1e-4f) {
-            (curVecX * origVecX + curVecY * origVecY) / diagLenSq
+        val diagonalLengthSquared = origVecX * origVecX + origVecY * origVecY
+        val rawScale = if (diagonalLengthSquared > 1e-4f) {
+            (curVecX * origVecX + curVecY * origVecY) / diagonalLengthSquared
         } else {
             1f
         }

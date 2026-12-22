@@ -97,21 +97,18 @@ object BuiltinElementPresets {
             BADGE_IMPORTANT -> drawPillBadge(
                 canvas, width, height,
                 bgColor = 0xFFDC2626.toInt(),
-                textColor = Color.WHITE,
                 label = "Important",
                 icon = "!",
             )
             TAG_EXAMPLE -> drawPillBadge(
                 canvas, width, height,
                 bgColor = 0xFF2563EB.toInt(),
-                textColor = Color.WHITE,
                 label = "Example",
                 icon = null,
             )
             TAG_PROOF -> drawPillBadge(
                 canvas, width, height,
                 bgColor = 0xFF0F766E.toInt(),
-                textColor = Color.WHITE,
                 label = "Proof",
                 icon = null,
             )
@@ -133,12 +130,11 @@ object BuiltinElementPresets {
         val ux = dirX / len
         val uy = dirY / len
         val px = -uy
-        val py = ux
         val path = Path().apply {
             moveTo(tipX, tipY)
-            lineTo(tipX - ux * size + px * size * 0.55f, tipY - uy * size + py * size * 0.55f)
+            lineTo(tipX - ux * size + px * size * 0.55f, tipY - uy * size + ux * size * 0.55f)
             moveTo(tipX, tipY)
-            lineTo(tipX - ux * size - px * size * 0.55f, tipY - uy * size - py * size * 0.55f)
+            lineTo(tipX - ux * size - px * size * 0.55f, tipY - uy * size - ux * size * 0.55f)
         }
         canvas.drawPath(path, paint)
     }
@@ -232,7 +228,6 @@ object BuiltinElementPresets {
         val zEndX = cx
         val zEndY = cy - len * 1.08f
         val yEndX = cx + len * 1.02f
-        val yEndY = cy
         val xEndX = cx - len * 0.72f
         val xEndY = cy + len * 0.56f
 
@@ -243,15 +238,15 @@ object BuiltinElementPresets {
 
         // Solid positive axes
         canvas.drawLine(cx, cy, zEndX, zEndY, axisPaint)
-        canvas.drawLine(cx, cy, yEndX, yEndY, axisPaint)
+        canvas.drawLine(cx, cy, yEndX, cy, axisPaint)
         canvas.drawLine(cx, cy, xEndX, xEndY, axisPaint)
 
         drawArrowHead(canvas, zEndX, zEndY, 0f, -1f, arrowSize, axisPaint)
-        drawArrowHead(canvas, yEndX, yEndY, 1f, 0f, arrowSize, axisPaint)
+        drawArrowHead(canvas, yEndX, cy, 1f, 0f, arrowSize, axisPaint)
         drawArrowHead(canvas, xEndX, xEndY, xEndX - cx, xEndY - cy, arrowSize, axisPaint)
 
         canvas.drawText("z", zEndX + m * 0.03f, zEndY + labelPaint.textSize * 0.6f, labelPaint)
-        canvas.drawText("y", yEndX - labelPaint.textSize * 0.5f, yEndY - m * 0.04f, labelPaint)
+        canvas.drawText("y", yEndX - labelPaint.textSize * 0.5f, cy - m * 0.04f, labelPaint)
         canvas.drawText("x", xEndX - labelPaint.textSize * 0.65f, xEndY + labelPaint.textSize * 0.75f, labelPaint)
         labelPaint.textSize *= 0.8f
         canvas.drawText("O", cx - labelPaint.textSize * 0.9f, cy - m * 0.025f, labelPaint)
@@ -459,12 +454,10 @@ object BuiltinElementPresets {
     ) {
         val m = min(w, h)
         val pad = m * 0.05f
-        val left = pad
-        val top = pad
         val right = w - pad
         val bottom = h - pad
-        val nw = right - left
-        val nh = bottom - top
+        val nw = right - pad
+        val nh = bottom - pad
         val fold = min(nw, nh) * 0.18f
         val corner = min(nw, nh) * 0.05f
 
@@ -474,22 +467,22 @@ object BuiltinElementPresets {
             style = Paint.Style.FILL
         }
         val shadowPath = Path().apply {
-            moveTo(left + corner, top + m * 0.025f)
-            lineTo(right, top + m * 0.025f)
+            moveTo(pad + corner, pad + m * 0.025f)
+            lineTo(right, pad + m * 0.025f)
             lineTo(right, bottom - fold + m * 0.025f)
             lineTo(right - fold, bottom + m * 0.025f)
-            lineTo(left, bottom + m * 0.025f)
+            lineTo(pad, bottom + m * 0.025f)
             close()
         }
         canvas.drawPath(shadowPath, shadowPaint)
 
         // Sticky note body with folded bottom-right corner
         val bodyPath = Path().apply {
-            moveTo(left, top)
-            lineTo(right, top)
+            moveTo(pad, pad)
+            lineTo(right, pad)
             lineTo(right, bottom - fold)
             lineTo(right - fold, bottom)
-            lineTo(left, bottom)
+            lineTo(pad, bottom)
             close()
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -503,7 +496,7 @@ object BuiltinElementPresets {
             color = headerColor
             style = Paint.Style.FILL
         }
-        canvas.drawRect(left, top, right, top + nh * 0.15f, stripPaint)
+        canvas.drawRect(pad, pad, right, pad + nh * 0.15f, stripPaint)
 
         // Folded corner flap
         val foldPath = Path().apply {
@@ -532,7 +525,6 @@ object BuiltinElementPresets {
         w: Float,
         h: Float,
         bgColor: Int,
-        textColor: Int,
         label: String,
         icon: String?,
     ) {
@@ -555,7 +547,7 @@ object BuiltinElementPresets {
 
         val display = if (icon != null) "$icon  $label" else label
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = textColor
+            color = Color.WHITE
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             textSize = rect.height() * 0.44f

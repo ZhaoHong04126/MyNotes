@@ -9,7 +9,7 @@ import kotlin.math.min
 
 /**
  * Pure-Kotlin weighted color sample used to determine the dominant ink color and detect
- * multi-color selections without requiring native Android / Jetpack Ink JNI bindings in tests.
+ * multicolor selections without requiring native Android / Jetpack Ink JNI bindings in tests.
  */
 data class WeightedColorSample(
     val colorArgb: Int,
@@ -51,7 +51,7 @@ data class ColorStrokeCluster(
 )
 
 /**
- * Result of spatially segmenting a multi-color math expression along X.
+ * Result of spatially segmenting a multicolor math expression along X.
  */
 data class MathColorSegmentation(
     val clusters: List<ColorStrokeCluster>,
@@ -68,7 +68,7 @@ data class ColoredTextAssembly(
 )
 
 /**
- * Extracts dominant/distinct handwritten ink colors and spatially segments multi-color strokes
+ * Extracts dominant/distinct handwritten ink colors and spatially segments multicolor strokes
  * into ordered same-color runs so both Text (`T`) and Math (`Σ`) conversions preserve the exact
  * ink color of every word or sub-expression.
  */
@@ -87,7 +87,7 @@ object StrokeColorAnalyzer {
         }
 
         val penStrokes = selectedStrokes.filterNot { InkEraserEngine.isHighlighterStroke(it) }
-        val effectiveStrokes = if (penStrokes.isNotEmpty()) penStrokes else selectedStrokes
+        val effectiveStrokes = penStrokes.ifEmpty { selectedStrokes }
 
         val scratch = StrokeInput()
         val samples = ArrayList<WeightedColorSample>(effectiveStrokes.size)
@@ -132,10 +132,10 @@ object StrokeColorAnalyzer {
         }
 
         val weightsByColor = LinkedHashMap<Int, Float>()
-        for (sample in samples) {
-            if (sample.weight <= 0f) continue
-            val opaque = InkColorPalette.toOpaqueArgb(sample.colorArgb)
-            weightsByColor[opaque] = (weightsByColor[opaque] ?: 0f) + sample.weight
+        for ([colorArgb, weight] in samples) {
+            if (weight <= 0f) continue
+            val opaque = InkColorPalette.toOpaqueArgb(colorArgb)
+            weightsByColor[opaque] = (weightsByColor[opaque] ?: 0f) + weight
         }
 
         if (weightsByColor.isEmpty()) {
@@ -146,7 +146,7 @@ object StrokeColorAnalyzer {
         }
 
         val visibleColors = weightsByColor.filterKeys { !isNearWhite(it) }
-        val effectiveMap = if (visibleColors.isNotEmpty()) visibleColors else weightsByColor
+        val effectiveMap = visibleColors.ifEmpty { weightsByColor }
 
         val ordered = effectiveMap.entries
             .sortedByDescending { it.value }
@@ -171,12 +171,10 @@ object StrokeColorAnalyzer {
         val indexedPen = selectedStrokes.mapIndexedNotNull { idx, stroke ->
             if (InkEraserEngine.isHighlighterStroke(stroke)) null else idx to stroke
         }
-        val effective = if (indexedPen.isNotEmpty()) {
-            indexedPen
-        } else {
+        val effective = indexedPen.ifEmpty {
             selectedStrokes.mapIndexed { idx, stroke -> idx to stroke }
         }
-        return effective.mapNotNull { (idx, stroke) ->
+        return effective.mapNotNull { [idx, stroke] ->
             val box = stroke.shape.computeBoundingBox() ?: return@mapNotNull null
             val opaque = resolveVisibleColor(stroke.brush.colorIntArgb)
             PositionedColorStroke(
@@ -297,9 +295,9 @@ object StrokeColorAnalyzer {
     }
 
     /**
-     * Segments strokes into left-to-right same-color horizontal runs for multi-color Math OCR,
+     * Segments strokes into left-to-right same-color horizontal runs for multicolor Math OCR,
      * checking whether consecutive color runs are cleanly separable horizontally (so vertically
-     * stacked structures like multi-color fractions `\frac{blue}{black}` are not broken apart).
+     * stacked structures like multicolor fractions `\frac{blue}{black}` are not broken apart).
      */
     fun segmentStrokesForMath(items: List<PositionedColorStroke>): MathColorSegmentation {
         if (items.isEmpty()) {
@@ -396,7 +394,7 @@ object StrokeColorAnalyzer {
         val spans = mutableListOf<ColoredTextSpan>()
         val safeLineHeight = referenceLineHeight.coerceAtLeast(20f)
 
-        valid.forEachIndexed { idx, (cluster, rawText) ->
+        valid.forEachIndexed { idx, [cluster, rawText] ->
             val piece = rawText.trim()
             if (idx > 0) {
                 val prevCluster = valid[idx - 1].first

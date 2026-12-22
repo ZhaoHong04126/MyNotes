@@ -33,7 +33,7 @@ data class HighlighterSettings(
 
 /**
  * Smart straight-line helper for the Highlighter tool:
- * - Constrains a drag gesture from [start] to [rawEnd] into a clean straight segment.
+ * - Constrains a drag gesture from `start` to `rawEnd` into a clean straight segment.
  * - Snaps to exact horizontal (`0°`) or vertical (`90°`) when within `±5°` for neat underlining
  *   of formulas, headings, and definitions.
  * - Constructs a valid Jetpack Ink [Stroke] with evenly interpolated inputs so it renders with
@@ -115,6 +115,6 @@ object StraightLineHighlighter {
                 pressure = 0.5f,
             )
         }
-        return Stroke(brush = brush, inputs = batch.toImmutable())
+        return Stroke(brush = brush, inputs = batch)
     }
 }

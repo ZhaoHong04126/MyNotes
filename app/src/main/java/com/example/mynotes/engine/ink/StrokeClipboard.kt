@@ -56,7 +56,7 @@ sealed class CopiedBlockPayload {
 
 /**
  * Process-scoped in-memory clipboard for [MathBlock] and [TextBlock] items, coordinated with
- * [StrokeClipboardStore] via [lastCopiedKind] so Paste always inserts the most recently
+ * [StrokeClipboardStore] via [StrokeClipboardStore.resolvedActiveKind] so Paste always inserts the most recently
  * cut or copied element (strokes, formula, or text).
  */
 object BlockClipboardStore {
@@ -138,7 +138,6 @@ object StrokeClipboardStore {
     val payload: StateFlow<CopiedStrokesPayload?> = _payload.asStateFlow()
 
     private val _lastCopiedKind = MutableStateFlow<ClipboardContentKind?>(null)
-    val lastCopiedKind: StateFlow<ClipboardContentKind?> = _lastCopiedKind.asStateFlow()
 
     val current: CopiedStrokesPayload?
         get() = _payload.value
@@ -239,7 +238,7 @@ object StrokePastePlacement {
      * floating action bar or toolbar):
      * - On the same page as the source (when [samePageVisible] is true):
      *   - First paste after a Cut lands at the original position (`0, 0`).
-     *   - Copy pastes (and subsequent pastes after a Cut) cascade diagonally by
+     *   - Pastes after a Copy (and subsequent pastes after a Cut) cascade diagonally by
      *     [CASCADE_OFFSET_WORLD] while staying clamped within the page sheet.
      * - On another page (or when the source location is off-screen):
      *   - Centers the pasted strokes at [fallbackCenterLocal] (typically the visible viewport

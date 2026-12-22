@@ -5,7 +5,7 @@ import kotlin.math.floor
 import kotlin.math.min
 
 /**
- * Pure-Kotlin geometry layout for the continuous vertical multi-page document canvas.
+ * Pure-Kotlin geometry layout for the continuous vertical multipage document canvas.
  *
  * Each page is laid out vertically in Document World Space with A4 aspect ratio (`1000 x 1414`,
  * ratio `0.7072f`) separated by [PAGE_GAP_WORLD]. Individual page strokes & math blocks remain in
@@ -25,8 +25,6 @@ object DocumentLayout {
     const val BOTTOM_OVERSCROLL_PADDING_PX = 48f
 
     fun pageTopWorld(pageIndex: Int): Float = pageIndex.coerceAtLeast(0) * PAGE_STRIDE_WORLD
-
-    fun pageBottomWorld(pageIndex: Int): Float = pageTopWorld(pageIndex) + PAGE_HEIGHT_WORLD
 
     fun totalDocumentHeightWorld(pageCount: Int): Float {
         if (pageCount <= 0) return PAGE_HEIGHT_WORLD

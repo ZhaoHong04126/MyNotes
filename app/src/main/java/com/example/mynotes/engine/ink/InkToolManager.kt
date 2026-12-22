@@ -13,10 +13,6 @@ enum class InkColorPreset(
     val displayName: String,
     val colorArgb: Int,
 ) {
-    BLACK("Black", 0xFF1C1F26.toInt()),
-    BLUE("Blue", 0xFF1E5AA8.toInt()),
-    RED("Red", 0xFFC62828.toInt()),
-    GREEN("Green", 0xFF2E7D32.toInt()),
     YELLOW("Yellow", 0xFFF9A825.toInt()),
 }
 
@@ -56,8 +52,6 @@ data class StrokeThicknessSlots(
         2 -> copy(slot2Thickness = value)
         else -> this
     }
-
-    fun toList(): List<Float> = listOf(slot0Thickness, slot1Thickness, slot2Thickness)
 
     companion object {
         const val SLOT_COUNT = 3
@@ -128,7 +122,6 @@ data class StrokeThicknessSlots(
 object InkToolManager {
     private const val DEFAULT_EPSILON = 0.05f
     const val DEFAULT_HIGHLIGHTER_ALPHA = 0.35f
-    const val DEFAULT_ERASER_RADIUS_PX = 18f
 
     /**
      * Resolves the effective stroke size in world pixels for the given tool and width preset.
@@ -174,30 +167,6 @@ object InkToolManager {
 
     fun createBrush(
         toolType: ToolType,
-        colorPreset: InkColorPreset,
-        widthPreset: StrokeWidthPreset,
-        penStyle: PenStyle = PenStyle.FOUNTAIN,
-    ): Brush = createBrush(
-        toolType = toolType,
-        colorPreset = colorPreset,
-        sizePx = resolveSizePx(toolType, widthPreset),
-        penStyle = penStyle,
-    )
-
-    fun createBrush(
-        toolType: ToolType,
-        colorPreset: InkColorPreset,
-        sizePx: Float,
-        penStyle: PenStyle = PenStyle.FOUNTAIN,
-    ): Brush = createBrush(
-        toolType = toolType,
-        colorArgb = colorPreset.colorArgb,
-        sizePx = sizePx,
-        penStyle = penStyle,
-    )
-
-    fun createBrush(
-        toolType: ToolType,
         colorArgb: Int,
         sizePx: Float,
         highlighterAlpha: Float = DEFAULT_HIGHLIGHTER_ALPHA,
@@ -218,9 +187,9 @@ object InkToolManager {
  * and ARGB / Hex / HSV conversion utilities for the customizable toolbar color palette.
  */
 object InkColorPalette {
-    val BLACK_ARGB: Int = 0xFF1A1C1E.toInt()
-    val BLUE_ARGB: Int = 0xFF1565C0.toInt()
-    val RED_ARGB: Int = 0xFFC62828.toInt()
+    const val BLACK_ARGB: Int = 0xFF1A1C1E.toInt()
+    const val BLUE_ARGB: Int = 0xFF1565C0.toInt()
+    const val RED_ARGB: Int = 0xFFC62828.toInt()
 
     /** The 3 core default Pen colors always pinned at the start of the Pen toolbar. */
     val DEFAULT_COLORS: List<Int> = listOf(
@@ -231,11 +200,11 @@ object InkColorPalette {
 
     const val DEFAULT_COLOR_COUNT: Int = 3
 
-    val HIGHLIGHTER_YELLOW_ARGB: Int = 0xFFFFEB3B.toInt()
-    val HIGHLIGHTER_PINK_ARGB: Int = 0xFFF48FB1.toInt()
-    val HIGHLIGHTER_MINT_ARGB: Int = 0xFFA5D6A7.toInt()
-    val HIGHLIGHTER_SKY_ARGB: Int = 0xFF90CAF9.toInt()
-    val HIGHLIGHTER_LAVENDER_ARGB: Int = 0xFFCE93D8.toInt()
+    const val HIGHLIGHTER_YELLOW_ARGB: Int = 0xFFFFEB3B.toInt()
+    const val HIGHLIGHTER_PINK_ARGB: Int = 0xFFF48FB1.toInt()
+    const val HIGHLIGHTER_MINT_ARGB: Int = 0xFFA5D6A7.toInt()
+    const val HIGHLIGHTER_SKY_ARGB: Int = 0xFF90CAF9.toInt()
+    const val HIGHLIGHTER_LAVENDER_ARGB: Int = 0xFFCE93D8.toInt()
 
     /** The 5 pastel default Highlighter colors independent of the Pen palette. */
     val DEFAULT_HIGHLIGHTER_COLORS: List<Int> = listOf(
@@ -276,8 +245,6 @@ object InkColorPalette {
 
     fun toOpaqueArgb(colorArgb: Int): Int = colorArgb or (0xFF shl 24)
 
-    fun isDefaultColorIndex(index: Int): Boolean = index in 0 until DEFAULT_COLOR_COUNT
-
     fun formatHexRgb(colorArgb: Int): String =
         String.format(Locale.US, "#%06X", colorArgb and 0x00FFFFFF)
 
@@ -292,8 +259,7 @@ object InkColorPalette {
     }
 
     fun chineseDisplayName(colorArgb: Int): String {
-        val opaque = toOpaqueArgb(colorArgb)
-        return when (opaque) {
+        return when (val opaque = toOpaqueArgb(colorArgb)) {
             BLACK_ARGB -> "黑色"
             BLUE_ARGB -> "藍色"
             RED_ARGB -> "紅色"
@@ -317,7 +283,7 @@ object InkColorPalette {
         val c = v * s
         val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
         val m = v - c
-        val (r1, g1, b1) = when {
+        val [r1, g1, b1] = when {
             h < 60f -> Triple(c, x, 0f)
             h < 120f -> Triple(x, c, 0f)
             h < 180f -> Triple(0f, c, x)

@@ -58,11 +58,11 @@ object LassoSelectionManager {
         var polyMinY = Float.POSITIVE_INFINITY
         var polyMaxX = Float.NEGATIVE_INFINITY
         var polyMaxY = Float.NEGATIVE_INFINITY
-        for (p in polygon) {
-            polyMinX = min(polyMinX, p.x)
-            polyMinY = min(polyMinY, p.y)
-            polyMaxX = max(polyMaxX, p.x)
-            polyMaxY = max(polyMaxY, p.y)
+        for ([x, y] in polygon) {
+            polyMinX = min(polyMinX, x)
+            polyMinY = min(polyMinY, y)
+            polyMaxX = max(polyMaxX, x)
+            polyMaxY = max(polyMaxY, y)
         }
 
         val selected = LinkedHashSet<Int>()
@@ -145,15 +145,15 @@ object LassoSelectionManager {
     ): Set<String> {
         if (mathBlocks.isEmpty() || polygon.size < 3) return emptySet()
         val selected = LinkedHashSet<String>()
-        for (block in mathBlocks) {
+        for ([id, _, _, x, y, width, height] in mathBlocks) {
             val bounds = WorldBounds(
-                left = block.x,
-                top = block.y,
-                right = block.x + block.width.coerceAtLeast(1f),
-                bottom = block.y + block.height.coerceAtLeast(1f),
+                left = x,
+                top = y,
+                right = x + width.coerceAtLeast(1f),
+                bottom = y + height.coerceAtLeast(1f),
             )
             if (isBoundsInLasso(bounds, polygon)) {
-                selected.add(block.id)
+                selected.add(id)
             }
         }
         return selected
@@ -170,19 +170,19 @@ object LassoSelectionManager {
     ): Set<String> {
         if (textBlocks.isEmpty() || polygon.size < 3) return emptySet()
         val selected = LinkedHashSet<String>()
-        for (block in textBlocks) {
-            val w = block.width.coerceAtLeast(1f)
-            val h = block.height.coerceAtLeast(1f)
+        for ([id, _, _, x, y, width, height] in textBlocks) {
+            val w = width.coerceAtLeast(1f)
+            val h = height.coerceAtLeast(1f)
             val insetH = min(8f, w * 0.28f)
             val insetV = min(4f, h * 0.22f)
             val bounds = WorldBounds(
-                left = block.x + insetH,
-                top = block.y + insetV,
-                right = (block.x + w - insetH).coerceAtLeast(block.x + insetH + 1f),
-                bottom = (block.y + h - insetV).coerceAtLeast(block.y + insetV + 1f),
+                left = x + insetH,
+                top = y + insetV,
+                right = (x + w - insetH).coerceAtLeast(x + insetH + 1f),
+                bottom = (y + h - insetV).coerceAtLeast(y + insetV + 1f),
             )
             if (isBoundsInLasso(bounds, polygon)) {
-                selected.add(block.id)
+                selected.add(id)
             }
         }
         return selected
@@ -215,23 +215,23 @@ object LassoSelectionManager {
         }
 
         if (selectedMathBlockIds.isNotEmpty()) {
-            for (block in mathBlocks) {
-                if (block.id !in selectedMathBlockIds) continue
-                minX = min(minX, block.x)
-                minY = min(minY, block.y)
-                maxX = max(maxX, block.x + block.width.coerceAtLeast(1f))
-                maxY = max(maxY, block.y + block.height.coerceAtLeast(1f))
+            for ([id, _, _, x, y, width, height] in mathBlocks) {
+                if (id !in selectedMathBlockIds) continue
+                minX = min(minX, x)
+                minY = min(minY, y)
+                maxX = max(maxX, x + width.coerceAtLeast(1f))
+                maxY = max(maxY, y + height.coerceAtLeast(1f))
                 foundAny = true
             }
         }
 
         if (selectedTextBlockIds.isNotEmpty()) {
-            for (block in textBlocks) {
-                if (block.id !in selectedTextBlockIds) continue
-                minX = min(minX, block.x)
-                minY = min(minY, block.y)
-                maxX = max(maxX, block.x + block.width.coerceAtLeast(1f))
-                maxY = max(maxY, block.y + block.height.coerceAtLeast(1f))
+            for ([id, _, _, x, y, width, height] in textBlocks) {
+                if (id !in selectedTextBlockIds) continue
+                minX = min(minX, x)
+                minY = min(minY, y)
+                maxX = max(maxX, x + width.coerceAtLeast(1f))
+                maxY = max(maxY, y + height.coerceAtLeast(1f))
                 foundAny = true
             }
         }
@@ -252,11 +252,11 @@ object LassoSelectionManager {
         var polyMinY = Float.POSITIVE_INFINITY
         var polyMaxX = Float.NEGATIVE_INFINITY
         var polyMaxY = Float.NEGATIVE_INFINITY
-        for (p in polygon) {
-            polyMinX = min(polyMinX, p.x)
-            polyMinY = min(polyMinY, p.y)
-            polyMaxX = max(polyMaxX, p.x)
-            polyMaxY = max(polyMaxY, p.y)
+        for ([x, y] in polygon) {
+            polyMinX = min(polyMinX, x)
+            polyMinY = min(polyMinY, y)
+            polyMaxX = max(polyMaxX, x)
+            polyMaxY = max(polyMaxY, y)
         }
         if (bounds.right < polyMinX || bounds.left > polyMaxX || bounds.bottom < polyMinY || bounds.top > polyMaxY) {
             return false
@@ -278,8 +278,8 @@ object LassoSelectionManager {
             return true
         }
 
-        for (p in polygon) {
-            if (bounds.contains(p.x, p.y)) return true
+        for ([x, y] in polygon) {
+            if (bounds.contains(x, y)) return true
         }
 
         var prev = polygon.last()
@@ -299,7 +299,7 @@ object LassoSelectionManager {
         y2: Float,
         rect: WorldBounds,
     ): Boolean {
-        // Liang-Barsky segment-AABB clipping test
+        // Parametric segment-AABB clipping test
         val dx = x2 - x1
         val dy = y2 - y1
         var tMin = 0f
@@ -354,7 +354,7 @@ object LassoSelectionManager {
                 orientationRadians = scratch.orientationRadians,
             )
         }
-        return Stroke(brush = stroke.brush, inputs = mutable.toImmutable())
+        return Stroke(brush = stroke.brush, inputs = mutable)
     }
 
     /**
@@ -397,22 +397,7 @@ object LassoSelectionManager {
             size = scaledSize,
             epsilon = originalBrush.epsilon.coerceAtLeast(0.01f),
         )
-        return Stroke(brush = scaledBrush, inputs = mutable.toImmutable())
-    }
-
-    /**
-     * Translates all strokes whose indices are in [selectedIndices] by `(dx, dy)`.
-     */
-    fun translateSelectedStrokes(
-        strokes: List<Stroke>,
-        selectedIndices: Set<Int>,
-        dx: Float,
-        dy: Float,
-    ): List<Stroke> {
-        if (selectedIndices.isEmpty() || (dx == 0f && dy == 0f)) return strokes
-        return strokes.mapIndexed { idx, stroke ->
-            if (idx in selectedIndices) translateStroke(stroke, dx, dy) else stroke
-        }
+        return Stroke(brush = scaledBrush, inputs = mutable)
     }
 
     /**
@@ -442,14 +427,10 @@ object LassoSelectionManager {
         } else {
             originalBrush.colorIntArgb
         }
-        val targetSize = if (sizeWorld != null) {
-            sizeWorld.coerceIn(
-                StrokeThicknessSlots.PEN_MIN_THICKNESS,
-                StrokeThicknessSlots.HIGHLIGHTER_MAX_THICKNESS,
-            )
-        } else {
-            originalBrush.size
-        }
+        val targetSize = sizeWorld?.coerceIn(
+            StrokeThicknessSlots.PEN_MIN_THICKNESS,
+            StrokeThicknessSlots.HIGHLIGHTER_MAX_THICKNESS,
+        ) ?: originalBrush.size
         if (targetColor == originalBrush.colorIntArgb && targetSize == originalBrush.size) {
             return stroke
         }

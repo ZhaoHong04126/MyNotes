@@ -35,7 +35,7 @@ enum class EraserSizePreset(
 }
 
 /**
- * Immutable user configuration for the multi-mode Eraser tool.
+ * Immutable user configuration for the multimode Eraser tool.
  */
 data class EraserSettings(
     val mode: EraserMode = EraserMode.WHOLE_STROKE,
@@ -47,7 +47,7 @@ data class EraserSettings(
 }
 
 /**
- * Multi-mode vector ink eraser engine supporting:
+ * Multimode vector ink eraser engine supporting:
  * - **Whole-Stroke Mode**: `androidx.ink.geometry.Intersection` swept parallelogram queries.
  * - **Precision Partial Mode**: Swept-capsule distance partitioning with adaptive local segment
  *   subdivision so sparse strokes never tunnel, reconstructing valid `Stroke`s (`>= 2` points)
@@ -357,13 +357,13 @@ object InkEraserEngine {
             elapsedTimeMillis = elapsed.coerceAtLeast(a.elapsedTimeMillis),
             toolType = a.toolType,
             strokeUnitLengthCm = a.strokeUnitLengthCm,
-            pressure = lerpOptional(a.pressure, b.pressure, clampedT, StrokeInput.NO_PRESSURE),
-            tiltRadians = lerpOptional(a.tiltRadians, b.tiltRadians, clampedT, StrokeInput.NO_TILT),
-            orientationRadians = lerpOptional(a.orientationRadians, b.orientationRadians, clampedT, StrokeInput.NO_ORIENTATION),
+            pressure = interpolateOptional(a.pressure, b.pressure, clampedT, StrokeInput.NO_PRESSURE),
+            tiltRadians = interpolateOptional(a.tiltRadians, b.tiltRadians, clampedT, StrokeInput.NO_TILT),
+            orientationRadians = interpolateOptional(a.orientationRadians, b.orientationRadians, clampedT, StrokeInput.NO_ORIENTATION),
         )
     }
 
-    private fun lerpOptional(a: Float, b: Float, t: Float, sentinel: Float): Float {
+    private fun interpolateOptional(a: Float, b: Float, t: Float, sentinel: Float): Float {
         if (a == sentinel || b == sentinel) return a
         return a + (b - a) * t
     }
@@ -374,23 +374,23 @@ object InkEraserEngine {
         val baseTime = points.first().elapsedTimeMillis
         var lastTime = -1L
 
-        for (pt in points) {
-            val normalizedTime = (pt.elapsedTimeMillis - baseTime).coerceAtLeast(0L)
+        for ([x, y, elapsedTimeMillis, toolType, strokeUnitLengthCm, pressure, tiltRadians, orientationRadians] in points) {
+            val normalizedTime = (elapsedTimeMillis - baseTime).coerceAtLeast(0L)
             val monotonicTime = if (normalizedTime < lastTime) lastTime else normalizedTime
             lastTime = monotonicTime
             batch.add(
-                type = pt.toolType,
-                x = pt.x,
-                y = pt.y,
+                type = toolType,
+                x = x,
+                y = y,
                 elapsedTimeMillis = monotonicTime,
-                strokeUnitLengthCm = pt.strokeUnitLengthCm,
-                pressure = pt.pressure,
-                tiltRadians = pt.tiltRadians,
-                orientationRadians = pt.orientationRadians,
+                strokeUnitLengthCm = strokeUnitLengthCm,
+                pressure = pressure,
+                tiltRadians = tiltRadians,
+                orientationRadians = orientationRadians,
             )
         }
         return if (batch.size >= 2) {
-            Stroke(brush = original.brush, inputs = batch.toImmutable())
+            Stroke(brush = original.brush, inputs = batch)
         } else {
             null
         }

@@ -14,7 +14,10 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.ForegroundColorSpan
 import android.util.LruCache
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withMatrix
+import androidx.core.graphics.withSave
+import androidx.core.graphics.withTranslation
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.ElementBlock
@@ -114,7 +117,7 @@ class PageThumbnailCache(
         ): Bitmap {
             val safeWidth = widthPx.coerceAtLeast(1)
             val safeHeight = heightPx.coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888)
+            val bitmap = createBitmap(safeWidth, safeHeight)
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
 
@@ -140,28 +143,28 @@ class PageThumbnailCache(
             // 1b. Placed Elements (stickers / math diagrams) rendered right above template & below ink
             if (elementBlocks.isNotEmpty()) {
                 val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                for (el in elementBlocks) {
-                    val left = el.x * scale
-                    val top = el.y * scale
-                    val w = (el.width * scale).coerceAtLeast(2f)
-                    val h = (el.height * scale).coerceAtLeast(2f)
-                    canvas.save()
-                    if (el.rotation != 0f) {
-                        canvas.rotate(el.rotation, left + w * 0.5f, top + h * 0.5f)
-                    }
-                    canvas.translate(left, top)
-                    when {
-                        !el.presetKey.isNullOrEmpty() -> {
-                            BuiltinElementPresets.drawPreset(canvas, el.presetKey, w, h)
+                for ([_, _, filePath, presetKey, x, y, width, height, rotation] in elementBlocks) {
+                    val left = x * scale
+                    val top = y * scale
+                    val w = (width * scale).coerceAtLeast(2f)
+                    val h = (height * scale).coerceAtLeast(2f)
+                    canvas.withSave {
+                        if (rotation != 0f) {
+                            rotate(rotation, left + w * 0.5f, top + h * 0.5f)
                         }
-                        !el.filePath.isNullOrEmpty() -> {
-                            val bmp = elementBitmapLoader?.invoke(el.filePath)
-                            if (bmp != null && !bmp.isRecycled) {
-                                canvas.drawBitmap(bmp, null, RectF(0f, 0f, w, h), bmpPaint)
+                        translate(left, top)
+                        when {
+                            !presetKey.isNullOrEmpty() -> {
+                                BuiltinElementPresets.drawPreset(this, presetKey, w, h)
+                            }
+                            !filePath.isNullOrEmpty() -> {
+                                val bmp = elementBitmapLoader?.invoke(filePath)
+                                if (bmp != null && !bmp.isRecycled) {
+                                    drawBitmap(bmp, null, RectF(0f, 0f, w, h), bmpPaint)
+                                }
                             }
                         }
                     }
-                    canvas.restore()
                 }
             }
 
@@ -177,18 +180,18 @@ class PageThumbnailCache(
             }
 
             // 3. Rendered LaTeX MathBlocks fitted proportionally to their relative page bounds
-            for (block in mathBlocks) {
+            for ([_, _, latex, x, y, width, height, fontSize, textColorArgb] in mathBlocks) {
                 val drawable = LatexDrawableRenderer.createDrawable(
-                    latex = block.latex,
-                    textSizePx = block.fontSize.coerceAtLeast(64f),
-                    colorArgb = block.textColorArgb,
+                    latex = latex,
+                    textSizePx = fontSize.coerceAtLeast(64f),
+                    colorArgb = textColorArgb,
                     paddingPx = 4,
                     backgroundColorArgb = Color.TRANSPARENT,
                 ) ?: continue
-                val targetLeft = block.x * scale
-                val targetTop = block.y * scale
-                val targetWidth = (block.width * scale).coerceAtLeast(4f)
-                val targetHeight = (block.height * scale).coerceAtLeast(4f)
+                val targetLeft = x * scale
+                val targetTop = y * scale
+                val targetWidth = (width * scale).coerceAtLeast(4f)
+                val targetHeight = (height * scale).coerceAtLeast(4f)
 
                 val intrinsicW = drawable.intrinsicWidth.coerceAtLeast(1).toFloat()
                 val intrinsicH = drawable.intrinsicHeight.coerceAtLeast(1).toFloat()
@@ -198,12 +201,11 @@ class PageThumbnailCache(
                 val offsetX = targetLeft + (targetWidth - drawnW) * 0.5f
                 val offsetY = targetTop + (targetHeight - drawnH) * 0.5f
 
-                canvas.save()
-                canvas.translate(offsetX, offsetY)
-                canvas.scale(fitScale, fitScale)
-                drawable.setBounds(0, 0, intrinsicW.toInt(), intrinsicH.toInt())
-                drawable.draw(canvas)
-                canvas.restore()
+                canvas.withTranslation(offsetX, offsetY) {
+                    scale(fitScale, fitScale)
+                    drawable.setBounds(0, 0, intrinsicW.toInt(), intrinsicH.toInt())
+                    drawable.draw(this)
+                }
             }
 
             // 4. Printed TextBlocks & Mixed RichTextMathBlocks rendered at relative page coordinates
@@ -240,12 +242,12 @@ class PageThumbnailCache(
                         block.text
                     } else {
                         SpannableString(block.text).apply {
-                            for (span in block.colorSpans) {
-                                val s = span.start.coerceIn(0, length)
-                                val e = span.end.coerceIn(0, length)
+                            for ([start, end, colorArgb] in block.colorSpans) {
+                                val s = start.coerceIn(0, length)
+                                val e = end.coerceIn(0, length)
                                 if (e > s) {
                                     setSpan(
-                                        ForegroundColorSpan(span.colorArgb),
+                                        ForegroundColorSpan(colorArgb),
                                         s,
                                         e,
                                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -260,10 +262,9 @@ class PageThumbnailCache(
                         .setLineSpacing(0f, 1.15f)
                         .setIncludePad(false)
                         .build()
-                    canvas.save()
-                    canvas.translate(left, top)
-                    layout.draw(canvas)
-                    canvas.restore()
+                    canvas.withTranslation(left, top) {
+                        layout.draw(this)
+                    }
                 }
             }
 
@@ -338,40 +339,38 @@ class PageThumbnailCache(
                 var cursorX = left
                 val maxRight = left + maxWidthPx
 
-                for (item in measured) {
-                    if (cursorX > left && cursorX + item.widthPx > maxRight) {
+                for ([segment, colorArgb, widthPx, heightPx, drawable] in measured) {
+                    if (cursorX > left && cursorX + widthPx > maxRight) {
                         cursorY += rowHeight * 1.18f
                         cursorX = left
                     }
-                    when (val seg = item.segment) {
+                    when (segment) {
                         is InlineContentSegment.Text -> {
-                            textPaint.color = item.colorArgb
+                            textPaint.color = colorArgb
                             val baselineY = cursorY + (rowHeight - textRowHeight) * 0.5f - fontMetrics.ascent
-                            canvas.drawText(seg.text, cursorX, baselineY, textPaint)
+                            canvas.drawText(segment.text, cursorX, baselineY, textPaint)
                         }
                         is InlineContentSegment.Math -> {
-                            val drawable = item.drawable
                             if (drawable != null) {
-                                val drawTop = cursorY + (rowHeight - item.heightPx) * 0.5f
-                                canvas.save()
-                                canvas.translate(cursorX, drawTop)
-                                canvas.scale(mathOpticalScale, mathOpticalScale)
-                                drawable.setBounds(
-                                    0,
-                                    0,
-                                    drawable.intrinsicWidth.coerceAtLeast(1),
-                                    drawable.intrinsicHeight.coerceAtLeast(1),
-                                )
-                                drawable.draw(canvas)
-                                canvas.restore()
+                                val drawTop = cursorY + (rowHeight - heightPx) * 0.5f
+                                canvas.withTranslation(cursorX, drawTop) {
+                                    scale(mathOpticalScale, mathOpticalScale)
+                                    drawable.setBounds(
+                                        0,
+                                        0,
+                                        drawable.intrinsicWidth.coerceAtLeast(1),
+                                        drawable.intrinsicHeight.coerceAtLeast(1),
+                                    )
+                                    drawable.draw(this)
+                                }
                             } else {
-                                textPaint.color = item.colorArgb
+                                textPaint.color = colorArgb
                                 val baselineY = cursorY + (rowHeight - textRowHeight) * 0.5f - fontMetrics.ascent
-                                canvas.drawText("$${seg.latex}$", cursorX, baselineY, textPaint)
+                                canvas.drawText("$${segment.latex}$", cursorX, baselineY, textPaint)
                             }
                         }
                     }
-                    cursorX += item.widthPx
+                    cursorX += widthPx
                 }
 
                 cursorY += rowHeight * 1.18f

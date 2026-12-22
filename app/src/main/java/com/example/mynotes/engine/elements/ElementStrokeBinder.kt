@@ -142,11 +142,11 @@ object ElementStrokeBinder {
 
         val elementIdByOldStroke = IdentityHashMap<Stroke, String>()
         val elementsWithBindings = LinkedHashSet<String>()
-        for (el in oldElements) {
-            for (idx in el.attachedStrokeIndices) {
+        for ([id, _, _, _, _, _, _, _, _, attachedStrokeIndices] in oldElements) {
+            for (idx in attachedStrokeIndices) {
                 val stroke = oldStrokes.getOrNull(idx) ?: continue
-                elementIdByOldStroke[stroke] = el.id
-                elementsWithBindings.add(el.id)
+                elementIdByOldStroke[stroke] = id
+                elementsWithBindings.add(id)
             }
         }
         if (elementIdByOldStroke.isEmpty()) return oldElements

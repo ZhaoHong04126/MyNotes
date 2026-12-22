@@ -26,7 +26,7 @@ data class TrimmablePoint(
  * Vector stroke trimmer that permanently cuts and deletes any portion of a `Stroke` extending
  * outside the page bounds (`[0..PAGE_WIDTH_WORLD, 0..PAGE_HEIGHT_WORLD]`).
  *
- * Uses Liang-Barsky line-rectangle clipping on consecutive stroke input segments, interpolating
+ * Uses parametric line-rectangle clipping on consecutive stroke input segments, interpolating
  * boundary intersection coordinates, pressure, tilt, orientation, and timestamps, and splitting
  * a stroke into multiple clean sub-strokes if it leaves the page and re-enters later.
  */
@@ -86,7 +86,7 @@ object PageStrokeClipper {
     }
 
     /**
-     * Pure-Kotlin Liang-Barsky polyline clipper splitting [points] into zero or more sub-polylines
+     * Pure-Kotlin parametric polyline clipper splitting [points] into zero or more sub-polylines
      * strictly contained within `[minX..maxX, minY..maxY]`.
      */
     fun trimPolylineToRect(
@@ -113,7 +113,7 @@ object PageStrokeClipper {
         for (i in 0 until points.lastIndex) {
             val a = points[i]
             val b = points[i + 1]
-            val clipped = clipSegmentLiangBarsky(a.x, a.y, b.x, b.y, minX, minY, maxX, maxY)
+            val clipped = clipSegmentToRect(a.x, a.y, b.x, b.y, minX, minY, maxX, maxY)
 
             if (clipped == null) {
                 if (current.isNotEmpty()) {
@@ -123,7 +123,7 @@ object PageStrokeClipper {
                 continue
             }
 
-            val (t0, t1) = clipped
+            val [t0, t1] = clipped
             val startPt = if (t0 <= EPS) a else interpolate(a, b, t0, minX, minY, maxX, maxY)
             val endPt = if (t1 >= 1f - EPS) b else interpolate(a, b, t1, minX, minY, maxX, maxY)
 
@@ -159,10 +159,10 @@ object PageStrokeClipper {
     }
 
     /**
-     * Liang-Barsky parametric clipping for segment `P(t) = A + t * (B - A)`, `t in [0, 1]`.
+     * Parametric clipping for segment `P(t) = A + t * (B - A)`, `t in [0, 1]`.
      * Returns `(t0, t1)` if any part lies inside `[minX..maxX, minY..maxY]`, or `null` if outside.
      */
-    private fun clipSegmentLiangBarsky(
+    private fun clipSegmentToRect(
         x0: Float,
         y0: Float,
         x1: Float,
@@ -210,9 +210,9 @@ object PageStrokeClipper {
         val x = (a.x + (b.x - a.x) * clampedT).coerceIn(minX, maxX)
         val y = (a.y + (b.y - a.y) * clampedT).coerceIn(minY, maxY)
         val elapsed = a.elapsedTimeMillis + ((b.elapsedTimeMillis - a.elapsedTimeMillis) * clampedT).roundToLong()
-        val pressure = lerpOptional(a.pressure, b.pressure, clampedT, StrokeInput.NO_PRESSURE)
-        val tilt = lerpOptional(a.tiltRadians, b.tiltRadians, clampedT, StrokeInput.NO_TILT)
-        val orientation = lerpOptional(a.orientationRadians, b.orientationRadians, clampedT, StrokeInput.NO_ORIENTATION)
+        val pressure = interpolateOptional(a.pressure, b.pressure, clampedT, StrokeInput.NO_PRESSURE)
+        val tilt = interpolateOptional(a.tiltRadians, b.tiltRadians, clampedT, StrokeInput.NO_TILT)
+        val orientation = interpolateOptional(a.orientationRadians, b.orientationRadians, clampedT, StrokeInput.NO_ORIENTATION)
         return TrimmablePoint(
             x = x,
             y = y,
@@ -225,7 +225,7 @@ object PageStrokeClipper {
         )
     }
 
-    private fun lerpOptional(a: Float, b: Float, t: Float, sentinel: Float): Float {
+    private fun interpolateOptional(a: Float, b: Float, t: Float, sentinel: Float): Float {
         if (a == sentinel || b == sentinel) return a
         return a + (b - a) * t
     }
@@ -242,23 +242,23 @@ object PageStrokeClipper {
         val baseTime = points.first().elapsedTimeMillis
         var lastTime = -1L
 
-        for (pt in points) {
-            val normalizedTime = (pt.elapsedTimeMillis - baseTime).coerceAtLeast(0L)
+        for ([x, y, elapsedTimeMillis, toolType, strokeUnitLengthCm, pressure, tiltRadians, orientationRadians] in points) {
+            val normalizedTime = (elapsedTimeMillis - baseTime).coerceAtLeast(0L)
             val monotonicTime = if (normalizedTime < lastTime) lastTime else normalizedTime
             lastTime = monotonicTime
             batch.add(
-                type = pt.toolType,
-                x = pt.x,
-                y = pt.y,
+                type = toolType,
+                x = x,
+                y = y,
                 elapsedTimeMillis = monotonicTime,
-                strokeUnitLengthCm = pt.strokeUnitLengthCm,
-                pressure = pt.pressure,
-                tiltRadians = pt.tiltRadians,
-                orientationRadians = pt.orientationRadians,
+                strokeUnitLengthCm = strokeUnitLengthCm,
+                pressure = pressure,
+                tiltRadians = tiltRadians,
+                orientationRadians = orientationRadians,
             )
         }
         return if (batch.size > 0) {
-            Stroke(brush = original.brush, inputs = batch.toImmutable())
+            Stroke(brush = original.brush, inputs = batch)
         } else {
             null
         }

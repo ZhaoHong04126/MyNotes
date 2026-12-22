@@ -25,9 +25,6 @@ class UndoRedoManager<T>(
     val undoDepth: Int
         get() = undoStack.size
 
-    val redoDepth: Int
-        get() = redoStack.size
-
     /**
      * Commits a new state snapshot. Does nothing if [newState] equals [currentState].
      */
