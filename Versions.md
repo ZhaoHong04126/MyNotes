@@ -4,6 +4,44 @@
 
 ---
 
+## v0.34.152 — 2026-12-23 (`adf6454`)
+**`ui/` 層警告清理、搜尋欄 `BasicTextField` 遷移至 `TextFieldState` 與 `.gitignore` 整理（+23 項，累計 152 項）**
+
+### 修正與變更
+- **`HomeScreen.kt`（12 項）**：
+  - 將已棄用的 `BasicTextField(value, onValueChange, ...)` 遷移至 `BasicTextField(state = searchFieldState, lineLimits = TextFieldLineLimits.SingleLine, ...)`，搭配 `rememberTextFieldState`、`rememberUpdatedState` 與雙向 `LaunchedEffect` / `snapshotFlow` 同步。
+  - 在 `HomeScreen` 與 `HomeShelfEmptyState` 將 `modifier: Modifier = Modifier` 移為第一個可選參數。
+  - 移除 3 處冗餘 `@OptIn(ExperimentalFoundationApi::class)` 及未使用匯入、簡化 `produceState<Bitmap?>` 為 `produceState`、將 `Quadruple` 改為中括號位置解構 `val [icon, title, subtitle, showCreateCta]`，並修正 KDoc 拼寫（`Notebookshelf` → `notebook shelf`）。
+- **`HomeViewModel.kt`（4 項）**：
+  - 改用 Kotlin 2.5 中括號解構 `[filter, thumbRevisions, elementsPair]` 與 `val [customElements, elementCollections] = elementsPair`；移除未使用的 `toggleSortOrder()`；修正 KDoc 拼寫（`notebookshelf` → `notebook shelf`）。
+- **`ElementDesignerScreen.kt`（2 項）**：
+  - `destinations.forEach` 改用中括號解構 `[id, label, depth]`；於 `DesignerInkHostView` 覆寫並在 `ACTION_UP` 呼叫 `performClick()` 以符合無障礙規範。
+- **`HomeElementsLibraryContent.kt`（2 項）**：
+  - 將 `onDesignElementClick` 移至 `modifier` 之後；`destinations.forEach` 改用中括號解構 `[id, label, depth]`。
+- **`MyNotesApp.kt`（2 項）**：
+  - 修正 KDoc 註解拼寫（`Notebookshelf` → `notebook shelf`、`multi-page` → `multipage`）。
+- **`PageTemplatePicker.kt`（1 項）**：
+  - 將 `PageTemplatePreviewStrip` 的 `modifier: Modifier = Modifier` 移至 `cardWidth` 之前。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.34.152`**（`129 + 23 = 152`）。
+- 後續維護（`eeb0ff4`）：更新 `.gitignore`，加入 `.archify` 以排除不需要追蹤的檔案。
+
+---
+
+## v0.34.129 — 2026-12-23 (`ee2786a`)
+**`engine/shape/` 層警告清理與最後一處 RestrictedApi 錯誤修復（+18 項，累計 129 項）**
+
+### 修正與變更
+- **`ShapeStrokeBuilder.kt`（1 項）**：
+  - 移除 `batch.toImmutable()` 受限 API 呼叫，改為直接傳入 `Stroke(brush = brush, inputs = batch)`。
+- **`ShapeRecognizer.kt`（17 項）**：
+  - 將 4 處位置解構改為中括號語法（`[snappedEnd, axisSnapped]`、`[outerIndices, innerMean, outerMean]`、`[meanDist, maxDist]`、`[quadMeanDist, quadMaxDist]`）。
+  - 將 `closedContour` null 判斷摺疊為 `?: return recognizeStraightLine(...)`。
+  - 將 3 處數值範圍判斷改寫為 `!in 0.28f..3.5f`、`!in 275f..475f`、`!in 0.78f..1.20f`。
+  - 重新命名以消除拼寫提示：`LINE_PERP_DISTANCE_RATIO` → `LINE_PERPENDICULAR_DISTANCE_RATIO`、`maxPerpDist` → `maxPerpendicularDist`、`coarseVerts` → `coarseVertices`、`bboxArea` → `boundingBoxArea`、`verts` → `vertices`、`normalizedDists` → `normalizedDistances`，並修正 KDoc 第 79、772 行語法／拼寫提示。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.34.129`**（`111 + 17 + 1 = 129`）。
+
+---
+
 ## v0.34.111 — 2026-12-23 (`4199248`)
 **`engine/` 層程式碼清理、RestrictedApi 錯誤修復與累計問題數小版本號更新（共 111 項）**
 

@@ -1,6 +1,6 @@
 # MyNotes
 
-[![Version](https://img.shields.io/badge/Version-0.34.111-2563EB?style=flat-square)](Versions.md)
+[![Version](https://img.shields.io/badge/Version-0.34.152-2563EB?style=flat-square)](Versions.md)
 ![Android](https://img.shields.io/badge/Android-API%2026%2B%20%7C%20Target%2037-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
