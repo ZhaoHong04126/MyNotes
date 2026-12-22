@@ -4,6 +4,88 @@
 
 ---
 
+## v0.34.111 — 2026-12-23 (`4199248`)
+**`engine/` 層程式碼清理、RestrictedApi 錯誤修復與累計問題數小版本號更新（共 111 項）**
+
+> 小版本號 `111` 對應自 `v0.34.0` 以來 3 次重構累計修正的 IDE 問題總數：`77f4de4`（20 項）+ `b9d9c82`（5 項）+ `4199248`（86 項）= **111 項**。
+
+### 修正與變更
+- **修復 `androidx.ink` 受限 API 錯誤（5 處 `MutableStrokeInputBatch.toImmutable()`）**：
+  - 於 `InkEraserEngine.kt`、`LassoSelectionManager.kt`（2 處）、`PageStrokeClipper.kt` 與 `StraightLineHighlighter.kt` 直接將 `MutableStrokeInputBatch` 傳入 `Stroke(brush, inputs)`，消除跨 `groupId` 的 RestrictedApi 錯誤。
+- **移除未使用的屬性、函數、常數與列舉值（18 項宣告）**：
+  - `CanvasViewportTransform.kt`：`isIdentity`、`populateWorldToViewMatrix`、`populateViewToWorldMatrix`（及不再使用的 `Matrix` 匯入）。
+  - `DocumentLayout.kt`：`pageBottomWorld`。
+  - `InkToolManager.kt`：`InkColorPreset.BLACK / BLUE / RED / GREEN`、`StrokeThicknessSlots.toList()`、`DEFAULT_ERASER_RADIUS_PX`、2 個未使用的 `createBrush(..., colorPreset, ...)` 重載與單參數 `isDefaultColorIndex(index)`。
+  - `LassoSelectionManager.kt`：`translateSelectedStrokes`。
+  - `PenStyle.kt`：`PENCIL_ALPHA`。
+  - `StrokeClipboard.kt`：公開屬性 `lastCopiedKind`。
+  - `StrokeEraser.kt`：`eraseIntersectingStrokes`（及不再使用的匯入）。
+  - `UndoRedoManager.kt`：`redoDepth`。
+- **Kotlin 2.5 現代化、KTX 擴展與可讀性清理**：
+  - 於 `ElementStrokeBinder.kt`、`InkEraserEngine.kt`、`InkToolManager.kt`、`LaserPointer.kt`、`LassoSelectionManager.kt`、`PageStrokeClipper.kt`、`PageThumbnailRenderer.kt` 與 `StrokeColorAnalyzer.kt` 全面採用中括號解構聲明、lambda 參數解構與 `ifEmpty { ... }`。
+  - 於 `PageThumbnailRenderer.kt` 改用 KTX `createBitmap`、`Canvas.withSave` 與 `Canvas.withTranslation`；於 `InkColorPalette` 將 8 個 ARGB 常數改為 `const val` 並將變數宣告移入 `when`。
+  - 內聯 `BuiltinElementPresets.kt` 的多餘區域變數與常數參數 `textColor`；將 `lerpOptional` 改名為 `interpolateOptional`、`clipSegmentLiangBarsky` 改名為 `clipSegmentToRect`、`diagLenSq` 改名為 `diagonalLengthSquared`，並修正 KDoc 無法解析連結與英文拼寫提示。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.34.111`**。
+
+---
+
+## v0.34.2 — 2026-12-22 (`b9d9c82`)
+**`data/repository/` 與 `domain/model/` 層清理（5 項）**
+
+### 變更
+- `NotebookRepositoryImpl.kt`：將變數 `reindexed` 重新命名為 `updatedPages`。
+- `Element.kt`：移除未使用的常數 `COLLECTION_MATH`。
+- `RichTextMathBlock.kt`：簡化冗餘的 `if` 判斷並將 `delimLen` 重新命名為 `delimiterLength`。
+- `TextBlock.kt`：修正 KDoc 註解拼寫（`multi-color` → `multicolor`）。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.34.2`**。
+
+---
+
+## v0.34.1 — 2026-12-22 (`77f4de4`)
+**`data/local/` 層 lint 與 Kotlin 2.5 警告清理（20 項）**
+
+### 變更
+- `ElementLibraryStorage.kt`：改用中括號位置解構語法、移除多餘的 `maxDim` 參數、改用 KTX `Bitmap.scale`，並將 `mapNotNull { it as? String }` 簡化為 `filterIsInstance<String>()`。
+- `EraserPreferences.kt`、`HighlighterPreferences.kt`、`InkColorPalettePreferences.kt`、`LaserPointerPreferences.kt`、`PenPreferences.kt`、`StrokeThicknessPreferences.kt`：統一改用 KTX `SharedPreferences.edit { ... }`。
+- `InkFileStorage.kt`：將 `baos` 重新命名為 `outputStream`，寫入迴圈改用中括號解構聲明。
+- `NotebookThumbnailManager.kt`：移除多餘的 `Unit` 並妥善保留 `CancellationException`、移除多餘的 `widthPx` 參數，改用 KTX `createBitmap`。
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.34.1`**。
+
+---
+
+## v0.34.0 — 2026-12-22 (`25442ce`)
+**自訂元素設計器（`ElementDesignerScreen`）與 SDK／依賴版本升級**
+
+### 新增
+- **Element Designer 自訂元素設計器（`ui/home/ElementDesignerScreen.kt`）**：
+  - 內建 Jetpack Ink 手繪畫布，支援直接繪製並匯出自訂透明元素素材儲存至元素庫。
+  - 更新 `MyNotesApp.kt` 導覽路由，並於 `HomeElementsLibraryContent.kt` 與 `HomeScreen.kt` 新增設計器入口與圖片匯入按鈕。
+
+### 變更
+- 更新 `app/build.gradle.kts`：`targetSdk` 由 `35` 升級至 **`37`**，`versionName` 更新至 **`0.34.0`**。
+- 更新 `gradle/libs.versions.toml`：`coreKtx` 升級至 **`1.20.0`**，`activityCompose` 升級至 **`1.13.1`**。
+
+---
+
+## v0.33.0 — 2026-12-22 (`9b5e346`)
+**GoodNotes 風格離線元素庫（Elements Library）、圖片匯入、元素筆跡綁定與 ABI 分割**
+
+### 新增
+- **離線元素庫與巢狀分類（`Element.kt`、`ElementLibraryStorage.kt`、`HomeElementsLibraryContent.kt`、`ElementsPopover.kt`）**：
+  - 於書架側邊欄新增「元素庫」入口，支援系統內建向量貼紙／數學圖示預設（`BuiltinElementPresets.kt`）、從相簿匯入圖片（Visual Media Picker，離線縮小並原子寫入 `filesDir/elements/`）、以及可巢狀子分類的自訂資料夾管理。
+  - 編輯器新增 `ElementsPopover` 與 `ElementBlockOverlay`，並以 `ElementBlockFileStorage`（`{pageId}.elements.json`）原子持久化至頁面；同步整合至 `PageThumbnailRenderer`、`NotebookThumbnailManager` 與 `StrokeBitmapRenderer`。
+- **元素與筆跡同步綁定（`ElementStrokeBinder.kt`）**：
+  - 支援在便條／元素上書寫的筆跡自動關聯至該元素，移動／縮放／刪除或局部擦除重排時自動重映射綁定索引。
+- **ABI 分割封裝（`a6c19cc`）**：
+  - 於 `app/build.gradle.kts` 加入 `splits { abi { ... } }`，針對 `arm64-v8a` 與 `x86_64` 分別打包（`isUniversalApk = false`）。
+- **單元測試擴充**：
+  - 新增 `ElementStorageAndPresetsTest` 與 `ElementStrokeBinderTest`。
+
+### 變更
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.33.0`**。
+
+---
+
 ## v0.32.0 — 2026-12-21 (`22305a5`)
 **MyScript Notes 風格字詞拆塊（`TextUnitSplitter`）與鄰近自動群組管理（`TextBlockGroupManager`）**
 

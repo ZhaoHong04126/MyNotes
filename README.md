@@ -1,7 +1,7 @@
 # MyNotes
 
-[![Version](https://img.shields.io/badge/Version-0.32.0-2563EB?style=flat-square)](Versions.md)
-![Android](https://img.shields.io/badge/Android-API%2026%2B%20%7C%20Target%2035-3DDC84?style=flat-square&logo=android&logoColor=white)
+[![Version](https://img.shields.io/badge/Version-0.34.111-2563EB?style=flat-square)](Versions.md)
+![Android](https://img.shields.io/badge/Android-API%2026%2B%20%7C%20Target%2037-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
 ![Jetpack Ink](https://img.shields.io/badge/Jetpack%20Ink-1.0.0-1A73E8?style=flat-square)
@@ -24,7 +24,8 @@
   - **沉浸式滿版書寫、全螢幕檢視、閱讀模式與簡報雷射游標（`LaserPointerOverlay` & `LaserPointerPopover`）**：透過 `WindowInsetsControllerCompat` 自動隱藏底部導覽列與工作列；編輯器支援一鍵切換 **全螢幕** 與 **閱讀模式**（隱藏書寫工具列並鎖定畫布／公式／文字編輯防誤觸）。閱讀模式內建 Samsung Notes 風格 **雷射游標**，提供 **實心光束／中空光束／雷射光點** 與 **流動彩虹／6 色單色**（`SharedPreferences` 持久化），軌跡錨定文件世界座標並於提筆後平滑淡出，同時保留雙指縮放與防手掌誤觸。
 - **平板雙欄書架、第一頁即時預覽與巢狀資料夾／最愛／書籤／垃圾桶管理（`HomeScreen`）**
   - 採用 GoodNotes／Samsung Notes 風格可收合 `220.dp` 左側導覽側邊欄（`HomeNavigationSidebar`），整合「所有筆記」、「已加星號」、「書籤頁面」（跨筆記本一鍵跳轉至對應頁碼）、**支援巢狀子資料夾樹狀展開／收合**的自訂科目「資料夾分類」（含色標、遞迴計數、右欄麵包屑導覽與 `SubfolderGridCard`）及底部版本資訊與「最近刪除」軟刪除垃圾桶（支援還原、永久刪除與清空垃圾桶）。
-  - **第一頁即時內容預覽（`NotebookThumbnailManager`）**：每張筆記本卡片直接呈現第 1 頁的乾淨紙張範本／PDF、手寫筆跡、LaTeX 公式與印刷體文字區塊預覽（`400 × 566 px` 磁碟 PNG 原子快取＋20 MB 記憶體快取，編輯返回即時更新，舊筆記本自動背景補產）。
+  - **第一頁即時內容預覽（`NotebookThumbnailManager`）**：每張筆記本卡片直接呈現第 1 頁的乾淨紙張範本／PDF、元素素材、手寫筆跡、LaTeX 公式與印刷體文字區塊預覽（`400 × 566 px` 磁碟 PNG 原子快取＋20 MB 記憶體快取，編輯返回即時更新，舊筆記本自動背景補產）。
+  - **離線元素庫與自訂元素設計器（`HomeElementsLibraryContent` & `ElementDesignerScreen`）**：內建 GoodNotes 風格元素庫，支援系統向量預設（便條等）、巢狀分類管理、相簿圖片離線匯入，以及使用 Jetpack Ink 手繪透明素材的 **Element Designer**；於編輯器透過 `ElementsPopover` 置入頁面後，支援 `ElementStrokeBinder` 自動綁定元素上的手寫筆跡同步移動與縮放。
   - 右側書架頂部整合搜尋框（`搜尋筆記本...`）、排序切換（`最近修改`／`名稱`）、`+ 子資料夾`（資料夾檢視內）與 `+ 新增筆記本` 主色按鈕，保持底部工作區無遮擋；筆記本卡片支援星號最愛切換、資料夾標籤與三點選單（移動至資料夾、重新命名、移至垃圾桶）。
 - **連續多頁畫布、12 款紙張範本與左側雙欄縮圖側邊欄**
   - 採垂直連續捲動 A4 文件排版（`1000 × 1414` 頁面世界座標、柔和立體紙張陰影與頁間距），內建 **12 款向量紙張範本**（`空白頁面`、`橫線`／窄／寬、`網格`、`方格`窄／寬、`點陣`／窄／寬、`紅邊橫線`、`康乃爾`），並提供 3 欄視覺化 A4 範本選單（`PageTemplatePickerDialog`／`PageTemplatePreviewStrip`）。
@@ -65,7 +66,7 @@
 
 | 類別 | 技術 / 套件 |
 | --- | --- |
-| 語言與 UI | Kotlin `2.5.0`、Jetpack Compose（BOM `2026.12.00`、Material 3）、Material `1.14.0`、Coroutines `1.11.0`、`minSdk = 26`、`targetSdk = 35` |
+| 語言與 UI | Kotlin `2.5.0`、Jetpack Compose（BOM `2026.12.00`、Material 3）、Material `1.14.0`、Coroutines `1.11.0`、`minSdk = 26`、`targetSdk = 37` |
 | 建置系統 | AGP `9.5.3`（內建 Kotlin）、Gradle `9.9.4`、KSP `2.3.15` |
 | 手寫與墨水引擎 | `androidx.ink:*:1.0.0`（`ink-authoring`、`ink-brush`、`ink-strokes`、`ink-geometry`、`ink-rendering`、`ink-storage` 等）、`androidx.graphics:graphics-path:1.1.0` |
 | 本機資料庫 | Room `2.8.5`（KSP + Room Gradle Plugin，Schema 匯出至 `app/schemas/`） |
@@ -82,11 +83,12 @@
 ```text
 app/src/main/java/com/example/mynotes/
 ├── data/
-│   ├── local/          # AppDatabase (Room v4)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)、TextBlockFileStorage (.text.json)、NotebookThumbnailManager、PenPreferences、StrokeThicknessPreferences、InkColorPalettePreferences、EraserPreferences、HighlighterPreferences、LaserPointerPreferences
+│   ├── local/          # AppDatabase (Room v4)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)、TextBlockFileStorage (.text.json)、ElementBlockFileStorage (.elements.json)、ElementLibraryStorage、NotebookThumbnailManager、PenPreferences、StrokeThicknessPreferences、InkColorPalettePreferences、EraserPreferences、HighlighterPreferences、LaserPointerPreferences
 │   └── repository/     # NotebookRepositoryImpl（協調 Room 交易與檔案原子存取）
 ├── domain/
-│   └── model/          # 領域模型（Folder、Notebook、NotePage、BookmarkedPageSummary、PageTemplate、MathBlock、TextBlock / ColoredTextSpan、RichTextMathBlock / InlineMathContentParser、ToolType）
+│   └── model/          # 領域模型（Folder、Notebook、NotePage、BookmarkedPageSummary、PageTemplate、MathBlock、TextBlock / ColoredTextSpan、RichTextMathBlock / InlineMathContentParser、ElementAsset / ElementCollection / ElementBlock、ToolType）
 ├── engine/
+│   ├── elements/       # BuiltinElementPresets（離線向量預設）、ElementStrokeBinder（元素與筆跡索引綁定）
 │   ├── ink/            # InkToolManager、PenStyle、StrokeEraser、InkEraserEngine、StraightLineHighlighter、LaserPointer、LassoSelectionManager、SelectionResizeTransform、StrokeColorAnalyzer、StrokeClipboard / BlockClipboardStore、PageStrokeClipper、UndoRedoManager、CanvasViewportTransform、DocumentLayout、PageTemplateRenderer、PageThumbnailRenderer / PageThumbnailCache
 │   ├── shape/          # ShapeRecognizer（離線純 Kotlin 幾何圖形辨識）、ShapeStrokeBuilder（向量筆跡建構）
 │   ├── ocr/            # StrokeBitmapRenderer、TexletOnnxMathRecognizer、TexletImagePreprocessor、TexletAtomTokenizer、MathImagePreprocessor、Pix2TextOnnxMathRecognizer、ByteLevelBpeTokenizer、MathLatexPostProcessor、LatexDrawableRenderer、MockMathRecognizer、DigitalInkTextRecognizer、MixedContentSegmenter
@@ -94,8 +96,8 @@ app/src/main/java/com/example/mynotes/
 └── ui/
     ├── theme/          # Material 3 色彩與字體主題
     ├── components/     # 共用視覺化元件（PageTemplatePickerDialog、PageTemplatePreviewStrip、PageTemplatePreviewCard）
-    ├── home/           # 平板雙欄書架主畫面（HomeScreen、HomeNavigationSidebar、HomeViewModel）
-    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、ToolIcons、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LaserPointerOverlay、LaserPointerPopover、LassoStylePopover、BlockFloatingActionBar、SelectionCornerHandlesOverlay、MathConversionPreviewCard、TextConversionPreviewCard、MixedConversionPreviewCard、MathBlockOverlay、TextBlockOverlay、InlineMathTextView、InlineTextEditorHelper、TextBlockSizeEstimator、TextUnitSplitter、TextBlockGroupManager）
+    ├── home/           # 平板雙欄書架主畫面（HomeScreen、HomeNavigationSidebar、HomeViewModel、HomeElementsLibraryContent、ElementDesignerScreen）
+    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、ToolIcons、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LaserPointerOverlay、LaserPointerPopover、LassoStylePopover、BlockFloatingActionBar、ElementsPopover、ElementBlockOverlay、SelectionCornerHandlesOverlay、MathConversionPreviewCard、TextConversionPreviewCard、MixedConversionPreviewCard、MathBlockOverlay、TextBlockOverlay、InlineMathTextView、InlineTextEditorHelper、TextBlockSizeEstimator、TextUnitSplitter、TextBlockGroupManager）
     └── MyNotesApp.kt   # Compose Navigation（Home <-> Editor）
 ```
 
@@ -123,7 +125,7 @@ app/src/main/java/com/example/mynotes/
 
 ### 環境需求
 - Android Studio（內建 JDK 17+ / JBR）
-- Android SDK（`minSdk = 26`、`targetSdk = 35`、`compileSdk = 37.1`）
+- Android SDK（`minSdk = 26`、`targetSdk = 37`、`compileSdk = 37.1`）
 
 ### 常用指令（Windows PowerShell）
 
