@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
@@ -133,6 +134,7 @@ private val FavoriteGoldColor = Color(0xFFFFD54F)
 fun HomeScreen(
     viewModel: HomeViewModel,
     onOpenNotebook: (notebookId: String, initialPageIndex: Int) -> Unit,
+    onOpenElementDesigner: (collectionId: String?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -231,6 +233,17 @@ fun HomeScreen(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                         )
                     },
+                    onDesignElementClick = {
+                        val targetCol = if (
+                            activeElementCollectionId == "__all__" ||
+                            activeElementCollectionId == com.example.mynotes.domain.model.ElementAsset.COLLECTION_SYSTEM
+                        ) {
+                            com.example.mynotes.domain.model.ElementAsset.COLLECTION_CUSTOM
+                        } else {
+                            activeElementCollectionId
+                        }
+                        onOpenElementDesigner(targetCol)
+                    },
                     onRequestEmptyTrash = { showEmptyTrashConfirm = true },
                 )
             },
@@ -265,6 +278,17 @@ fun HomeScreen(
                             elementPhotoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                             )
+                        },
+                        onDesignElementClick = {
+                            val targetCol = if (
+                                activeElementCollectionId == "__all__" ||
+                                activeElementCollectionId == com.example.mynotes.domain.model.ElementAsset.COLLECTION_SYSTEM
+                            ) {
+                                com.example.mynotes.domain.model.ElementAsset.COLLECTION_CUSTOM
+                            } else {
+                                activeElementCollectionId
+                            }
+                            onOpenElementDesigner(targetCol)
                         },
                         onCreateCollection = viewModel::createElementCollection,
                         onRenameCollection = viewModel::renameElementCollection,
@@ -1046,6 +1070,7 @@ private fun HomeTopSearchSortBar(
     onCreateNotebookClick: () -> Unit,
     onCreateSubfolderClick: () -> Unit,
     onImportElementClick: () -> Unit,
+    onDesignElementClick: () -> Unit,
     onRequestEmptyTrash: () -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -1269,8 +1294,27 @@ private fun HomeTopSearchSortBar(
                     }
                 }
 
-                // Primary "匯入圖片" Button when viewing Elements Library
+                // "設計素材" + "匯入圖片" Buttons when viewing Elements Library
                 if (uiState.selectedDestination is HomeNavDestination.ElementsLibrary) {
+                    OutlinedButton(
+                        onClick = onDesignElementClick,
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                        modifier = Modifier.height(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Draw,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "設計素材",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
                     Button(
                         onClick = onImportElementClick,
                         shape = RoundedCornerShape(20.dp),

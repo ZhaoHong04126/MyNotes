@@ -13,15 +13,24 @@ import androidx.navigation.navArgument
 import com.example.mynotes.MyNotesApplication
 import com.example.mynotes.ui.editor.EditorScreen
 import com.example.mynotes.ui.editor.EditorViewModel
+import com.example.mynotes.ui.home.ElementDesignerScreen
 import com.example.mynotes.ui.home.HomeScreen
 import com.example.mynotes.ui.home.HomeViewModel
 
 private object AppRoutes {
     const val HOME = "home"
     const val EDITOR = "editor/{notebookId}/{initialPageIndex}"
+    const val ELEMENT_DESIGNER = "element_designer?collectionId={collectionId}"
 
     fun editor(notebookId: String, initialPageIndex: Int = 0): String =
         "editor/$notebookId/$initialPageIndex"
+
+    fun elementDesigner(collectionId: String? = null): String =
+        if (collectionId.isNullOrBlank()) {
+            "element_designer"
+        } else {
+            "element_designer?collectionId=${android.net.Uri.encode(collectionId)}"
+        }
 }
 
 /**
@@ -50,6 +59,29 @@ fun MyNotesApp() {
                 viewModel = homeViewModel,
                 onOpenNotebook = { notebookId, initialPageIndex ->
                     navController.navigate(AppRoutes.editor(notebookId, initialPageIndex))
+                },
+                onOpenElementDesigner = { collectionId ->
+                    navController.navigate(AppRoutes.elementDesigner(collectionId))
+                },
+            )
+        }
+
+        composable(
+            route = AppRoutes.ELEMENT_DESIGNER,
+            arguments = listOf(
+                navArgument("collectionId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
+        ) { backStackEntry ->
+            val collectionId = backStackEntry.arguments?.getString("collectionId")
+            ElementDesignerScreen(
+                elementLibraryStorage = app.elementLibraryStorage,
+                initialCollectionId = collectionId,
+                onNavigateBack = {
+                    navController.popBackStack()
                 },
             )
         }

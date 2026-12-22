@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
@@ -47,6 +48,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -92,6 +94,7 @@ fun HomeElementsLibraryContent(
     onActiveCollectionChange: (String) -> Unit,
     onClearSearch: () -> Unit,
     onImportImageClick: () -> Unit,
+    onDesignElementClick: () -> Unit = {},
     onCreateCollection: (name: String, parentId: String?) -> Unit,
     onRenameCollection: (collectionId: String, newName: String) -> Unit,
     onDeleteCollection: (collectionId: String) -> Unit,
@@ -429,23 +432,40 @@ fun HomeElementsLibraryContent(
                         Text("清除搜尋")
                     }
                 } else if (activeCollectionId != ElementAsset.COLLECTION_SYSTEM) {
-                    Button(
-                        onClick = onImportImageClick,
-                        shape = RoundedCornerShape(20.dp),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            if (activeCustomCollection != null) {
-                                "匯入到「${activeCustomCollection.name}」"
-                            } else {
-                                "匯入圖片素材"
-                            },
-                        )
+                        OutlinedButton(
+                            onClick = onDesignElementClick,
+                            shape = RoundedCornerShape(20.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Draw,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("設計素材畫板")
+                        }
+                        Button(
+                            onClick = onImportImageClick,
+                            shape = RoundedCornerShape(20.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (activeCustomCollection != null) {
+                                    "匯入到「${activeCustomCollection.name}」"
+                                } else {
+                                    "匯入圖片素材"
+                                },
+                            )
+                        }
                     }
                 }
             }
