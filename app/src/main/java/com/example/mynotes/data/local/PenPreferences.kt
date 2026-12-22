@@ -1,6 +1,7 @@
 package com.example.mynotes.data.local
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.mynotes.engine.ink.PenSettings
 import com.example.mynotes.engine.ink.PenStyle
 
@@ -47,14 +48,14 @@ class SharedPreferencesPenSettingsStore(
     }
 
     override fun save(settings: PenSettings) {
-        val editor = prefs.edit()
-            .putString(KEY_ACTIVE_STYLE, settings.activeStyle.name)
-            .putBoolean(KEY_STRAIGHT_LINE, settings.straightLine)
+        prefs.edit {
+            putString(KEY_ACTIVE_STYLE, settings.activeStyle.name)
+            putBoolean(KEY_STRAIGHT_LINE, settings.straightLine)
 
-        for (style in PenStyle.entries) {
-            editor.putFloat(thicknessKeyFor(style), settings.thicknessFor(style))
+            for (style in PenStyle.entries) {
+                putFloat(thicknessKeyFor(style), settings.thicknessFor(style))
+            }
         }
-        editor.apply()
     }
 
     private fun thicknessKeyFor(style: PenStyle): String = "pen_thickness_${style.name}"

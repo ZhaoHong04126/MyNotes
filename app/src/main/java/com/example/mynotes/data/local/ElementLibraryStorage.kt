@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import android.util.LruCache
+import androidx.core.graphics.scale
 import com.example.mynotes.domain.model.ElementAsset
 import com.example.mynotes.domain.model.ElementAssetType
 import com.example.mynotes.domain.model.ElementCollection
@@ -234,7 +235,7 @@ class ElementLibraryStorage(
                 return@withContext null
             }
 
-            val sampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, MAX_IMPORT_DIM_PX)
+            val sampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight)
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -242,13 +243,13 @@ class ElementLibraryStorage(
             val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
                 ?: return@withContext null
 
-            val finalBitmap = scaleDownIfNeeded(decoded, MAX_IMPORT_DIM_PX)
+            val finalBitmap = scaleDownIfNeeded(decoded)
             if (finalBitmap !== decoded) {
                 decoded.recycle()
             }
 
             val aspect = (finalBitmap.width.toFloat() / finalBitmap.height.coerceAtLeast(1)).coerceIn(0.25f, 4f)
-            val (defaultW, defaultH) = computeDefaultWorldSize(aspect)
+            val [defaultW, defaultH] = computeDefaultWorldSize(aspect)
 
             writePngAtomically(destFile, finalBitmap)
             bitmapCache.put(destFile.absolutePath, finalBitmap)
@@ -302,7 +303,7 @@ class ElementLibraryStorage(
         try {
             val aspect = (preferredAspectRatio
                 ?: (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1))).coerceIn(0.2f, 5f)
-            val (defaultW, defaultH) = computeDefaultWorldSize(aspect)
+            val [defaultW, defaultH] = computeDefaultWorldSize(aspect)
             writePngAtomically(destFile, bitmap)
             bitmapCache.put(destFile.absolutePath, bitmap)
 
@@ -482,23 +483,23 @@ class ElementLibraryStorage(
         }
     }
 
-    private fun computeInSampleSize(width: Int, height: Int, maxDim: Int): Int {
+    private fun computeInSampleSize(width: Int, height: Int): Int {
         var inSampleSize = 1
-        while (width / inSampleSize > maxDim * 2 || height / inSampleSize > maxDim * 2) {
+        while (width / inSampleSize > MAX_IMPORT_DIM_PX * 2 || height / inSampleSize > MAX_IMPORT_DIM_PX * 2) {
             inSampleSize *= 2
         }
         return inSampleSize
     }
 
-    private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {
+    private fun scaleDownIfNeeded(bitmap: Bitmap): Bitmap {
         val w = bitmap.width
         val h = bitmap.height
         val longest = maxOf(w, h)
-        if (longest <= maxDim) return bitmap
-        val ratio = maxDim.toFloat() / longest
+        if (longest <= MAX_IMPORT_DIM_PX) return bitmap
+        val ratio = MAX_IMPORT_DIM_PX.toFloat() / longest
         val targetW = (w * ratio).toInt().coerceAtLeast(1)
         val targetH = (h * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        return bitmap.scale(targetW, targetH)
     }
 
     private fun computeDefaultWorldSize(aspect: Float): Pair<Float, Float> {
@@ -592,7 +593,7 @@ internal object ElementLibraryJsonCodec {
     fun decodeStringList(jsonText: String): List<String> {
         val root = SimpleJsonParser(jsonText).parseObject()
         val listAny = root["ids"] as? List<*> ?: return emptyList()
-        return listAny.mapNotNull { it as? String }
+        return listAny.filterIsInstance<String>()
     }
 
     fun encodeCollections(collections: List<ElementCollection>): String {

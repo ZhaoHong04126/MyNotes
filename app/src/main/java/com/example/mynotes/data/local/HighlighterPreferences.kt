@@ -1,6 +1,7 @@
 package com.example.mynotes.data.local
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.mynotes.engine.ink.HighlighterSettings
 
 /**
@@ -49,11 +50,11 @@ class SharedPreferencesHighlighterSettingsStore(
     }
 
     override fun save(settings: HighlighterSettings) {
-        prefs.edit()
-            .putFloat(KEY_WIDTH_WORLD, HighlighterSettings.clampWidth(settings.widthWorld))
-            .putFloat(KEY_OPACITY, HighlighterSettings.clampOpacity(settings.opacity))
-            .putBoolean(KEY_STRAIGHT_LINE, settings.straightLine)
-            .apply()
+        prefs.edit {
+            putFloat(KEY_WIDTH_WORLD, HighlighterSettings.clampWidth(settings.widthWorld))
+            putFloat(KEY_OPACITY, HighlighterSettings.clampOpacity(settings.opacity))
+            putBoolean(KEY_STRAIGHT_LINE, settings.straightLine)
+        }
     }
 
     companion object {

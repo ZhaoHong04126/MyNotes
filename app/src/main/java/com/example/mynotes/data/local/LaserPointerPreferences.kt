@@ -1,6 +1,7 @@
 package com.example.mynotes.data.local
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.mynotes.engine.ink.LaserPointerColorMode
 import com.example.mynotes.engine.ink.LaserPointerSettings
 import com.example.mynotes.engine.ink.LaserPointerStyle
@@ -47,11 +48,11 @@ class SharedPreferencesLaserPointerSettingsStore(
     }
 
     override fun save(settings: LaserPointerSettings) {
-        prefs.edit()
-            .putString(KEY_STYLE, settings.style.name)
-            .putString(KEY_COLOR_MODE, settings.colorMode.name)
-            .putInt(KEY_SINGLE_COLOR_ARGB, settings.singleColorArgb)
-            .apply()
+        prefs.edit {
+            putString(KEY_STYLE, settings.style.name)
+            putString(KEY_COLOR_MODE, settings.colorMode.name)
+            putInt(KEY_SINGLE_COLOR_ARGB, settings.singleColorArgb)
+        }
     }
 
     companion object {

@@ -1,6 +1,7 @@
 package com.example.mynotes.data.local
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.StrokeThicknessSlots
 
@@ -64,7 +65,7 @@ class SharedPreferencesStrokeThicknessStore(
         if (slotIndex !in 0 until StrokeThicknessSlots.SLOT_COUNT) return
         val normalizedTool = normalizeTool(toolType)
         val clamped = StrokeThicknessSlots.clampThickness(normalizedTool, thickness)
-        prefs.edit().putFloat(slotKey(normalizedTool, slotIndex), clamped).apply()
+        prefs.edit { putFloat(slotKey(normalizedTool, slotIndex), clamped) }
     }
 
     override fun saveSelectedSlot(toolType: ToolType, slotIndex: Int) {
@@ -74,7 +75,7 @@ class SharedPreferencesStrokeThicknessStore(
         } else {
             KEY_PEN_SELECTED_SLOT
         }
-        prefs.edit().putInt(key, clampedSlot).apply()
+        prefs.edit { putInt(key, clampedSlot) }
     }
 
     private fun readClamped(toolType: ToolType, slotIndex: Int): Float {

@@ -1,6 +1,7 @@
 package com.example.mynotes.data.local
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.mynotes.engine.ink.EraserMode
 import com.example.mynotes.engine.ink.EraserSettings
 import com.example.mynotes.engine.ink.EraserSizePreset
@@ -45,11 +46,11 @@ class SharedPreferencesEraserSettingsStore(
     }
 
     override fun save(settings: EraserSettings) {
-        prefs.edit()
-            .putString(KEY_MODE, settings.mode.name)
-            .putString(KEY_SIZE_PRESET, settings.sizePreset.name)
-            .putBoolean(KEY_HIGHLIGHTER_ONLY, settings.eraseHighlighterOnly)
-            .apply()
+        prefs.edit {
+            putString(KEY_MODE, settings.mode.name)
+            putString(KEY_SIZE_PRESET, settings.sizePreset.name)
+            putBoolean(KEY_HIGHLIGHTER_ONLY, settings.eraseHighlighterOnly)
+        }
     }
 
     companion object {

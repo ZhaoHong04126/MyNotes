@@ -88,9 +88,9 @@ class InkFileStorage(
             targetFile.parentFile?.mkdirs()
 
             val records = strokes.map { stroke ->
-                val encodedInputs = ByteArrayOutputStream().use { baos ->
-                    stroke.inputs.encode(baos)
-                    baos.toByteArray()
+                val encodedInputs = ByteArrayOutputStream().use { outputStream ->
+                    stroke.inputs.encode(outputStream)
+                    outputStream.toByteArray()
                 }
                 StrokeBinaryRecord(
                     brushFamilyId = brushFamilyToId(stroke.brush.family),
@@ -101,11 +101,11 @@ class InkFileStorage(
                 )
             }
 
-            val payload = ByteArrayOutputStream().use { baos ->
-                DataOutputStream(baos).use { dos ->
+            val payload = ByteArrayOutputStream().use { outputStream ->
+                DataOutputStream(outputStream).use { dos ->
                     InkBinaryFrameCodec.writeRecords(dos, records)
                 }
-                baos.toByteArray()
+                outputStream.toByteArray()
             }
 
             atomicWriteBytes(targetFile, payload)
@@ -227,13 +227,13 @@ internal object InkBinaryFrameCodec {
         dos.writeInt(MAGIC)
         dos.writeInt(FORMAT_VERSION)
         dos.writeInt(records.size)
-        for (record in records) {
-            dos.writeByte(record.brushFamilyId.toInt())
-            dos.writeInt(record.colorIntArgb)
-            dos.writeFloat(record.size)
-            dos.writeFloat(record.epsilon)
-            dos.writeInt(record.encodedInputs.size)
-            dos.write(record.encodedInputs)
+        for ([brushFamilyId, colorIntArgb, size, epsilon, encodedInputs] in records) {
+            dos.writeByte(brushFamilyId.toInt())
+            dos.writeInt(colorIntArgb)
+            dos.writeFloat(size)
+            dos.writeFloat(epsilon)
+            dos.writeInt(encodedInputs.size)
+            dos.write(encodedInputs)
         }
         dos.flush()
     }

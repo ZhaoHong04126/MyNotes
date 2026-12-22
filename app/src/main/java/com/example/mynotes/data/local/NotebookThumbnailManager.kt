@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import androidx.core.graphics.createBitmap
 import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.ElementBlock
 import com.example.mynotes.domain.model.MathBlock
@@ -14,6 +15,7 @@ import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.PageThumbnailCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,7 +93,6 @@ class NotebookThumbnailManager(
                     renderPdfPageIfAvailable(
                         pdfPath = firstPage.pdfAssetPath,
                         pdfPageIndex = firstPage.pdfPageIndex ?: 0,
-                        widthPx = PREVIEW_WIDTH_PX,
                         heightPx = PREVIEW_HEIGHT_PX,
                     )
                 }
@@ -164,10 +165,13 @@ class NotebookThumbnailManager(
         repository: NotebookRepository,
     ) {
         backgroundScope.launch {
-            runCatching {
+            try {
                 generateFromRepository(notebookId, repository)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort background refresh
             }
-            Unit
         }
     }
 
@@ -238,7 +242,6 @@ class NotebookThumbnailManager(
     private fun renderPdfPageIfAvailable(
         pdfPath: String,
         pdfPageIndex: Int,
-        widthPx: Int,
         heightPx: Int,
     ): Bitmap? {
         val file = File(pdfPath)
@@ -248,7 +251,7 @@ class NotebookThumbnailManager(
                 PdfRenderer(pfd).use { renderer ->
                     if (pdfPageIndex !in 0 until renderer.pageCount) return@runCatching null
                     renderer.openPage(pdfPageIndex).use { page ->
-                        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                        val bmp = createBitmap(PREVIEW_WIDTH_PX, heightPx)
                         bmp.eraseColor(android.graphics.Color.WHITE)
                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bmp

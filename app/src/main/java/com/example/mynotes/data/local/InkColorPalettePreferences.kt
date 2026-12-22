@@ -1,6 +1,7 @@
 package com.example.mynotes.data.local
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.InkColorPalette
 
@@ -83,7 +84,7 @@ class SharedPreferencesInkColorPaletteStore(
         } else {
             KEY_PEN_PALETTE_COLORS
         }
-        prefs.edit().putString(key, encoded).apply()
+        prefs.edit { putString(key, encoded) }
     }
 
     override fun saveSelectedColorIndex(toolType: ToolType, index: Int) {
@@ -92,7 +93,7 @@ class SharedPreferencesInkColorPaletteStore(
         } else {
             KEY_PEN_SELECTED_INDEX
         }
-        prefs.edit().putInt(key, index.coerceAtLeast(0)).apply()
+        prefs.edit { putInt(key, index.coerceAtLeast(0)) }
     }
 
     private fun loadPenPalette(): List<Int> {
