@@ -94,7 +94,6 @@ fun HomeElementsLibraryContent(
     onActiveCollectionChange: (String) -> Unit,
     onClearSearch: () -> Unit,
     onImportImageClick: () -> Unit,
-    onDesignElementClick: () -> Unit = {},
     onCreateCollection: (name: String, parentId: String?) -> Unit,
     onRenameCollection: (collectionId: String, newName: String) -> Unit,
     onDeleteCollection: (collectionId: String) -> Unit,
@@ -104,6 +103,7 @@ fun HomeElementsLibraryContent(
     loadBitmap: suspend (String?) -> Bitmap?,
     getCachedBitmap: (String?) -> Bitmap?,
     modifier: Modifier = Modifier,
+    onDesignElementClick: () -> Unit = {},
 ) {
     var activeSystemSub by remember { mutableStateOf<String?>(null) }
     var createCategoryParent by remember { mutableStateOf<ElementCollection?>(null) }
@@ -631,7 +631,7 @@ fun HomeElementsLibraryContent(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    destinations.forEach { (id, label, depth) ->
+                    destinations.forEach { [id, label, depth] ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

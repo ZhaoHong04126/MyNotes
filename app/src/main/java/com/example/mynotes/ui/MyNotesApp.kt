@@ -34,7 +34,7 @@ private object AppRoutes {
 }
 
 /**
- * Root Compose navigation host wiring the Notebookshelf [HomeScreen] and multi-page [EditorScreen].
+ * Root Compose navigation host wiring the notebook shelf [HomeScreen] and multipage [EditorScreen].
  */
 @Composable
 fun MyNotesApp() {

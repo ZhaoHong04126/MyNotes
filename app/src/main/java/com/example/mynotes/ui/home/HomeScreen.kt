@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,6 +44,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Interests
@@ -92,12 +94,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,7 +131,7 @@ import java.util.Locale
 private val FavoriteGoldColor = Color(0xFFFFD54F)
 
 /**
- * GoodNotes / Samsung Notes-style tablet Notebookshelf home screen featuring a collapsible
+ * GoodNotes / Samsung Notes-style tablet notebook shelf home screen featuring a collapsible
  * 220.dp Material 3 left navigation sidebar, top search & sort bar, folder categorization,
  * bookmarked pages view, and soft-delete trash management.
  */
@@ -134,8 +139,8 @@ private val FavoriteGoldColor = Color(0xFFFFD54F)
 fun HomeScreen(
     viewModel: HomeViewModel,
     onOpenNotebook: (notebookId: String, initialPageIndex: Int) -> Unit,
-    onOpenElementDesigner: (collectionId: String?) -> Unit = {},
     modifier: Modifier = Modifier,
+    onOpenElementDesigner: (collectionId: String?) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -917,7 +922,6 @@ private fun SidebarNavItem(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SidebarFolderItem(
     node: FolderTreeNode,
@@ -1074,6 +1078,23 @@ private fun HomeTopSearchSortBar(
     onRequestEmptyTrash: () -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val searchFieldState = rememberTextFieldState(initialText = uiState.searchQuery)
+    val latestQuery by rememberUpdatedState(uiState.searchQuery)
+    val latestOnSearchQueryChange by rememberUpdatedState(onSearchQueryChange)
+
+    LaunchedEffect(uiState.searchQuery) {
+        if (searchFieldState.text.toString() != uiState.searchQuery) {
+            searchFieldState.setTextAndPlaceCursorAtEnd(uiState.searchQuery)
+        }
+    }
+    LaunchedEffect(searchFieldState) {
+        snapshotFlow { searchFieldState.text.toString() }
+            .collect { text ->
+                if (text != latestQuery) {
+                    latestOnSearchQueryChange(text)
+                }
+            }
+    }
 
     val sectionTitle = when (uiState.selectedDestination) {
         HomeNavDestination.AllNotebooks -> "所有筆記"
@@ -1179,9 +1200,8 @@ private fun HomeTopSearchSortBar(
                                 )
                             }
                             BasicTextField(
-                                value = uiState.searchQuery,
-                                onValueChange = onSearchQueryChange,
-                                singleLine = true,
+                                state = searchFieldState,
+                                lineLimits = TextFieldLineLimits.SingleLine,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 ),
@@ -1444,7 +1464,6 @@ private fun HomeTopSearchSortBar(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SubfolderGridCard(
     node: FolderTreeNode,
@@ -1571,7 +1590,6 @@ private fun SubfolderGridCard(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NotebookGridCard(
     notebook: Notebook,
@@ -1591,7 +1609,7 @@ private fun NotebookGridCard(
     var menuExpanded by remember { mutableStateOf(false) }
     val coverColor = Color(notebook.coverColor)
 
-    val previewBitmap by produceState<Bitmap?>(
+    val previewBitmap by produceState(
         initialValue = getCachedThumbnail(notebook.id),
         key1 = notebook.id,
         key2 = thumbnailRevision,
@@ -2015,8 +2033,8 @@ private fun HomeShelfEmptyState(
     searchQuery: String,
     onClearSearch: () -> Unit,
     onCreateClick: () -> Unit,
-    onCreateSubfolderClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onCreateSubfolderClick: (() -> Unit)? = null,
 ) {
     if (searchQuery.isNotBlank()) {
         Column(
@@ -2043,7 +2061,7 @@ private fun HomeShelfEmptyState(
         return
     }
 
-    val (icon, title, subtitle, showCreateCta) = when (destination) {
+    val [icon, title, subtitle, showCreateCta] = when (destination) {
         HomeNavDestination.AllNotebooks -> Quadruple(
             Icons.Rounded.Book,
             "No Notebooks Yet",

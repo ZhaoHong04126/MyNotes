@@ -57,7 +57,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -633,7 +632,7 @@ fun ElementDesignerScreen(
                             .heightIn(max = 220.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
-                        destinations.forEach { (id, label, depth) ->
+                        destinations.forEach { [id, label, depth] ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -914,6 +913,11 @@ private class DesignerInkHostView(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
     }
 
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val toolType = event.getToolType(event.actionIndex)
         val isStylusOrEraser = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
@@ -984,6 +988,7 @@ private class DesignerInkHostView(context: Context) : FrameLayout(context) {
                     }
                     activeStrokeId = null
                 }
+                performClick()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {

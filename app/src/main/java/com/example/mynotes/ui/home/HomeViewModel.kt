@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * Curated notebook cover colors for the notebookshelf grid.
+ * Curated notebook cover colors for the notebook shelf grid.
  */
 object NotebookCoverColors {
     val palette: List<Int> = listOf(
@@ -153,8 +153,8 @@ class HomeViewModel(
         repository.observeFolders(),
         repository.observeBookmarkedPages(),
         combine(controls, thumbnailManager.thumbnailRevisions, elementStateFlow, ::Triple),
-    ) { allNotebooks, folders, allBookmarkedPages, (filter, thumbRevisions, elementsPair) ->
-        val (customElements, elementCollections) = elementsPair
+    ) { allNotebooks, folders, allBookmarkedPages, [filter, thumbRevisions, elementsPair] ->
+        val [customElements, elementCollections] = elementsPair
         val foldersById = folders.associateBy { it.id }
         val validDestination = when (val dest = filter.destination) {
             is HomeNavDestination.FolderView -> {
@@ -364,14 +364,6 @@ class HomeViewModel(
 
     fun updateSearchQuery(query: String) {
         controls.value = controls.value.copy(searchQuery = query)
-    }
-
-    fun toggleSortOrder() {
-        val next = when (controls.value.sortOrder) {
-            NotebookSortOrder.LAST_MODIFIED -> NotebookSortOrder.NAME
-            NotebookSortOrder.NAME -> NotebookSortOrder.LAST_MODIFIED
-        }
-        controls.value = controls.value.copy(sortOrder = next)
     }
 
     fun setSortOrder(order: NotebookSortOrder) {

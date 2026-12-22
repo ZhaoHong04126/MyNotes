@@ -132,8 +132,8 @@ fun PageTemplatePickerDialog(
 fun PageTemplatePreviewStrip(
     selectedTemplate: PageTemplate,
     onSelectTemplate: (PageTemplate) -> Unit,
-    cardWidth: Dp = 74.dp,
     modifier: Modifier = Modifier,
+    cardWidth: Dp = 74.dp,
 ) {
     LazyRow(
         modifier = modifier.fillMaxWidth(),
