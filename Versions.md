@@ -4,6 +4,51 @@
 
 ---
 
+## v0.34.283 — 2026-12-23 (`7eade55`、`2d9bbf7`、`1f338fd`)
+**`ui/editor/` 層全量 IDE 警告清理、Compose 狀態式 API 遷移與 Kotlin 2.5 現代化（+131 項，累計 283 項）**
+
+> 小版本號 `283` 對應 `v0.34.152` 之後 3 次重構提交累計修正的 IDE 問題總數：`7eade55`（72 項）+ `2d9bbf7`（37 項）+ `1f338fd`（22 項）= **131 項**（`152 + 131 = 283`）。
+
+### `7eade55` — 核心編輯器、工具列與畫布清理（72 項）
+- **`BlockFloatingActionBar.kt`（4 項）**：將 `BlockFloatingActionBar` 與 `BlockColorPickerButton` 的 `modifier: Modifier = Modifier` 移為第一個選填參數；改用 `Icons.AutoMirrored.Rounded.CallSplit`；簡化為 `paletteColors.ifEmpty { ... }`。
+- **`EditorScreen.kt`（3 項）**：標題列 `BasicTextField` 遷移至狀態式 `TextFieldState`（`rememberTextFieldState` + `InputTransformation` + `TextFieldLineLimits.SingleLine` + `onKeyboardAction` + `decorator`）；於 `manager.setPrimaryClip` 加上 `@Suppress("UsePropertyAccessSyntax")`；於 `snackbarHostState` 加上 `@Suppress("SpellCheckingInspection")`。
+- **`EditorUiState.kt`（5 項）**：移除未使用的 `zoomScale`、`panOffset`（及 `Offset` 匯入）；簡化 `hasGroupedTextSelection` 與 `currentPageHasContent` 的冗餘 `if`；修正 KDoc `multi-page` → `multipage`。
+- **`EditorViewModel.kt`（33 項）**：5 處位置解構改用 `[...]`；3 處 `for` 迴圈改用解構宣告；移除 7 個未使用函式（`resetZoom`、`toggleFullscreen`、`toggleLaserPointer`、`clearSelectedBlock`、`duplicateSelectedBlock`、`showStatusMessage`、`resolvePrintableInkColor`）；`loadThumbnail` 回傳型別改為非空 `Bitmap`；`delay` 改用 `Duration`（`.milliseconds`）；移除多餘 `super.onCleared()`；簡化 9 處冗餘 `if`（`toggleSidebar`、`selectTool`、`setReadingMode`、`applyPageSnapshot`）；修正 6 處拼寫／註解提示。
+- **`ElementBlockOverlay.kt`（2 項）**：`presets.forEach` 改用 `[factor, label]` 解構；KDoc `right over` → `over`。
+- **`EraserSettingsPopover.kt`（1 項）**：移除冗餘 `@OptIn(ExperimentalFoundationApi::class)` 及匯入。
+- **`FinishedStrokesView.kt`（1 項）**：KDoc `multi-page` → `multipage`。
+- **`HighlighterSettingsPopover.kt`（4 項）**：`Slider` 遷移至 `rememberSliderState` + `LaunchedEffect`；移除冗餘 `@OptIn(ExperimentalFoundationApi::class)`；內聯 `startX` 與 `trackLeft`。
+- **`InkCanvasContainer.kt`（5 項）**：調整 `modifier` 為第一個選填參數；移除未讀取賦值 `currentDragDeltaLocal = Offset.Zero`；2 處 `for` 改用 `[...]` 解構；`InkCanvasHostView` 覆寫並於 `ACTION_UP` 呼叫 `performClick()`。
+- **`InkColorPaletteSelector.kt`（4 項）**：移除未使用的 `slotIndex` 參數（同步更新 `EditorScreen.kt` 呼叫處）；移除冗餘 `@OptIn(ExperimentalFoundationApi::class)`；`val [selRow, selCol]` 解構；`CompactColorField` 遷移至狀態式 `BasicTextField` 搭配 `InputTransformation` 與雙向同步。
+- **`InlineMathTextView.kt`（1 項）**：移除冗餘 `@OptIn(ExperimentalLayoutApi::class)` 及匯入。
+- **`InlineTextEditorHelper.kt`（1 項）**：KDoc `cancelled` → `canceled`。
+- **`LaserPointerOverlay.kt`（5 項）**：補上 `LaserPointerColorMode` 匯入以解析 4 處 KDoc 連結警告；註解 `mid glow` → `mid-glow`。
+- **`LaserPointerPopover.kt`（3 項）**：`SINGLE_COLOR_PRESETS.forEach` 改用 `[colorArgb, nameZh]` 解構；移除冗餘 `@OptIn(ExperimentalFoundationApi::class)`；內聯 `startX`。
+- 其他一併納入該提交之檔案：新增 `.idea/inspectionProfiles/Project_Default.xml` 與 `TEST_CHECKLIST_v0.34.md`。
+
+### `2d9bbf7` — 浮動面板、覆蓋層與文字區塊輔助清理（37 項）
+- **`LassoStylePopover.kt`（1 項）**：`Slider` 遷移至 `key(range) { rememberSliderState(...) }` + `LaunchedEffect`。
+- **`MathBlockOverlay.kt`（1 項）**：將 `MathBlockOverlayLayer` 的 `modifier` 移為第一個選填參數。
+- **`MathConversionPreviewCard.kt`（3 項）**：修正註解 `multi-color` → `multicolor` 與 `\textcolor` 措辭，並於 LaTeX 語法提示 `Text` 加上 `@Suppress("SpellCheckingInspection")`。
+- **`MixedConversionPreviewCard.kt`（6 項）**：移除冗餘 `@OptIn(ExperimentalLayoutApi::class)`；移除字串內多餘的 `\$` 跳脫（一次消除 4 項警告）；拆分過長 KDoc 句子。
+- **`PenSettingsPopover.kt`（4 項）**：`Slider` 遷移至 `rememberSliderState`；`Modifier.offset` 改用 lambda 重載（`IntOffset`）；移除冗餘 `@OptIn(ExperimentalFoundationApi::class)`；內聯 `startX`。
+- **`SelectionCornerHandlesOverlay.kt`（2 項）**：將 `modifier` 移為第一個選填參數；`for ([corner, screenPos] in corners)` 改用中括號解構。
+- **`StrokeThicknessSelector.kt`（4 項）**：`Slider` 遷移至 `key(range) { rememberSliderState(...) }`；移除冗餘 `@OptIn(ExperimentalFoundationApi::class)`；內聯 `startX`；註解 `guide lines` → `guidelines`。
+- **`TextBlockGroupManager.kt`（7 項）**：改用 `ifEmpty`；`candGid` → `candidateGroupId`；2 處迴圈改寫為 `forEach` / `groupingBy().eachCount()`；2 處改用 `firstNotNullOfOrNull`；簡化 `hasGroupedSelection` 冗餘 `if`。
+- **`TextBlockOverlay.kt`（5 項）**：將 `modifier` 移為第一個選填參數；`delay(60L)` 改為 `60.milliseconds`；`BasicTextField` 遷移至 `TextFieldState`；`for ([start, end, colorArgb] in colorSpans)` 解構；KDoc `multi-color` → `multicolor`。
+- **`TextBlockSizeEstimator.kt`（4 項）**：KDoc 改用完整限定名稱 `[com.example.mynotes.domain.model.TextBlock]`；2 處位置解構改用 `[...]`；移除已包含於 `0x2E80..0x9FFF` 的冗餘條件 `0x3000..0x303F`。
+
+### `1f338fd` — 文字轉換預覽、拆分器與工具圖示清理（22 項）
+- **`TextConversionPreviewCard.kt`（2 項）**：移除冗餘 `@OptIn(ExperimentalLayoutApi::class)` 及匯入；拆分過長 KDoc 句子。
+- **`TextUnitSplitter.kt`（5 項）**：`canSplit` 改寫為 `asSequence().filter(...).take(2).count() >= 2`；`splitIntoBlocks` 與 `resolveDominantColor` 改用解構宣告；2 處位置解構改用 `[advanceW, contentH]`、`[mw, mh]`。
+- **`ToolIcons.kt`（15 項）**：統一 6 個圖示 Composable（`PenToolIcon`、`HighlighterToolIcon`、`EraserToolIcon`、`LassoToolIcon`、`ShapeToolIcon`、`TextToolIcon`）的 `modifier: Modifier = Modifier` 為第一個選填參數（12 項），並移除未使用的 `size`、`dp` 匯入；移除 `drawLassoIcon` 未使用的 `stroke` 參數；修正註解 `freeform` → `freehand` 與 `lasso knot` 語法提示。
+
+### 版本檔案更新
+- 更新 `app/build.gradle.kts` 之 `versionName` 至 **`0.34.283`**（`152 + 72 + 37 + 22 = 283`）。
+- 更新 `README.md` 版本徽章至 **`0.34.283`**。
+
+---
+
 ## v0.34.152 — 2026-12-23 (`adf6454`)
 **`ui/` 層警告清理、搜尋欄 `BasicTextField` 遷移至 `TextFieldState` 與 `.gitignore` 整理（+23 項，累計 152 項）**
 
