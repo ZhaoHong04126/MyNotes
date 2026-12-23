@@ -4,6 +4,36 @@
 
 ---
 
+## v0.35.1 — 2026-12-23 (`40c46d7`)
+**單元測試（`app/src/test/`）IDE 警告清理、多重錢號字串插值與命名一致性**
+
+- **`InkEngineUnitTest.kt`**：改用中括號解構 `for ([_, colorArgb] in InkColorPalette.PRESET_STUDY_COLORS)` 與 `val [h, s, v] = InkColorPalette.argbToHsv(colorArgb)`；修正註解文法 `independent from` → `independent of`；變數 `snappedHoriz` → `snappedHorizontal`（保留刻意測試無效十六進位的 `"ZZZZZZ"`）。
+- **`LaserPointerTest.kt`**：將含底線的區域變數 `after4_5s` 重新命名為 `after4500ms`。
+- **`MixedContentAndInlineMathTest.kt`**：L42、L65 改用 Kotlin 多重錢號插值語法 `$$"..."` 並移除無作用的 `.replace("\\$", "$")`；L154、L196、L250 將最後一筆未再讀取新值的 `idx++` 改為 `idx`；L220 註解 `mid bar` → `middle bar`。
+- **`ShapeRecognizerTest.kt`**：`outlineVerts` → `outlineVertices`；移除 `sampleEllipse` 始終為 `64` 的參數 `steps`，改為區域常數 `val steps = 64`。
+- **`TextUnitSplitterTest.kt`**：L32、L35、L43 改用 `$$"..."` 多重錢號插值語法，消除 `\$` 跳脫提示（9 項）。
+- **版本更新**：`app/build.gradle.kts` 之 `versionName` 更新至 **`0.35.1`**；`README.md` 版本徽章同步更新。
+
+---
+
+## v0.35.0 — 2026-12-23 (`4b7000f`)
+**`engine/ocr/` 層與 `AndroidManifest.xml` 全量 IDE 警告清理、Kotlin 2.5 解構與 KTX 化**
+
+- **`AndroidManifest.xml`**：移除未使用的 `xmlns:tools="http://schemas.android.com/tools"` 命名空間宣告。
+- **`ByteLevelBpeTokenizer.kt`**：位置解構改用中括號 `for ([tokenAny, idAny] in vocabObj)`；將 `val c = input[pos++]` 移入 `when` 條件中。
+- **`DigitalInkTextRecognizer.kt`**：改用 `nonHighlighterStrokes.ifEmpty { strokes }`；位置解構改用 `val [resolvedLanguage, downloadedNow]`；`ModelReadiness` 補上具名布林參數；`close()` 中 `runCatching { recognizer.close() }` 改為 `try/catch (_: Throwable)`，消除未使用回傳值警告。
+- **`LatexDrawableRenderer.kt`**：移除正則表達式多餘跳脫 `\]` → `]`；改用 KTX `createBitmap(width, height)`。
+- **`MathImagePreprocessor.kt`**：位置解構改用 `val [cropX0, cropY0, cropW, cropH]`；兩處移除冗餘變數 `val gOffset = planeSize`，改為直接使用 `planeSize`。
+- **`MathLatexPostProcessor.kt`**：`scriptSpaceRegex` 改為 `\s*([_^])\s*`；兩處迴圈改用中括號位置解構 `for ([pattern, replacement] in ...)`。
+- **`MixedContentSegmenter.kt`**：`mapNotNull { [idx, stroke] -> }`；註解 `multi-part` → `multipart`；移除 `GlyphAtom` 未使用的 `centerY`；移除 `buildOverlapAtoms` 始終為 `0f` 的參數 `overlapTolerance`；`detectEqualsSign` 改用 `for ([strokes] in atoms)` 與 `val [s0, s1] = strokes`。
+- **`Pix2TextOnnxMathRecognizer.kt`**：移除未使用的迴圈變數 `step`，改為 `while (decodedStepCount < effectiveMaxNewTokens)`；註解 `multi-dimensional` → `multidimensional`；調整 L25–L26 KDoc 格式以冒號取代外層括號，消除文法檢查誤報。
+- **`StrokeBitmapRenderer.kt`**：移除未使用常數 `TARGET_OUTPUT_HEIGHT_PX`；改用 `penStrokes.ifEmpty { selectedStrokes }`；兩處改用 KTX `createBitmap(...)`。
+- **`TexletImagePreprocessor.kt`**：移除多餘初始化 lambda `{ PAD_FILL }` 與未使用的 `const val PAD_FILL = 0f`；L53 註解 `[0f..255f]` → `[0f, 255f]`。
+- **`TexletOnnxMathRecognizer.kt`**：改用 `validCandidates.ifEmpty { fallbackCandidates }`；移除冗餘 `val pastLen = step`；兩處迴圈改用解構宣告 `for ([tokenId, logProb] in topTokens)` 與 `for ([bIdx, parent, tokenId, newLogProbSum, newStepCount] in expansions)`。
+- **版本更新**：`app/build.gradle.kts` 之 `versionName` 更新至 **`0.35.0`**。
+
+---
+
 ## v0.34.283 — 2026-12-23 (`7eade55`、`2d9bbf7`、`1f338fd`)
 **`ui/editor/` 層全量 IDE 警告清理、Compose 狀態式 API 遷移與 Kotlin 2.5 現代化（+131 項，累計 283 項）**
 
