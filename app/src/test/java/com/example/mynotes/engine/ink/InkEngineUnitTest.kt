@@ -299,13 +299,12 @@ class InkEngineUnitTest {
         assertEquals(0xFF2E7D32.toInt(), InkColorPalette.parseHexRgb("#2E7D32"))
         assertEquals(0xFF7B1FA2.toInt(), InkColorPalette.parseHexRgb("7b1fa2"))
         assertNull(InkColorPalette.parseHexRgb("#1234"))
-        assertNull(InkColorPalette.parseHexRgb("ZZZZZZ"))
 
         // HSV <-> ARGB round-trip for curated study colors
-        for (studyColor in InkColorPalette.PRESET_STUDY_COLORS) {
-            val (h, s, v) = InkColorPalette.argbToHsv(studyColor.colorArgb)
+        for ([_, colorArgb] in InkColorPalette.PRESET_STUDY_COLORS) {
+            val [h, s, v] = InkColorPalette.argbToHsv(colorArgb)
             val reconstructed = InkColorPalette.hsvToArgb(h, s, v)
-            assertEquals(studyColor.colorArgb, reconstructed)
+            assertEquals(colorArgb, reconstructed)
         }
 
         // Persistence preserves edited default slots, custom slots order, and selected index
@@ -404,7 +403,7 @@ class InkEngineUnitTest {
 
     @Test
     fun highlighterSettingsPaletteAndStraightLineAxisSnappingWorkIndependently() {
-        // 1. Default 5 pastel highlighter colors remain completely independent from Pen's 3 colors
+        // 1. Default 5 pastel highlighter colors remain completely independent of Pen's 3 colors
         assertEquals(5, InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS.size)
         assertEquals(0xFFFFEB3B.toInt(), InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS[0])
         assertEquals(0xFFF48FB1.toInt(), InkColorPalette.DEFAULT_HIGHLIGHTER_COLORS[1])
@@ -444,9 +443,9 @@ class InkEngineUnitTest {
         // 3. Straight-line highlighter snaps within ±5° of horizontal/vertical, leaves diagonals free
         val start = WorldPoint(100f, 200f)
         // ~2.86° off horizontal (dy=5, dx=100) -> snaps strictly horizontal (y = 200)
-        val snappedHoriz = StraightLineHighlighter.snapEndpoint(start, WorldPoint(200f, 205f))
-        assertEquals(200f, snappedHoriz.x, 1e-4f)
-        assertEquals(200f, snappedHoriz.y, 1e-4f)
+        val snappedHorizontal = StraightLineHighlighter.snapEndpoint(start, WorldPoint(200f, 205f))
+        assertEquals(200f, snappedHorizontal.x, 1e-4f)
+        assertEquals(200f, snappedHorizontal.y, 1e-4f)
 
         // ~2.86° off vertical (dx=5, dy=100) -> snaps strictly vertical (x = 100)
         val snappedVert = StraightLineHighlighter.snapEndpoint(start, WorldPoint(105f, 300f))

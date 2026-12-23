@@ -29,10 +29,10 @@ class TextUnitSplitterTest {
 
     @Test
     fun tokenize_preservesInlineMathIntact() {
-        val tokens = TextUnitSplitter.tokenize("面積 \$A = \\pi r^2\$ 的公式")
+        val tokens = TextUnitSplitter.tokenize($$"面積 $A = \\pi r^2$ 的公式")
             .filterNot { it.isWhitespace }
             .map { it.text }
-        assertEquals(listOf("面", "積", "\$A = \\pi r^2\$", "的", "公", "式"), tokens)
+        assertEquals(listOf("面", "積", $$"$A = \\pi r^2$", "的", "公", "式"), tokens)
     }
 
     @Test
@@ -40,7 +40,7 @@ class TextUnitSplitterTest {
         assertFalse(TextUnitSplitter.canSplit(""))
         assertFalse(TextUnitSplitter.canSplit("水"))
         assertFalse(TextUnitSplitter.canSplit("Hello"))
-        assertFalse(TextUnitSplitter.canSplit("\$x^2 + 1\$"))
+        assertFalse(TextUnitSplitter.canSplit($$"$x^2 + 1$"))
         assertTrue(TextUnitSplitter.canSplit("你好"))
         assertTrue(TextUnitSplitter.canSplit("Hello world"))
         assertTrue(TextUnitSplitter.canSplit("水A"))

@@ -120,19 +120,19 @@ class ShapeRecognizerTest {
         val cy = 500f
         val outerR = 110f
         val innerR = 44f
-        val outlineVerts = mutableListOf<Offset>()
+        val outlineVertices = mutableListOf<Offset>()
         for (i in 0 until 10) {
             val angle = -PI / 2.0 + i * (PI / 5.0)
             val rad = if (i % 2 == 0) outerR else innerR
-            outlineVerts.add(
+            outlineVertices.add(
                 Offset(
                     x = cx + (cos(angle) * rad).toFloat(),
                     y = cy + (sin(angle) * rad).toFloat(),
                 ),
             )
         }
-        outlineVerts.add(Offset(outlineVerts.first().x + 4f, outlineVerts.first().y + 3f))
-        val stroke = samplePolyline(outlineVerts, pointsPerSegment = 10, jitterAmp = 1.8f)
+        outlineVertices.add(Offset(outlineVertices.first().x + 4f, outlineVertices.first().y + 3f))
+        val stroke = samplePolyline(outlineVertices, pointsPerSegment = 10, jitterAmp = 1.8f)
 
         val result = ShapeRecognizer.recognize(stroke)
         assertTrue("Expected Star from 10-vertex outline, got $result", result is RecognizedShape.Star)
@@ -189,7 +189,6 @@ class ShapeRecognizerTest {
             cy = 500f,
             rx = 88f,
             ry = 82f,
-            steps = 64,
             jitterAmp = 3.2f,
         )
         val circleResult = ShapeRecognizer.recognize(circleStroke)
@@ -205,7 +204,6 @@ class ShapeRecognizerTest {
             cy = 600f,
             rx = 140f,
             ry = 76f,
-            steps = 64,
             jitterAmp = 2.5f,
         )
         val ellipseResult = ShapeRecognizer.recognize(ellipseStroke)
@@ -280,9 +278,9 @@ class ShapeRecognizerTest {
         cy: Float,
         rx: Float,
         ry: Float,
-        steps: Int,
         jitterAmp: Float,
     ): List<Offset> {
+        val steps = 64
         val out = mutableListOf<Offset>()
         for (i in 0..steps) {
             val t = i.toFloat() / steps

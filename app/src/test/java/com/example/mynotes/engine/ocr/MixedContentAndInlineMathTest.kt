@@ -39,7 +39,7 @@ class MixedContentAndInlineMathTest {
 
     @Test
     fun parser_multipleInlineFormulasAndEscapedDollar_preservesExactOffsets() {
-        val content = "價格 \\\$50，若 \$a > 0\$ 且 \$b < 0\$ 則 \$ab < 0\$"
+        val content = $$"價格 \\$50，若 $a > 0$ 且 $b < 0$ 則 $ab < 0$"
         assertTrue(InlineMathContentParser.containsInlineMath(content))
         val segments = InlineMathContentParser.parse(content)
         assertEquals(6, segments.size)
@@ -62,7 +62,7 @@ class MixedContentAndInlineMathTest {
 
     @Test
     fun parser_multiLineMixedContent_preservesOriginalIndicesForColorSpans() {
-        val content = "第一行 \$x^2\$\n第二行 \$\\int f(x) dx\$".replace("\\$", "$")
+        val content = $$"第一行 $x^2$\n第二行 $\\int f(x) dx$"
         val lines = InlineMathContentParser.parseLines(content)
         assertEquals(2, lines.size)
         assertEquals(2, lines[0].size)
@@ -151,7 +151,7 @@ class MixedContentAndInlineMathTest {
         // "dx": separate gap 24f after ")" inside [381..432]
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(381f, 204f, 405f, 252f), blueInkArgb))
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(410f, 220f, 432f, 248f), blueInkArgb))
-        strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(410f, 220f, 432f, 248f), blueInkArgb))
+        strokes.add(SegmentStrokeGeometry(idx, WorldBounds(410f, 220f, 432f, 248f), blueInkArgb))
 
         val clusters = MixedContentSegmenter.segmentAndClassifyGeometry(strokes)
 
@@ -193,7 +193,7 @@ class MixedContentAndInlineMathTest {
         // Fraction a / b at [160..220]: numerator above bar, long horizontal bar, denominator below bar
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(178f, 92f, 200f, 114f))) // numerator
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(160f, 124f, 220f, 128f))) // fraction bar
-        strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(178f, 136f, 200f, 160f))) // denominator
+        strokes.add(SegmentStrokeGeometry(idx, WorldBounds(178f, 136f, 200f, 160f))) // denominator
 
         val clusters = MixedContentSegmenter.segmentAndClassifyGeometry(strokes)
         assertEquals(2, clusters.size)
@@ -217,7 +217,7 @@ class MixedContentAndInlineMathTest {
         // 積 right component "責": x=[161..201], y=[118..198] — has long horizontal bar separating
         // top "龶" from bottom "貝" WITHOUT a vertical stroke crossing down into "貝"!
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(166f, 124f, 196f, 128f), blueInkArgb)) // top bar
-        strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(168f, 136f, 194f, 140f), blueInkArgb)) // mid bar
+        strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(168f, 136f, 194f, 140f), blueInkArgb)) // middle bar
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(179f, 118f, 183f, 148f), blueInkArgb)) // stem stops at bar
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(161f, 148f, 201f, 152f), blueInkArgb)) // long horizontal bar
         // 貝 below bar: x=[166..196], y=[156..198]
@@ -247,7 +247,7 @@ class MixedContentAndInlineMathTest {
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(414f, 138f, 428f, 186f), blueInkArgb))
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(440f, 120f, 467f, 190f), blueInkArgb))
         strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(474f, 148f, 500f, 184f), blueInkArgb))
-        strokes.add(SegmentStrokeGeometry(idx++, WorldBounds(474f, 148f, 500f, 184f), blueInkArgb))
+        strokes.add(SegmentStrokeGeometry(idx, WorldBounds(474f, 148f, 500f, 184f), blueInkArgb))
 
         val clusters = MixedContentSegmenter.segmentAndClassifyGeometry(strokes)
 

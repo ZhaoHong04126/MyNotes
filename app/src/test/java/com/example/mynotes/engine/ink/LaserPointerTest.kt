@@ -101,10 +101,10 @@ class LaserPointerTest {
         val liftedStroke = activeStroke.copy(isActive = false, endedAtMs = 10_100L)
 
         // 4.5 seconds after lift -> still 100% visible and not pruned
-        val after4_5s = LaserPointerMath.pruneExpiredStrokes(listOf(liftedStroke), nowMs = 14_600L)
-        assertEquals(1, after4_5s.size)
-        assertEquals(2, after4_5s.single().points.size)
-        assertEquals(1f, LaserPointerMath.strokeAlpha(after4_5s.single(), nowMs = 14_600L), 1e-4f)
+        val after4500ms = LaserPointerMath.pruneExpiredStrokes(listOf(liftedStroke), nowMs = 14_600L)
+        assertEquals(1, after4500ms.size)
+        assertEquals(2, after4500ms.single().points.size)
+        assertEquals(1f, LaserPointerMath.strokeAlpha(after4500ms.single(), nowMs = 14_600L), 1e-4f)
 
         // 4.8 seconds after lift -> smoothly fading out
         val fadeAlpha = LaserPointerMath.strokeAlpha(liftedStroke, nowMs = 14_900L)
