@@ -36,7 +36,6 @@ import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.NotePage
-import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.ToolType
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.DocumentLayout
@@ -71,13 +70,11 @@ fun InkCanvasContainer(
     selectionPageId: String?,
     selectedStrokeIndices: Set<Int>,
     selectionBoundsLocal: WorldBounds?,
-    selectionResizePreview: ResizePreviewTransform? = null,
     activeTool: ToolType,
     activeBrush: Brush,
     eraserRadiusWorld: Float,
     penStraightLine: Boolean,
     highlighterStraightLine: Boolean,
-    isReadingMode: Boolean = false,
     viewport: CanvasViewportTransform,
     onTransformGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
     onActivePageTouched: (pageIndex: Int) -> Unit,
@@ -89,16 +86,18 @@ fun InkCanvasContainer(
     onLassoCompleted: (pageId: String, List<WorldPoint>) -> Unit,
     onLassoEmptyTap: (pageId: String, WorldPoint) -> Unit,
     onClearSelection: () -> Unit,
-    onFingerTapPage: (pageId: String, WorldPoint) -> Unit = { _, _ -> },
-    onTextToolTap: (pageId: String, WorldPoint) -> Unit = { _, _ -> },
     onSelectionDragPreview: (dxLocal: Float, dyLocal: Float) -> Unit,
     onMoveSelectedStrokes: (dxLocal: Float, dyLocal: Float) -> Unit,
+    modifier: Modifier = Modifier,
+    selectionResizePreview: ResizePreviewTransform? = null,
+    isReadingMode: Boolean = false,
+    onFingerTapPage: (pageId: String, WorldPoint) -> Unit = { _, _ -> },
+    onTextToolTap: (pageId: String, WorldPoint) -> Unit = { _, _ -> },
     movingElementPageId: String? = null,
     movingElementStrokeIndices: Set<Int> = emptySet(),
     movingElementDragOffsetLocal: Offset = Offset.Zero,
     movingElementResizePreview: ResizePreviewTransform? = null,
     elementOverlayContent: @Composable () -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     val latestPages by rememberUpdatedState(pages)
     val latestViewport by rememberUpdatedState(viewport)
@@ -202,7 +201,6 @@ fun InkCanvasContainer(
                                         val dx = currentDragDeltaLocal.x
                                         val dy = currentDragDeltaLocal.y
                                         draggingSelection = false
-                                        currentDragDeltaLocal = Offset.Zero
                                         hostViewRef[0]?.updateExternalSelectionDragOffset(0f, 0f)
                                         if (hypot(dx, dy) > 1.5f) {
                                             latestOnMoveSelected(dx, dy)
@@ -519,13 +517,13 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
             if (strokes.isEmpty()) return
             val groupedByPage = LinkedHashMap<String, MutableList<Stroke>>()
-            for ((strokeId, stroke) in strokes) {
+            for ([strokeId, stroke] in strokes) {
                 val pageId = strokeIdToPageId.remove(strokeId) ?: activeGesturePageId
                 if (pageId.isNotEmpty()) {
                     groupedByPage.getOrPut(pageId) { mutableListOf() }.add(stroke)
                 }
             }
-            for ((pageId, newlyFinished) in groupedByPage) {
+            for ([pageId, newlyFinished] in groupedByPage) {
                 val trimmed = newlyFinished.flatMap { PageStrokeClipper.trimStrokeToPage(it) }
                 if (trimmed.isNotEmpty()) {
                     finishedStrokesView.addPendingFinishedStrokes(pageId, trimmed)
@@ -642,6 +640,11 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 }
             }
         }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
         return true
     }
 
@@ -1070,6 +1073,9 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 reportTempEraser(isHardwareEraserActive(event, pointerIndex))
                 parent?.requestDisallowInterceptTouchEvent(false)
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    performClick()
+                }
                 return true
             }
 

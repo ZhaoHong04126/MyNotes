@@ -25,7 +25,6 @@ import com.example.mynotes.data.local.PenSettingsStore
 import com.example.mynotes.data.local.StrokeThicknessStore
 import com.example.mynotes.domain.model.ElementAsset
 import com.example.mynotes.domain.model.ElementBlock
-import com.example.mynotes.domain.model.ElementCollection
 import com.example.mynotes.domain.model.MathBlock
 import com.example.mynotes.engine.elements.ElementStrokeBinder
 import com.example.mynotes.domain.model.NotePage
@@ -83,13 +82,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Multi-page continuous-scroll Editor ViewModel managing:
+ * Multipage continuous-scroll Editor ViewModel managing:
  * - Vertically stacked A4 document viewport & fit-to-width layout
  * - Lazily loaded per-page strokes & MathBlocks with per-page Undo/Redo history
  * - Async LRU-cached page thumbnails for the collapsible 2-column sidebar
- * - Bookmarks, multi-page select mode (batch delete & reorder), and insert-after-current page
+ * - Bookmarks, multipage select mode (batch delete & reorder), and insert-after-current page
  * - Debounced (~500ms) and lifecycle-safe atomic auto-save
  * - Lasso selection & offline Pix2Text ONNX Math-to-LaTeX recognition
  */
@@ -173,7 +173,7 @@ class EditorViewModel(
                         elementLibraryStorage.resolveRecentAssets(custom, recentIds),
                         collections,
                     )
-                }.collect { (custom, recents, collections) ->
+                }.collect { [custom, recents, collections] ->
                     _uiState.update { state ->
                         state.copy(
                             customElementAssets = custom,
@@ -370,31 +370,6 @@ class EditorViewModel(
         ensureVisiblePagesLoaded()
     }
 
-    fun resetZoom() {
-        val state = _uiState.value
-        if (state.pages.isEmpty()) return
-        val fitScale = if (viewportWidthPx > 0f) {
-            DocumentLayout.fitWidthScale(viewportWidthPx)
-        } else {
-            state.fitWidthScale
-        }
-        val resetViewport = DocumentLayout.viewportForPage(
-            pageIndex = state.currentPageIndex,
-            viewportWidthPx = viewportWidthPx,
-            scale = fitScale,
-            topPaddingPx = topPaddingPx,
-            viewportHeightPx = viewportHeightPx,
-            pageCount = state.pages.size,
-        )
-        _uiState.update {
-            it.copy(
-                fitWidthScale = fitScale,
-                viewport = resetViewport,
-            )
-        }
-        ensureVisiblePagesLoaded()
-    }
-
     fun scrollToPage(pageIndex: Int) {
         val state = _uiState.value
         if (state.pages.isEmpty()) return
@@ -444,7 +419,7 @@ class EditorViewModel(
             val opening = !state.isSidebarOpen
             state.copy(
                 isSidebarOpen = opening,
-                isSelectMode = if (!opening) false else state.isSelectMode,
+                isSelectMode = opening && state.isSelectMode,
                 selectedPageIds = if (!opening) emptySet() else state.selectedPageIds,
             )
         }
@@ -600,7 +575,7 @@ class EditorViewModel(
     /**
      * Loads or renders an async cached A4 thumbnail for [page] without blocking the main thread.
      */
-    suspend fun loadThumbnail(page: NotePage): Bitmap? {
+    suspend fun loadThumbnail(page: NotePage): Bitmap {
         val revision = _uiState.value.thumbnailRevisions[page.id] ?: 0L
         thumbnailCache.getCached(page, revision)?.let { return it }
 
@@ -649,11 +624,11 @@ class EditorViewModel(
                 selectedBlock = if (clearSel) null else state.selectedBlock,
                 selectedElement = if (clearSel) null else state.selectedElement,
                 mathPreviewState = if (clearSel) null else state.mathPreviewState,
-                isRecognizingMath = if (clearSel) false else state.isRecognizingMath,
+                isRecognizingMath = !clearSel && state.isRecognizingMath,
                 textPreviewState = if (clearSel) null else state.textPreviewState,
-                isRecognizingText = if (clearSel) false else state.isRecognizingText,
+                isRecognizingText = !clearSel && state.isRecognizingText,
                 mixedPreviewState = if (clearSel) null else state.mixedPreviewState,
-                isRecognizingMixed = if (clearSel) false else state.isRecognizingMixed,
+                isRecognizingMixed = !clearSel && state.isRecognizingMixed,
                 pasteAnchorPageId = null,
                 pasteAnchorLocal = null,
             )
@@ -761,7 +736,7 @@ class EditorViewModel(
         _uiState.update { state ->
             val palette = if (targetTool == ToolType.HIGHLIGHTER) state.highlighterColors else state.penColors
             val existingIdx = palette.indexOf(opaque)
-            val (updatedPalette, nextIndex) = if (existingIdx >= 0) {
+            val [updatedPalette, nextIndex] = if (existingIdx >= 0) {
                 palette to existingIdx
             } else {
                 val appended = palette + opaque
@@ -1030,10 +1005,6 @@ class EditorViewModel(
 
     // --- Fullscreen, Reading Mode & Laser Pointer ---
 
-    fun toggleFullscreen() {
-        setFullscreen(!_uiState.value.isFullscreen)
-    }
-
     fun setFullscreen(enabled: Boolean) {
         _uiState.update { state ->
             if (state.isFullscreen == enabled) state else state.copy(isFullscreen = enabled)
@@ -1053,14 +1024,10 @@ class EditorViewModel(
         _uiState.update { state ->
             state.copy(
                 isReadingMode = enabled,
-                isLaserPointerActive = if (enabled) state.isLaserPointerActive else false,
-                isTempEraserActive = if (enabled) false else state.isTempEraserActive,
+                isLaserPointerActive = enabled && state.isLaserPointerActive,
+                isTempEraserActive = !enabled && state.isTempEraserActive,
             )
         }
-    }
-
-    fun toggleLaserPointer() {
-        setLaserPointerActive(!_uiState.value.isLaserPointerActive)
     }
 
     fun setLaserPointerActive(active: Boolean) {
@@ -2260,7 +2227,7 @@ class EditorViewModel(
                 var finalCandidates: List<MathRecognitionCandidate> = emptyList()
 
                 // If the formula has horizontally separable color runs (e.g. blue \int_a^b + black f(x,y)dy + blue dx),
-                // recognize each same-color cluster and emit exact \textcolor{#RRGGBB}{...} segments!
+                // recognize each same-color cluster and emit exact inline color LaTeX segments!
                 if (mathSeg.isHorizontallySeparable && mathSeg.clusters.size > 1) {
                     val clusterResults = withContext(Dispatchers.Default) {
                         val pieces = mutableListOf<String>()
@@ -2268,8 +2235,8 @@ class EditorViewModel(
                         var anyMock = false
                         var allSucceeded = true
 
-                        for (cluster in mathSeg.clusters) {
-                            val clusterStrokes = cluster.strokeIndices.mapNotNull { selectedStrokes.getOrNull(it) }
+                        for ([strokeIndices, colorArgb] in mathSeg.clusters) {
+                            val clusterStrokes = strokeIndices.mapNotNull { selectedStrokes.getOrNull(it) }
                             if (clusterStrokes.isEmpty()) continue
                             val bitmap = StrokeBitmapRenderer.renderToOcrBitmap(clusterStrokes)
                             if (bitmap == null) {
@@ -2286,7 +2253,8 @@ class EditorViewModel(
                                 allSucceeded = false
                                 break
                             }
-                            val hex = InkColorPalette.formatHexRgb(cluster.colorArgb)
+                            val hex = InkColorPalette.formatHexRgb(colorArgb)
+                            @Suppress("SpellCheckingInspection")
                             pieces.add("\\textcolor{$hex}{$pieceLatex}")
                             confSum += res.confidence
                             if (res.usedMockFallback) anyMock = true
@@ -2313,7 +2281,7 @@ class EditorViewModel(
                     }
                 }
 
-                // Single-color fast path or fallback for vertically nested multi-color structures (e.g., fractions)
+                // Single-color fast path or fallback for vertically nested multicolor structures (e.g., fractions)
                 if (finalLatex.isBlank()) {
                     val result = withContext(Dispatchers.Default) {
                         val bitmap = StrokeBitmapRenderer.renderToOcrBitmap(selectedStrokes)
@@ -2598,7 +2566,7 @@ class EditorViewModel(
                 val downloadedNow: Boolean
 
                 if (clusters.size > 1) {
-                    // Multi-color handwriting: recognize each same-color cluster in parallel
+                    // Multicolor handwriting: recognize each same-color cluster in parallel
                     // so every word/segment keeps its exact original handwritten ink color.
                     val clusterResults = coroutineScope {
                         clusters.map { cluster ->
@@ -2618,7 +2586,7 @@ class EditorViewModel(
                         }.awaitAll()
                     }
 
-                    val primaryFragments = clusterResults.mapNotNull { (cluster, res) ->
+                    val primaryFragments = clusterResults.mapNotNull { [cluster, res] ->
                         val text = res?.text?.trim().orEmpty()
                         if (text.isNotEmpty()) cluster to text else null
                     }
@@ -2634,10 +2602,10 @@ class EditorViewModel(
                     // Build top alternative sentence candidates by swapping the most ambiguous cluster
                     val altCandidates = LinkedHashSet<String>()
                     if (recognizedText.isNotBlank()) altCandidates.add(recognizedText)
-                    clusterResults.forEachIndexed { cIdx, (_, res) ->
+                    clusterResults.forEachIndexed { cIdx, [_, res] ->
                         val alts = res?.candidates.orEmpty().drop(1).take(2)
                         for (altWord in alts) {
-                            val swappedFragments = clusterResults.mapIndexedNotNull { idx, (cl, r) ->
+                            val swappedFragments = clusterResults.mapIndexedNotNull { idx, [cl, r] ->
                                 val txt = if (idx == cIdx) altWord else r?.text?.trim().orEmpty()
                                 if (txt.isNotEmpty()) cl to txt else null
                             }
@@ -3535,12 +3503,6 @@ class EditorViewModel(
         applyPageSnapshot(pageId, updated, markDirty = true, clearSelection = false)
     }
 
-    fun clearSelectedBlock() {
-        _uiState.update { state ->
-            if (state.selectedBlock == null) state else state.copy(selectedBlock = null)
-        }
-    }
-
     fun copySelectedBlock(): String? {
         val state = _uiState.value
         val ref = state.selectedBlock ?: return null
@@ -3616,62 +3578,6 @@ class EditorViewModel(
                     )
                 }
                 block.text
-            }
-        }
-    }
-
-    fun duplicateSelectedBlock() {
-        val state = _uiState.value
-        val ref = state.selectedBlock ?: return
-        val history = getOrCreateHistory(ref.pageId)
-        val current = history.currentState
-        val offset = StrokePastePlacement.CASCADE_OFFSET_WORLD
-        val margin = StrokePastePlacement.PAGE_MARGIN_WORLD
-
-        when (ref.kind) {
-            SelectedBlockKind.MATH -> {
-                val block = current.mathBlocks.firstOrNull { it.id == ref.blockId } ?: return
-                val maxX = (DocumentLayout.PAGE_WIDTH_WORLD - margin - block.width).coerceAtLeast(margin)
-                val maxY = (DocumentLayout.PAGE_HEIGHT_WORLD - margin - block.height).coerceAtLeast(margin)
-                val cloned = block.copy(
-                    id = UUID.randomUUID().toString(),
-                    x = (block.x + offset).coerceIn(margin, maxX),
-                    y = (block.y + offset).coerceIn(margin, maxY),
-                )
-                val updated = history.commit(current.copy(mathBlocks = current.mathBlocks + cloned))
-                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
-                _uiState.update {
-                    it.copy(
-                        selectedBlock = SelectedBlockRef(
-                            pageId = ref.pageId,
-                            blockId = cloned.id,
-                            kind = SelectedBlockKind.MATH,
-                        ),
-                        statusMessage = "已複製一份公式",
-                    )
-                }
-            }
-            SelectedBlockKind.TEXT -> {
-                val block = current.textBlocks.firstOrNull { it.id == ref.blockId } ?: return
-                val maxX = (DocumentLayout.PAGE_WIDTH_WORLD - margin - block.width).coerceAtLeast(margin)
-                val maxY = (DocumentLayout.PAGE_HEIGHT_WORLD - margin - block.height).coerceAtLeast(margin)
-                val cloned = block.copy(
-                    id = UUID.randomUUID().toString(),
-                    x = (block.x + offset).coerceIn(margin, maxX),
-                    y = (block.y + offset).coerceIn(margin, maxY),
-                )
-                val updated = history.commit(current.copy(textBlocks = current.textBlocks + cloned))
-                applyPageSnapshot(ref.pageId, updated, markDirty = true, clearSelection = false)
-                _uiState.update {
-                    it.copy(
-                        selectedBlock = SelectedBlockRef(
-                            pageId = ref.pageId,
-                            blockId = cloned.id,
-                            kind = SelectedBlockKind.TEXT,
-                        ),
-                        statusMessage = "已複製一份文字",
-                    )
-                }
             }
         }
     }
@@ -3966,10 +3872,6 @@ class EditorViewModel(
                 }
             }
         }
-    }
-
-    fun showStatusMessage(message: String) {
-        _uiState.update { it.copy(statusMessage = message) }
     }
 
     fun consumeStatusMessage() {
@@ -4371,11 +4273,11 @@ class EditorViewModel(
                 selectedBlock = nextSelectedBlock,
                 selectedElement = nextSelectedElement,
                 mathPreviewState = if (clearSelection) null else state.mathPreviewState,
-                isRecognizingMath = if (clearSelection) false else state.isRecognizingMath,
+                isRecognizingMath = !clearSelection && state.isRecognizingMath,
                 textPreviewState = if (clearSelection) null else state.textPreviewState,
-                isRecognizingText = if (clearSelection) false else state.isRecognizingText,
+                isRecognizingText = !clearSelection && state.isRecognizingText,
                 mixedPreviewState = if (clearSelection) null else state.mixedPreviewState,
-                isRecognizingMixed = if (clearSelection) false else state.isRecognizingMixed,
+                isRecognizingMixed = !clearSelection && state.isRecognizingMixed,
                 pasteAnchorPageId = if (clearSelection) null else state.pasteAnchorPageId,
                 pasteAnchorLocal = if (clearSelection) null else state.pasteAnchorLocal,
                 canUndo = activeHistory?.canUndo ?: false,
@@ -4429,22 +4331,22 @@ class EditorViewModel(
 
         persistenceScope.launch {
             try {
-                for (item in toSave) {
+                for ([page, strokes, mathBlocks, textBlocks, elementBlocks] in toSave) {
                     repository.savePageContent(
-                        item.page,
-                        item.strokes,
-                        item.mathBlocks,
-                        item.textBlocks,
-                        item.elementBlocks,
+                        page,
+                        strokes,
+                        mathBlocks,
+                        textBlocks,
+                        elementBlocks,
                     )
-                    if (item.page.pageIndex == 0) {
+                    if (page.pageIndex == 0) {
                         thumbnailManager?.generateAndSave(
                             notebookId = notebookId,
-                            firstPage = item.page,
-                            strokes = item.strokes,
-                            mathBlocks = item.mathBlocks,
-                            textBlocks = item.textBlocks,
-                            elementBlocks = item.elementBlocks,
+                            firstPage = page,
+                            strokes = strokes,
+                            mathBlocks = mathBlocks,
+                            textBlocks = textBlocks,
+                            elementBlocks = elementBlocks,
                         )
                     }
                 }
@@ -4483,22 +4385,22 @@ class EditorViewModel(
         _uiState.update { it.copy(saveStatus = SaveStatus.SAVING) }
         try {
             withContext(NonCancellable) {
-                for (item in toSave) {
+                for ([page, strokes, mathBlocks, textBlocks, elementBlocks] in toSave) {
                     repository.savePageContent(
-                        item.page,
-                        item.strokes,
-                        item.mathBlocks,
-                        item.textBlocks,
-                        item.elementBlocks,
+                        page,
+                        strokes,
+                        mathBlocks,
+                        textBlocks,
+                        elementBlocks,
                     )
-                    if (item.page.pageIndex == 0) {
+                    if (page.pageIndex == 0) {
                         thumbnailManager?.generateAndSave(
                             notebookId = notebookId,
-                            firstPage = item.page,
-                            strokes = item.strokes,
-                            mathBlocks = item.mathBlocks,
-                            textBlocks = item.textBlocks,
-                            elementBlocks = item.elementBlocks,
+                            firstPage = page,
+                            strokes = strokes,
+                            mathBlocks = mathBlocks,
+                            textBlocks = textBlocks,
+                            elementBlocks = elementBlocks,
                         )
                     }
                 }
@@ -4517,20 +4419,10 @@ class EditorViewModel(
         }
     }
 
-    private fun resolvePrintableInkColor(colorArgb: Int): Int {
-        val opaque = colorArgb or (0xFF shl 24)
-        val r = (opaque shr 16) and 0xFF
-        val g = (opaque shr 8) and 0xFF
-        val b = opaque and 0xFF
-        val luma = (0.299f * r + 0.587f * g + 0.114f * b)
-        // Avoid near-invisible light yellow highlighter ink for printed text blocks
-        return if (luma > 185f) 0xFF1C1F26.toInt() else opaque
-    }
-
     private fun scheduleDebouncedAutoSave() {
         debouncedSaveJob?.cancel()
         debouncedSaveJob = viewModelScope.launch {
-            delay(AUTO_SAVE_DEBOUNCE_MS)
+            delay(AUTO_SAVE_DEBOUNCE_MS.milliseconds)
             persistDirtyPagesSuspend()
         }
     }
@@ -4538,7 +4430,6 @@ class EditorViewModel(
     override fun onCleared() {
         flushSaveImmediate()
         thumbnailCache.clear()
-        super.onCleared()
     }
 
     companion object {

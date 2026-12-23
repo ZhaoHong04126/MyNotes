@@ -30,6 +30,7 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import com.example.mynotes.engine.ink.CanvasViewportTransform
+import com.example.mynotes.engine.ink.LaserPointerColorMode
 import com.example.mynotes.engine.ink.LaserPointerMath
 import com.example.mynotes.engine.ink.LaserPointerSettings
 import com.example.mynotes.engine.ink.LaserPointerStyle
@@ -343,7 +344,7 @@ private fun DrawScope.drawSolidLaserTrail(
     val screenPoints = Array(pts.size) { i -> viewport.worldToScreen(pts[i].worldX, pts[i].worldY) }
     val widthFactor = 0.55f + 0.45f * alpha
 
-    // Pass 1 & 2: Delicate outer aura & tight mid glow
+    // Pass 1 & 2: Delicate outer aura & tight mid-glow
     for (i in 0 until pts.lastIndex) {
         val segDist = (pts[i].cumulativeDistWorld + pts[i + 1].cumulativeDistWorld) * 0.5f
         val color = Color(

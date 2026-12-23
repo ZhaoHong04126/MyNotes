@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -17,14 +16,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.example.mynotes.domain.model.ColoredTextSpan
 import com.example.mynotes.domain.model.InlineContentSegment
 import com.example.mynotes.domain.model.InlineMathContentParser
@@ -37,7 +34,6 @@ import com.example.mynotes.engine.ocr.LatexDrawableRenderer
  *
  * When [content] contains no `$ ... $` delimiters, takes a zero-overhead pure-text fast path.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InlineMathTextView(
     content: String,

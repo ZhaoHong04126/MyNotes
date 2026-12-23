@@ -1,7 +1,6 @@
 package com.example.mynotes.ui.editor
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,7 +45,6 @@ import com.example.mynotes.engine.ink.EraserSizePreset
  *   settings popover directly beneath the button with Erasing Mode (`整筆擦除` / `局部擦除`),
  *   3 Eraser Size presets (`12f` / `24f` / `44f`), Highlighter-Only switch, and `清除整頁`.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EraserToolButton(
     selected: Boolean,

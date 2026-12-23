@@ -20,7 +20,7 @@ import com.example.mynotes.engine.ink.WorldPoint
 
 /**
  * Layer 2 View rendering committed ("dry") [Stroke] objects for all visible pages in the
- * continuous vertical multi-page document canvas via [CanvasStrokeRenderer], synchronized with
+ * continuous vertical multipage document canvas via [CanvasStrokeRenderer], synchronized with
  * the single [CanvasViewportTransform], plus live eraser cursor, dashed Lasso loop, and
  * selection bounding box highlight.
  */

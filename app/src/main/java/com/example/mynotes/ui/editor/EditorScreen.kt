@@ -43,8 +43,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
@@ -122,7 +125,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
@@ -169,25 +171,26 @@ fun EditorScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    @Suppress("SpellCheckingInspection")
     val snackbarHostState = remember { SnackbarHostState() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var showClearPageConfirmation by remember { mutableStateOf(false) }
     var isLaserPopoverOpen by remember { mutableStateOf(false) }
     var isEditingTitle by remember { mutableStateOf(false) }
-    var titleDraft by remember { mutableStateOf(TextFieldValue("")) }
+    val titleDraftState = rememberTextFieldState("")
 
     fun startTitleEdit() {
         val current = uiState.notebookTitle
-        titleDraft = TextFieldValue(
-            text = current,
-            selection = TextRange(0, current.length),
-        )
+        titleDraftState.edit {
+            replace(0, length, current)
+            selection = TextRange(0, current.length)
+        }
         isEditingTitle = true
     }
 
     fun commitTitleEdit() {
-        val trimmed = titleDraft.text.trim()
+        val trimmed = titleDraftState.text.toString().trim()
         if (trimmed.isNotEmpty() && trimmed != uiState.notebookTitle) {
             viewModel.renameNotebook(trimmed)
         }
@@ -298,9 +301,8 @@ fun EditorScreen(
             EditorTopTitleBar(
                 title = uiState.notebookTitle,
                 isEditingTitle = isEditingTitle,
-                titleDraft = titleDraft,
+                titleDraftState = titleDraftState,
                 onStartEditingTitle = ::startTitleEdit,
-                onTitleDraftChange = { titleDraft = it },
                 onCommitTitleEdit = ::commitTitleEdit,
                 onCancelTitleEdit = ::cancelTitleEdit,
                 saveStatus = uiState.saveStatus,
@@ -1420,9 +1422,8 @@ fun EditorScreen(
 private fun EditorTopTitleBar(
     title: String,
     isEditingTitle: Boolean,
-    titleDraft: TextFieldValue,
+    titleDraftState: TextFieldState,
     onStartEditingTitle: () -> Unit,
-    onTitleDraftChange: (TextFieldValue) -> Unit,
     onCommitTitleEdit: () -> Unit,
     onCancelTitleEdit: () -> Unit,
     saveStatus: SaveStatus,
@@ -1502,21 +1503,24 @@ private fun EditorTopTitleBar(
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         BasicTextField(
-                            value = titleDraft,
-                            onValueChange = { next ->
-                                val sanitized = next.text.replace('\n', ' ').replace('\r', ' ')
-                                onTitleDraftChange(
-                                    if (sanitized == next.text) next else next.copy(text = sanitized),
-                                )
+                            state = titleDraftState,
+                            inputTransformation = InputTransformation {
+                                val current = asCharSequence()
+                                for (index in current.indices) {
+                                    val ch = current[index]
+                                    if (ch == '\n' || ch == '\r') {
+                                        replace(index, index + 1, " ")
+                                    }
+                                }
                             },
-                            singleLine = true,
+                            lineLimits = TextFieldLineLimits.SingleLine,
                             textStyle = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             ),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { onCommitTitleEdit() }),
+                            onKeyboardAction = { onCommitTitleEdit() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(titleFocusRequester)
@@ -1537,8 +1541,8 @@ private fun EditorTopTitleBar(
                                         else -> false
                                     }
                                 },
-                            decorationBox = { innerTextField ->
-                                if (titleDraft.text.isEmpty()) {
+                            decorator = { innerTextField ->
+                                if (titleDraftState.text.isEmpty()) {
                                     Text(
                                         text = "輸入筆記本名稱",
                                         style = MaterialTheme.typography.titleMedium,
@@ -1558,13 +1562,13 @@ private fun EditorTopTitleBar(
                 ToolbarHoverTooltip(label = "儲存名稱") {
                     IconButton(
                         onClick = onCommitTitleEdit,
-                        enabled = titleDraft.text.isNotBlank(),
+                        enabled = titleDraftState.text.isNotBlank(),
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = "儲存名稱",
-                            tint = if (titleDraft.text.isNotBlank()) {
+                            tint = if (titleDraftState.text.isNotBlank()) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
@@ -1958,7 +1962,6 @@ private fun EditorWritingToolbarRow(
             uiState.colorPalette.forEachIndexed { index, colorArgb ->
                 val isDefaultSlot = InkColorPalette.isDefaultColorIndex(paletteTool, index)
                 ToolbarColorSwatchButton(
-                    slotIndex = index,
                     colorArgb = colorArgb,
                     defaultColorForSlot = defaultColorsForTool.getOrNull(index),
                     selected = uiState.selectedColorIndex == index && isDrawingToolActive,
@@ -2732,5 +2735,8 @@ private fun copyTextToSystemClipboard(
     text: String,
 ) {
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    // ClipboardManager.primaryClip is a read-only val in Kotlin because getPrimaryClip() is
+    // @Nullable while setPrimaryClip() is @NonNull, so property assignment does not compile.
+    @Suppress("UsePropertyAccessSyntax")
     manager.setPrimaryClip(ClipData.newPlainText(label, text))
 }

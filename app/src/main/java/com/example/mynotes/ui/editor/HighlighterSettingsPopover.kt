@@ -2,7 +2,6 @@ package com.example.mynotes.ui.editor
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +35,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -69,7 +70,6 @@ import kotlin.math.roundToInt
  * - Second tap (when already in `HIGHLIGHTER` mode) or Long-Press: opens the Samsung Notes-style
  *   floating Highlighter Settings Popover directly beneath the icon.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HighlighterToolButton(
     selected: Boolean,
@@ -187,6 +187,15 @@ private fun HighlighterSettingsPopoverContent(
     val clampedOpacity = HighlighterSettings.clampOpacity(settings.opacity)
     val widthInt = clampedWidth.roundToInt()
     val opacityPercent = (clampedOpacity * 100f).roundToInt()
+    val widthSliderState = rememberSliderState(
+        value = clampedWidth,
+        trackRange = HighlighterSettings.MIN_WIDTH_WORLD..HighlighterSettings.MAX_WIDTH_WORLD,
+    )
+    LaunchedEffect(clampedWidth) {
+        if (widthSliderState.value != clampedWidth) {
+            widthSliderState.value = clampedWidth
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -270,9 +279,8 @@ private fun HighlighterSettingsPopoverContent(
                 onClick = { onWidthChange((clampedWidth - 1f).roundToInt().toFloat()) },
             )
             Slider(
-                value = clampedWidth,
+                state = widthSliderState,
                 onValueChange = { raw -> onWidthChange(raw.roundToInt().toFloat()) },
-                valueRange = HighlighterSettings.MIN_WIDTH_WORLD..HighlighterSettings.MAX_WIDTH_WORLD,
                 modifier = Modifier.weight(1f),
             )
             HighlighterStepButton(
@@ -439,26 +447,25 @@ private fun HighlighterLivePreviewBanner(
             val midY = h * 0.5f
             val strokePx = previewStrokeDp.toPx()
             val padX = (w * 0.14f).coerceAtLeast(strokePx * 0.55f)
-            val startX = padX
             val endX = w - padX
 
             if (straightLine) {
                 drawLine(
                     color = strokeColor,
-                    start = Offset(startX, midY),
+                    start = Offset(padX, midY),
                     end = Offset(endX, midY),
                     strokeWidth = strokePx,
                     cap = StrokeCap.Butt,
                 )
             } else {
-                val spanX = (endX - startX).coerceAtLeast(1f)
+                val spanX = (endX - padX).coerceAtLeast(1f)
                 val amp = (h * 0.18f).coerceAtMost((h - strokePx) * 0.38f).coerceAtLeast(2f)
                 val path = Path().apply {
-                    moveTo(startX, midY + amp * 0.4f)
+                    moveTo(padX, midY + amp * 0.4f)
                     cubicTo(
-                        startX + spanX * 0.30f,
+                        padX + spanX * 0.30f,
                         midY - amp * 1.3f,
-                        startX + spanX * 0.65f,
+                        padX + spanX * 0.65f,
                         midY + amp * 1.3f,
                         endX,
                         midY - amp * 0.4f,
@@ -526,9 +533,8 @@ private fun CheckerboardOpacitySlider(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val thumbRadius = 11.dp.toPx()
             val trackHeight = 14.dp.toPx()
-            val trackLeft = thumbRadius
-            val trackRight = (size.width - thumbRadius).coerceAtLeast(trackLeft + 1f)
-            val trackWidth = trackRight - trackLeft
+            val trackRight = (size.width - thumbRadius).coerceAtLeast(thumbRadius + 1f)
+            val trackWidth = trackRight - thumbRadius
             val trackTop = (size.height - trackHeight) * 0.5f
             val corner = CornerRadius(trackHeight * 0.5f, trackHeight * 0.5f)
 
@@ -537,14 +543,14 @@ private fun CheckerboardOpacitySlider(
             val cols = ceil(trackWidth / tile).toInt()
             drawRoundRect(
                 color = Color.White,
-                topLeft = Offset(trackLeft, trackTop),
+                topLeft = Offset(thumbRadius, trackTop),
                 size = Size(trackWidth, trackHeight),
                 cornerRadius = corner,
             )
             for (r in 0..1) {
                 for (c in 0 until cols) {
                     if ((r + c) % 2 == 1) {
-                        val tx = trackLeft + c * tile
+                        val tx = thumbRadius + c * tile
                         val tw = (trackRight - tx).coerceAtMost(tile)
                         val ty = trackTop + r * tile
                         val th = (trackTop + trackHeight - ty).coerceAtMost(tile)
@@ -566,23 +572,23 @@ private fun CheckerboardOpacitySlider(
                         baseColor.copy(alpha = minOp),
                         baseColor.copy(alpha = maxOp),
                     ),
-                    startX = trackLeft,
+                    startX = thumbRadius,
                     endX = trackRight,
                 ),
-                topLeft = Offset(trackLeft, trackTop),
+                topLeft = Offset(thumbRadius, trackTop),
                 size = Size(trackWidth, trackHeight),
                 cornerRadius = corner,
             )
             drawRoundRect(
                 color = Color(0x26000000),
-                topLeft = Offset(trackLeft, trackTop),
+                topLeft = Offset(thumbRadius, trackTop),
                 size = Size(trackWidth, trackHeight),
                 cornerRadius = corner,
                 style = Stroke(width = 0.75.dp.toPx()),
             )
 
             // Crisp thumb with shadow + white border + active color at current opacity
-            val cx = trackLeft + fraction * trackWidth
+            val cx = thumbRadius + fraction * trackWidth
             val center = Offset(cx, size.height * 0.5f)
             drawCircle(
                 color = Color(0x38000000),

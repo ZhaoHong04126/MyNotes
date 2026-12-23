@@ -11,7 +11,7 @@ import kotlin.math.min
  * Outcome of committing an active [InlineTextEditorState] session onto a page snapshot.
  */
 sealed class InlineTextCommitResult {
-    /** Nothing changed (e.g., blank new draft cancelled, or existing block unchanged). */
+    /** Nothing changed (e.g., blank new draft canceled, or existing block unchanged). */
     data object NoChange : InlineTextCommitResult()
 
     /** One or more brand-new [TextBlock] units should be appended to the page. */

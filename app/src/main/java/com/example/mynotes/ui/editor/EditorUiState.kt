@@ -1,6 +1,5 @@
 package com.example.mynotes.ui.editor
 
-import androidx.compose.ui.geometry.Offset
 import androidx.ink.brush.Brush
 import androidx.ink.strokes.Stroke
 import com.example.mynotes.domain.model.ColoredTextSpan
@@ -164,7 +163,7 @@ const val MAX_TEXT_FONT_SIZE = 120f
 const val TEXT_FONT_SIZE_STEP = 4f
 
 /**
- * Immutable UI state for the continuous vertical multi-page note editor, collapsible 2-column
+ * Immutable UI state for the continuous vertical multipage note editor, collapsible 2-column
  * thumbnail sidebar, Lasso selection, offline Math OCR, and offline Handwritten Text Recognition.
  */
 data class EditorUiState(
@@ -246,9 +245,6 @@ data class EditorUiState(
     val currentTemplate: PageTemplate
         get() = currentPage?.templateType ?: PageTemplate.BLANK
 
-    val zoomScale: Float get() = viewport.scale
-    val panOffset: Offset get() = viewport.offset
-
     /**
      * Zoom percentage displayed in the top bar, where `100%` corresponds to Fit-to-Width.
      */
@@ -279,11 +275,11 @@ data class EditorUiState(
     val hasGroupedTextSelection: Boolean
         get() {
             val pageId = selectionPageId ?: return false
-            if (selectedTextBlockIds.size < 2) return false
-            return TextBlockGroupManager.hasGroupedSelection(
-                textBlocksByPageId[pageId].orEmpty(),
-                selectedTextBlockIds,
-            )
+            return selectedTextBlockIds.size >= 2 &&
+                TextBlockGroupManager.hasGroupedSelection(
+                    textBlocksByPageId[pageId].orEmpty(),
+                    selectedTextBlockIds,
+                )
         }
 
     val selectedTextBlocksPrimaryColorArgb: Int
@@ -391,11 +387,12 @@ data class EditorUiState(
     val currentPageHasContent: Boolean
         get() {
             val id = currentPageId
-            if (id.isEmpty()) return false
-            return !strokesByPageId[id].isNullOrEmpty() ||
-                !mathBlocksByPageId[id].isNullOrEmpty() ||
-                !textBlocksByPageId[id].isNullOrEmpty() ||
-                !elementBlocksByPageId[id].isNullOrEmpty()
+            return id.isNotEmpty() && (
+                !strokesByPageId[id].isNullOrEmpty() ||
+                    !mathBlocksByPageId[id].isNullOrEmpty() ||
+                    !textBlocksByPageId[id].isNullOrEmpty() ||
+                    !elementBlocksByPageId[id].isNullOrEmpty()
+                )
         }
 
     /**

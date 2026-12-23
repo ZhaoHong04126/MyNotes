@@ -40,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke as ComposeStroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,7 +63,7 @@ import kotlin.math.roundToInt
 /**
  * Renders all visible [ElementBlock] instances inside the unified **Page World Coordinate System**
  * (right above the white page template background and strictly BELOW Jetpack Ink strokes, so
- * users can draw and annotate right over sticky notes, axes, and diagrams).
+ * users can draw and annotate over sticky notes, axes, and diagrams).
  */
 @Composable
 fun ElementBlockCanvasLayer(
@@ -382,7 +381,7 @@ private fun ElementFloatingActionPill(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val presets = listOf(0.75f to "75%", 1.0f to "100%", 1.25f to "125%", 1.5f to "150%")
-                        presets.forEach { (factor, label) ->
+                        presets.forEach { [factor, label] ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,

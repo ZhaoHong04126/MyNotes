@@ -2,7 +2,6 @@ package com.example.mynotes.ui.editor
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -40,12 +43,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,10 +81,8 @@ import kotlin.math.floor
  * - Long-press on default slots (0..2) opens the edit popover directly; long-press on user-added
  *   slots (>= 3) shows a quick menu with `"編輯此顏色"` and `"移除此顏色"`.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ToolbarColorSwatchButton(
-    slotIndex: Int,
     colorArgb: Int,
     defaultColorForSlot: Int?,
     selected: Boolean,
@@ -476,6 +479,27 @@ internal fun SamsungNotesColorPickerContent(
                 )
             }
 
+            val digitsOnlyMax3 = remember {
+                InputTransformation {
+                    val original = asCharSequence().toString()
+                    val digits = original.filter(Char::isDigit).take(3)
+                    if (digits != original) {
+                        replace(0, length, digits)
+                    }
+                }
+            }
+            val hexInputTransformation = remember {
+                InputTransformation {
+                    val original = asCharSequence().toString()
+                    val filtered = original.uppercase().filter { ch ->
+                        ch == '#' || ch in '0'..'9' || ch in 'A'..'F'
+                    }.take(7)
+                    if (filtered != original) {
+                        replace(0, length, filtered)
+                    }
+                }
+            }
+
             // 十六進位 (#RRGGBB)
             CompactColorField(
                 label = "十六進位",
@@ -494,6 +518,7 @@ internal fun SamsungNotesColorPickerContent(
                     }
                 },
                 keyboardType = KeyboardType.Ascii,
+                inputTransformation = hexInputTransformation,
                 modifier = Modifier.weight(1.75f),
             )
 
@@ -511,6 +536,7 @@ internal fun SamsungNotesColorPickerContent(
                     }
                 },
                 keyboardType = KeyboardType.Number,
+                inputTransformation = digitsOnlyMax3,
                 modifier = Modifier.weight(0.9f),
             )
 
@@ -528,6 +554,7 @@ internal fun SamsungNotesColorPickerContent(
                     }
                 },
                 keyboardType = KeyboardType.Number,
+                inputTransformation = digitsOnlyMax3,
                 modifier = Modifier.weight(0.9f),
             )
 
@@ -545,6 +572,7 @@ internal fun SamsungNotesColorPickerContent(
                     }
                 },
                 keyboardType = KeyboardType.Number,
+                inputTransformation = digitsOnlyMax3,
                 modifier = Modifier.weight(0.9f),
             )
         }
@@ -653,7 +681,7 @@ private fun SwatchMatrixGrid(
             }
 
             if (selectedCell != null) {
-                val (selRow, selCol) = selectedCell
+                val [selRow, selCol] = selectedCell
                 val topLeft = Offset(selCol * cellW + 1.dp.toPx(), selRow * cellH + 1.dp.toPx())
                 val rectSize = Size(
                     (cellW - 2.dp.toPx()).coerceAtLeast(2f),
@@ -686,7 +714,27 @@ private fun CompactColorField(
     onValueChange: (String) -> Unit,
     keyboardType: KeyboardType,
     modifier: Modifier = Modifier,
+    inputTransformation: InputTransformation? = null,
 ) {
+    val textFieldState = rememberTextFieldState(value)
+    val latestValue by rememberUpdatedState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+
+    LaunchedEffect(value) {
+        if (textFieldState.text.toString() != value) {
+            textFieldState.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }
+            .collect { current ->
+                if (current != latestValue) {
+                    latestOnValueChange(current)
+                }
+            }
+    }
+
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -700,9 +748,9 @@ private fun CompactColorField(
         )
         Spacer(modifier = Modifier.height(2.dp))
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
+            state = textFieldState,
+            inputTransformation = inputTransformation,
+            lineLimits = TextFieldLineLimits.SingleLine,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             textStyle = TextStyle(

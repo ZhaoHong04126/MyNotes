@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,7 +59,6 @@ import com.example.mynotes.engine.ink.LaserPointerStyle
  * - Tap when active: deactivates the Laser Pointer.
  * - Long-press: activates the Laser Pointer (if needed) and opens the settings popover.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LaserPointerToolButton(
     isActive: Boolean,
@@ -323,7 +321,7 @@ private fun LaserPointerPopoverContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val activeSingle = settings.singleColorArgb or (0xFF shl 24)
-                LaserPointerSettings.SINGLE_COLOR_PRESETS.forEach { (colorArgb, nameZh) ->
+                LaserPointerSettings.SINGLE_COLOR_PRESETS.forEach { [colorArgb, nameZh] ->
                     val isSelected = colorArgb == activeSingle
                     ToolbarHoverTooltip(label = nameZh, enableUserInput = false) {
                         Box(
@@ -391,7 +389,6 @@ private fun LaserStylePill(
                     val midY = size.height * 0.5f
                     val midX = size.width * 0.5f
                     val linePad = size.width * 0.14f
-                    val startX = linePad
                     val endX = size.width - linePad
 
                     when (style) {
@@ -399,21 +396,21 @@ private fun LaserStylePill(
                             // Layered soft outer glow + solid black core (dp-scaled for high-DPI tablets)
                             drawLine(
                                 color = Color.Black.copy(alpha = 0.10f),
-                                start = Offset(startX, midY),
+                                start = Offset(linePad, midY),
                                 end = Offset(endX, midY),
                                 strokeWidth = 11.dp.toPx(),
                                 cap = StrokeCap.Round,
                             )
                             drawLine(
                                 color = Color.Black.copy(alpha = 0.22f),
-                                start = Offset(startX, midY),
+                                start = Offset(linePad, midY),
                                 end = Offset(endX, midY),
                                 strokeWidth = 7.5.dp.toPx(),
                                 cap = StrokeCap.Round,
                             )
                             drawLine(
                                 color = Color(0xFF111318),
-                                start = Offset(startX, midY),
+                                start = Offset(linePad, midY),
                                 end = Offset(endX, midY),
                                 strokeWidth = 4.2.dp.toPx(),
                                 cap = StrokeCap.Round,
@@ -423,31 +420,31 @@ private fun LaserStylePill(
                         LaserPointerStyle.HOLLOW_LINE -> {
                             // Layered outer glow + rounded hollow white capsule with crisp black outline
                             val capsuleHeight = 5.4.dp.toPx()
-                            val capsuleWidth = (endX - startX).coerceAtLeast(10.dp.toPx())
+                            val capsuleWidth = (endX - linePad).coerceAtLeast(10.dp.toPx())
                             val glowInset = 1.5.dp.toPx()
                             drawLine(
                                 color = Color.Black.copy(alpha = 0.11f),
-                                start = Offset(startX + glowInset, midY),
+                                start = Offset(linePad + glowInset, midY),
                                 end = Offset(endX - glowInset, midY),
                                 strokeWidth = 12.dp.toPx(),
                                 cap = StrokeCap.Round,
                             )
                             drawLine(
                                 color = Color.Black.copy(alpha = 0.22f),
-                                start = Offset(startX + glowInset * 0.5f, midY),
+                                start = Offset(linePad + glowInset * 0.5f, midY),
                                 end = Offset(endX - glowInset * 0.5f, midY),
                                 strokeWidth = 8.5.dp.toPx(),
                                 cap = StrokeCap.Round,
                             )
                             drawRoundRect(
                                 color = Color.White,
-                                topLeft = Offset(startX, midY - capsuleHeight * 0.5f),
+                                topLeft = Offset(linePad, midY - capsuleHeight * 0.5f),
                                 size = Size(capsuleWidth, capsuleHeight),
                                 cornerRadius = CornerRadius(capsuleHeight * 0.5f, capsuleHeight * 0.5f),
                             )
                             drawRoundRect(
                                 color = Color(0xFF111318),
-                                topLeft = Offset(startX, midY - capsuleHeight * 0.5f),
+                                topLeft = Offset(linePad, midY - capsuleHeight * 0.5f),
                                 size = Size(capsuleWidth, capsuleHeight),
                                 cornerRadius = CornerRadius(capsuleHeight * 0.5f, capsuleHeight * 0.5f),
                                 style = Stroke(width = 1.7.dp.toPx()),

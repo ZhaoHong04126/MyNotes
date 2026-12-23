@@ -24,7 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -78,17 +78,17 @@ import kotlin.math.roundToInt
 fun BlockFloatingActionBar(
     kind: SelectedBlockKind,
     hasClipboardContent: Boolean,
-    colorArgb: Int? = null,
-    paletteColors: List<Int> = emptyList(),
-    onSelectColor: ((Int) -> Unit)? = null,
-    canSplitText: Boolean = false,
-    onSplitText: (() -> Unit)? = null,
     onCut: () -> Unit,
     onCopy: () -> Unit,
     onPaste: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    colorArgb: Int? = null,
+    paletteColors: List<Int> = emptyList(),
+    onSelectColor: ((Int) -> Unit)? = null,
+    canSplitText: Boolean = false,
+    onSplitText: (() -> Unit)? = null,
 ) {
     val editLabel = if (kind == SelectedBlockKind.MATH) "編輯公式語法" else "編輯文字"
 
@@ -183,7 +183,7 @@ fun BlockFloatingActionBar(
                         modifier = Modifier.size(38.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CallSplit,
+                            imageVector = Icons.AutoMirrored.Rounded.CallSplit,
                             contentDescription = "拆分字詞",
                             modifier = Modifier.size(19.dp),
                         )
@@ -514,15 +514,15 @@ fun TextFontSizeToolbarControl(
 fun BlockColorPickerButton(
     currentColorArgb: Int,
     paletteColors: List<Int>,
-    tooltipLabel: String = "文字顏色",
     onSelectColor: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    tooltipLabel: String = "文字顏色",
 ) {
     var expanded by remember { mutableStateOf(false) }
     var showFullPicker by remember { mutableStateOf(false) }
     val opaqueCurrent = InkColorPalette.toOpaqueArgb(currentColorArgb)
     val quickColors = remember(paletteColors) {
-        if (paletteColors.isNotEmpty()) paletteColors else InkColorPalette.DEFAULT_COLORS
+        paletteColors.ifEmpty { InkColorPalette.DEFAULT_COLORS }
     }
 
     Box(modifier = modifier) {
