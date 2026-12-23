@@ -2,7 +2,6 @@ package com.example.mynotes.ui.editor
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -30,7 +29,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,7 +60,6 @@ import kotlin.math.roundToInt
  *   Material 3 popover directly beneath the button with a live curved stroke preview,
  *   continuous thickness [Slider], formatted mm readout, and Reset button.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StrokeThicknessSlotButton(
     slotIndex: Int,
@@ -190,6 +191,17 @@ private fun StrokeThicknessPopoverContent(
     val formattedMm = StrokeThicknessSlots.formatThicknessMm(clampedThickness)
     val toolLabel = if (toolType == ToolType.HIGHLIGHTER) "螢光筆" else penStyle.displayNameZh
     val slotLabel = thicknessSlotDisplayName(toolType, slotIndex)
+    val thicknessSliderState = key(range) {
+        rememberSliderState(
+            value = clampedThickness,
+            trackRange = range,
+        )
+    }
+    LaunchedEffect(thicknessSliderState, clampedThickness) {
+        if (thicknessSliderState.value != clampedThickness) {
+            thicknessSliderState.value = clampedThickness
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -292,12 +304,11 @@ private fun StrokeThicknessPopoverContent(
             )
 
             Slider(
-                value = clampedThickness,
+                state = thicknessSliderState,
                 onValueChange = { rawValue ->
                     val snapped = (rawValue * 10f).roundToInt() / 10f
                     onThicknessChange(snapped.coerceIn(range.start, range.endInclusive))
                 },
-                valueRange = range,
                 modifier = Modifier.weight(1f),
             )
 
@@ -392,7 +403,7 @@ private fun LiveStrokePreviewBox(
             val h = size.height
             val midY = h * 0.5f
 
-            // Subtle notebook guide lines so thickness is easy to judge visually
+            // Subtle notebook guidelines so thickness is easy to judge visually
             val guideColor = Color(0x181C1F26)
             drawLine(
                 color = guideColor,
@@ -409,17 +420,16 @@ private fun LiveStrokePreviewBox(
 
             // Smooth S-curve Bézier path across the preview strip
             val horizontalPad = (w * 0.12f).coerceAtLeast(previewStrokeDp.toPx() * 0.6f)
-            val startX = horizontalPad
             val endX = w - horizontalPad
-            val spanX = (endX - startX).coerceAtLeast(1f)
+            val spanX = (endX - horizontalPad).coerceAtLeast(1f)
             val amplitude = (h * 0.24f).coerceAtMost((h - previewStrokeDp.toPx()) * 0.42f).coerceAtLeast(2f)
 
             val path = Path().apply {
-                moveTo(startX, midY + amplitude * 0.45f)
+                moveTo(horizontalPad, midY + amplitude * 0.45f)
                 cubicTo(
-                    startX + spanX * 0.28f,
+                    horizontalPad + spanX * 0.28f,
                     midY - amplitude * 1.45f,
-                    startX + spanX * 0.62f,
+                    horizontalPad + spanX * 0.62f,
                     midY + amplitude * 1.45f,
                     endX,
                     midY - amplitude * 0.45f,

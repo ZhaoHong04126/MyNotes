@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -36,7 +34,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mynotes.engine.ink.PenSettings
@@ -72,7 +73,6 @@ import kotlin.math.sin
  *   floating Multi-Style Pen Settings Popover directly beneath the icon.
  * - Dynamic icon and hover tooltip synchronized with the active [PenStyle].
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PenToolButton(
     selected: Boolean,
@@ -195,6 +195,15 @@ private fun PenSettingsPopoverContent(
     val clampedThickness = PenSettings.clampThickness(activeThicknessWorld)
     val badgeValueText = formatThicknessBadge(clampedThickness)
     val formattedMm = StrokeThicknessSlots.formatThicknessMm(clampedThickness)
+    val thicknessSliderState = rememberSliderState(
+        value = clampedThickness,
+        trackRange = PenSettings.MIN_THICKNESS_WORLD..PenSettings.MAX_THICKNESS_WORLD,
+    )
+    LaunchedEffect(clampedThickness) {
+        if (thicknessSliderState.value != clampedThickness) {
+            thicknessSliderState.value = clampedThickness
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -312,12 +321,11 @@ private fun PenSettingsPopoverContent(
                 },
             )
             Slider(
-                value = clampedThickness,
+                state = thicknessSliderState,
                 onValueChange = { raw ->
                     val snapped = (raw * 2f).roundToInt() / 2f
                     onThicknessChange(PenSettings.clampThickness(snapped))
                 },
-                valueRange = PenSettings.MIN_THICKNESS_WORLD..PenSettings.MAX_THICKNESS_WORLD,
                 modifier = Modifier.weight(1f),
             )
             PenStepButton(
@@ -437,7 +445,7 @@ private fun PenStyleNibTile(
                 modifier = Modifier
                     .height(48.dp)
                     .fillMaxWidth()
-                    .offset(y = liftOffsetY),
+                    .offset { IntOffset(x = 0, y = liftOffsetY.roundToPx()) },
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 PenNibIllustration(
@@ -486,14 +494,13 @@ private fun MiniStyleStrokePreview(
         val baseWidthPx = (1.6f + normalized * 4.8f).dp.toPx().coerceAtMost(h * 0.42f)
 
         val padX = (w * 0.10f).coerceAtLeast(baseWidthPx * 0.6f)
-        val startX = padX
-        val endX = (w - padX).coerceAtLeast(startX + 2f)
+        val endX = (w - padX).coerceAtLeast(padX + 2f)
         val midY = h * 0.52f
 
         if (straightLine) {
             drawLine(
                 color = strokeColor,
-                start = Offset(startX, midY),
+                start = Offset(padX, midY),
                 end = Offset(endX, midY),
                 strokeWidth = baseWidthPx,
                 cap = if (style == PenStyle.CALLIGRAPHY) StrokeCap.Butt else StrokeCap.Round,
@@ -501,18 +508,18 @@ private fun MiniStyleStrokePreview(
             return@Canvas
         }
 
-        val spanX = endX - startX
+        val spanX = endX - padX
         val amp = (h * 0.28f).coerceAtMost((h - baseWidthPx) * 0.42f).coerceAtLeast(1.5f)
         val steps = 20
 
         when (style) {
             PenStyle.BALLPOINT -> {
                 val path = Path().apply {
-                    moveTo(startX, midY + amp * 0.45f)
+                    moveTo(padX, midY + amp * 0.45f)
                     cubicTo(
-                        startX + spanX * 0.30f,
+                        padX + spanX * 0.30f,
                         midY - amp * 1.35f,
-                        startX + spanX * 0.68f,
+                        padX + spanX * 0.68f,
                         midY + amp * 1.35f,
                         endX,
                         midY - amp * 0.45f,
@@ -531,7 +538,7 @@ private fun MiniStyleStrokePreview(
 
             PenStyle.FOUNTAIN -> {
                 drawVariableWidthWave(
-                    startX = startX,
+                    startX = padX,
                     spanX = spanX,
                     midY = midY,
                     amp = amp,
@@ -547,7 +554,7 @@ private fun MiniStyleStrokePreview(
 
             PenStyle.CALLIGRAPHY -> {
                 drawVariableWidthWave(
-                    startX = startX,
+                    startX = padX,
                     spanX = spanX,
                     midY = midY,
                     amp = amp,
@@ -564,7 +571,7 @@ private fun MiniStyleStrokePreview(
 
             PenStyle.PENCIL -> {
                 drawVariableWidthWave(
-                    startX = startX,
+                    startX = padX,
                     spanX = spanX,
                     midY = midY,
                     amp = amp,
@@ -575,7 +582,7 @@ private fun MiniStyleStrokePreview(
                 // Subtle graphite grain specks along the path
                 for (i in 1 until steps step 2) {
                     val t = i.toFloat() / steps
-                    val x = startX + spanX * t
+                    val x = padX + spanX * t
                     val y = midY - sin(t * 2.0 * PI).toFloat() * amp
                     drawCircle(
                         color = color.copy(alpha = 0.32f),
@@ -587,7 +594,7 @@ private fun MiniStyleStrokePreview(
 
             PenStyle.BRUSH -> {
                 drawVariableWidthWave(
-                    startX = startX,
+                    startX = padX,
                     spanX = spanX,
                     midY = midY,
                     amp = amp,

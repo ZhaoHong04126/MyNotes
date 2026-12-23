@@ -45,14 +45,14 @@ fun SelectionCornerHandlesOverlay(
     boundsLocal: WorldBounds,
     pageIndex: Int,
     viewport: CanvasViewportTransform,
+    onResizePreview: (ResizePreviewTransform?) -> Unit,
+    onResizeCommit: (ResizePreviewTransform) -> Unit,
+    modifier: Modifier = Modifier,
     liveDragOffsetLocal: Offset = Offset.Zero,
     liveResizePreview: ResizePreviewTransform? = null,
     boxOutsetPx: Float = 0f,
     minWidthLocal: Float = SelectionResizeTransform.DEFAULT_MIN_WIDTH,
     minHeightLocal: Float = SelectionResizeTransform.DEFAULT_MIN_HEIGHT,
-    onResizePreview: (ResizePreviewTransform?) -> Unit,
-    onResizeCommit: (ResizePreviewTransform) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val hitTargetDp = 36.dp
@@ -85,7 +85,7 @@ fun SelectionCornerHandlesOverlay(
             ResizeCorner.BOTTOM_RIGHT to Offset(rightPx, bottomPx),
         )
 
-        for ((corner, screenPos) in corners) {
+        for ([corner, screenPos] in corners) {
             var isDraggingCorner by remember(corner) { mutableStateOf(false) }
 
             Box(

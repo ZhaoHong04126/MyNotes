@@ -13,14 +13,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,7 +47,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -57,6 +61,7 @@ import com.example.mynotes.engine.ink.ResizePreviewTransform
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Renders persisted printed [TextBlock] items across all visible pages in the continuous vertical
@@ -70,23 +75,23 @@ fun TextBlockOverlayLayer(
     textBlocksByPageId: Map<String, List<TextBlock>>,
     selectedBlock: SelectedBlockRef?,
     activeTool: ToolType,
-    isReadingMode: Boolean = false,
     lassoSelectionPageId: String?,
     lassoSelectedBlockIds: Set<String>,
     liveSelectionDragOffsetLocal: Offset,
-    liveSingleBlockResize: ResizePreviewTransform? = null,
-    liveLassoResize: ResizePreviewTransform? = null,
     viewport: CanvasViewportTransform,
     viewportHeightPx: Float,
     onSelectTextBlock: (pageId: String, blockId: String) -> Unit,
     onMoveTextBlock: (pageId: String, blockId: String, newLocalX: Float, newLocalY: Float) -> Unit,
+    modifier: Modifier = Modifier,
+    isReadingMode: Boolean = false,
+    liveSingleBlockResize: ResizePreviewTransform? = null,
+    liveLassoResize: ResizePreviewTransform? = null,
     activeTextEditor: InlineTextEditorState? = null,
     onEditTextBlock: (pageId: String, blockId: String) -> Unit = { _, _ -> },
     onActiveTextDraftChange: (String) -> Unit = {},
     onActiveEditorMeasuredSizeLocal: (widthLocal: Float, heightLocal: Float) -> Unit = { _, _ -> },
     onLiveDragOffsetLocal: (Offset) -> Unit = {},
     onMeasuredSizeLocal: (pageId: String, blockId: String, widthLocal: Float, heightLocal: Float) -> Unit = { _, _, _, _ -> },
-    modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val zoomScale = viewport.scale
@@ -387,28 +392,37 @@ private fun InlineEditableTextField(
     val density = LocalDensity.current
     val focusRequester = remember(editorKey) { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
-    var textFieldValue by remember(editorKey) {
-        mutableStateOf(
-            TextFieldValue(
-                text = text,
-                selection = TextRange(text.length),
-            ),
+    val textFieldState = key(editorKey) {
+        rememberTextFieldState(
+            initialText = text,
+            initialSelection = TextRange(text.length),
         )
     }
+    val latestText by rememberUpdatedState(text)
+    val latestOnTextChange by rememberUpdatedState(onTextChange)
 
-    LaunchedEffect(text) {
-        if (text != textFieldValue.text) {
-            val safeCursor = textFieldValue.selection.end.coerceIn(0, text.length)
-            textFieldValue = textFieldValue.copy(
-                text = text,
-                selection = TextRange(safeCursor),
-            )
+    LaunchedEffect(textFieldState, text) {
+        if (text != textFieldState.text.toString()) {
+            val safeCursor = textFieldState.selection.end.coerceIn(0, text.length)
+            textFieldState.edit {
+                replace(0, length, text)
+                selection = TextRange(safeCursor)
+            }
         }
+    }
+
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }
+            .collect { updated ->
+                if (updated != latestText) {
+                    latestOnTextChange(updated)
+                }
+            }
     }
 
     LaunchedEffect(editorKey) {
         focusRequester.requestFocus()
-        delay(60L)
+        delay(60.milliseconds)
         keyboardController?.show()
     }
 
@@ -416,13 +430,7 @@ private fun InlineEditableTextField(
     val textColor = Color(colorArgb)
 
     BasicTextField(
-        value = textFieldValue,
-        onValueChange = { updated ->
-            textFieldValue = updated
-            if (updated.text != text) {
-                onTextChange(updated.text)
-            }
-        },
+        state = textFieldState,
         textStyle = TextStyle(
             color = textColor,
             fontSize = fontSizeSp,
@@ -433,10 +441,10 @@ private fun InlineEditableTextField(
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.Sentences,
         ),
-        singleLine = false,
-        decorationBox = { innerTextField ->
+        lineLimits = TextFieldLineLimits.MultiLine(),
+        decorator = { innerTextField ->
             Box(contentAlignment = Alignment.CenterStart) {
-                if (textFieldValue.text.isEmpty()) {
+                if (textFieldState.text.isEmpty()) {
                     Text(
                         text = "輸入文字...",
                         style = TextStyle(
@@ -455,7 +463,7 @@ private fun InlineEditableTextField(
 
 /**
  * Builds a Compose [AnnotatedString] applying [defaultColorArgb] as the base ink color and
- * overlaying each per-segment [ColoredTextSpan] so multi-color handwritten sentences render
+ * overlaying each per-segment [ColoredTextSpan] so multicolor handwritten sentences render
  * with exact per-word colors.
  */
 internal fun buildColoredAnnotatedString(
@@ -469,12 +477,12 @@ internal fun buildColoredAnnotatedString(
         start = 0,
         end = text.length,
     )
-    for (span in colorSpans) {
-        val safeStart = span.start.coerceIn(0, text.length)
-        val safeEnd = span.end.coerceIn(0, text.length)
+    for ([start, end, colorArgb] in colorSpans) {
+        val safeStart = start.coerceIn(0, text.length)
+        val safeEnd = end.coerceIn(0, text.length)
         if (safeEnd > safeStart) {
             addStyle(
-                style = SpanStyle(color = Color(span.colorArgb)),
+                style = SpanStyle(color = Color(colorArgb)),
                 start = safeStart,
                 end = safeEnd,
             )

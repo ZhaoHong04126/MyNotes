@@ -54,18 +54,18 @@ fun MathBlockOverlayLayer(
     mathBlocksByPageId: Map<String, List<MathBlock>>,
     selectedBlock: SelectedBlockRef?,
     activeTool: ToolType,
-    isReadingMode: Boolean = false,
     lassoSelectionPageId: String?,
     lassoSelectedBlockIds: Set<String>,
     liveSelectionDragOffsetLocal: Offset,
-    liveSingleBlockResize: ResizePreviewTransform? = null,
-    liveLassoResize: ResizePreviewTransform? = null,
     viewport: CanvasViewportTransform,
     viewportHeightPx: Float,
     onSelectMathBlock: (pageId: String, blockId: String) -> Unit,
     onMoveMathBlock: (pageId: String, blockId: String, newLocalX: Float, newLocalY: Float) -> Unit,
-    onLiveDragOffsetLocal: (Offset) -> Unit = {},
     modifier: Modifier = Modifier,
+    isReadingMode: Boolean = false,
+    liveSingleBlockResize: ResizePreviewTransform? = null,
+    liveLassoResize: ResizePreviewTransform? = null,
+    onLiveDragOffsetLocal: (Offset) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val zoomScale = viewport.scale

@@ -82,7 +82,7 @@ object TextBlockGroupManager {
         val gid = target.groupId
         if (gid.isNullOrEmpty()) return listOf(target)
         val members = blocks.filter { it.groupId == gid }
-        return if (members.isNotEmpty()) members else listOf(target)
+        return members.ifEmpty { listOf(target) }
     }
 
     /**
@@ -133,21 +133,21 @@ object TextBlockGroupManager {
                         queue.add(candidate.id)
                         // Pull in any existing members of candidate's group (so moving into a grouped
                         // line merges with the entire line, not just the edge character).
-                        val candGid = candidate.groupId
-                        if (!candGid.isNullOrEmpty() && candGid !in affectedOldGroupIds) {
-                            for (mate in blocks) {
-                                if (mate.groupId == candGid &&
+                        val candidateGroupId = candidate.groupId
+                        if (!candidateGroupId.isNullOrEmpty() && candidateGroupId !in affectedOldGroupIds) {
+                            blocks.forEach { mate ->
+                                if (mate.groupId == candidateGroupId &&
                                     mate.id !in visitedGlobal &&
                                     connectedIds.add(mate.id)
                                 ) {
                                     queue.add(mate.id)
                                 }
                             }
-                        } else if (!candGid.isNullOrEmpty() && candidate.id !in validMovedIds) {
+                        } else if (!candidateGroupId.isNullOrEmpty() && candidate.id !in validMovedIds) {
                             for (mate in blocks) {
                                 if (mate.id !in validMovedIds &&
                                     mate.id !in visitedGlobal &&
-                                    mate.groupId == candGid &&
+                                    mate.groupId == candidateGroupId &&
                                     areAdjacentOrSameLine(candidate, mate) &&
                                     connectedIds.add(mate.id)
                                 ) {
@@ -167,13 +167,11 @@ object TextBlockGroupManager {
                 val neighborGid = connectedIds
                     .asSequence()
                     .filter { it !in validMovedIds }
-                    .mapNotNull { byId[it]?.groupId?.takeIf(String::isNotEmpty) }
-                    .firstOrNull()
+                    .firstNotNullOfOrNull { byId[it]?.groupId?.takeIf(String::isNotEmpty) }
                 val movedGid = connectedIds
                     .asSequence()
                     .filter { it in validMovedIds }
-                    .mapNotNull { byId[it]?.groupId?.takeIf(String::isNotEmpty) }
-                    .firstOrNull()
+                    .firstNotNullOfOrNull { byId[it]?.groupId?.takeIf(String::isNotEmpty) }
                 neighborGid ?: movedGid ?: newGroupIdProvider()
             }
 
@@ -199,13 +197,10 @@ object TextBlockGroupManager {
      */
     fun cleanupSingletonGroups(blocks: List<TextBlock>): List<TextBlock> {
         if (blocks.isEmpty()) return blocks
-        val counts = HashMap<String, Int>()
-        for (block in blocks) {
-            val gid = block.groupId
-            if (!gid.isNullOrEmpty()) {
-                counts[gid] = (counts[gid] ?: 0) + 1
-            }
-        }
+        val counts = blocks
+            .mapNotNull { it.groupId?.takeIf(String::isNotEmpty) }
+            .groupingBy { it }
+            .eachCount()
         var anyChanged = false
         val cleaned = blocks.map { block ->
             val gid = block.groupId
@@ -238,8 +233,6 @@ object TextBlockGroupManager {
     /**
      * Returns true when [selectedIds] contains at least 2 blocks that share a non-null `groupId`.
      */
-    fun hasGroupedSelection(blocks: List<TextBlock>, selectedIds: Set<String>): Boolean {
-        if (selectedIds.size < 2) return false
-        return blocks.any { it.id in selectedIds && !it.groupId.isNullOrEmpty() }
-    }
+    fun hasGroupedSelection(blocks: List<TextBlock>, selectedIds: Set<String>): Boolean =
+        selectedIds.size >= 2 && blocks.any { it.id in selectedIds && !it.groupId.isNullOrEmpty() }
 }

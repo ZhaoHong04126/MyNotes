@@ -20,7 +20,7 @@ data class EstimatedBlockSize(
 )
 
 /**
- * Measures the natural rendered size of plain or mixed inline-math [TextBlock] content in A4
+ * Measures the natural rendered size of plain or mixed inline-math [com.example.mynotes.domain.model.TextBlock] content in A4
  * world coordinates so newly converted and edited blocks tightly hug their typography instead of
  * inheriting oversized handwritten bounding boxes.
  *
@@ -73,7 +73,7 @@ object TextBlockSizeEstimator {
             var rowCount = 0
 
             for (seg in segments) {
-                val (segWidth, segHeight) = when (seg) {
+                val [segWidth, segHeight] = when (seg) {
                     is InlineContentSegment.Text -> {
                         val measured = measurePlainTextWidthWorld(seg.text, safeFontSize, textPaint)
                         if (measured > maxContentWidth && segments.size == 1) {
@@ -85,7 +85,7 @@ object TextBlockSizeEstimator {
                     }
 
                     is InlineContentSegment.Math -> {
-                        val (mathW, mathH) = measureInlineMathSizeWorld(
+                        val [mathW, mathH] = measureInlineMathSizeWorld(
                             latex = seg.latex,
                             fontSizeWorld = safeFontSize,
                             renderMathSizePx = renderMathSizePx,
@@ -196,7 +196,6 @@ object TextBlockSizeEstimator {
         return code in 0x2E80..0x9FFF ||
             code in 0xF900..0xFAFF ||
             code in 0xFE30..0xFE4F ||
-            code in 0xFF00..0xFF60 ||
-            code in 0x3000..0x303F
+            code in 0xFF00..0xFF60
     }
 }

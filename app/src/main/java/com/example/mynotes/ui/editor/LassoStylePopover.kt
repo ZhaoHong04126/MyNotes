@@ -29,15 +29,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -74,6 +76,17 @@ internal fun LassoStylePopoverContent(
     val fineStep = if (isAllHighlighters) 2.0f else 0.5f
 
     var hasModified by remember { mutableStateOf(false) }
+    val thicknessSliderState = key(range) {
+        rememberSliderState(
+            value = clampedThickness,
+            trackRange = range,
+        )
+    }
+    LaunchedEffect(thicknessSliderState, clampedThickness) {
+        if (thicknessSliderState.value != clampedThickness) {
+            thicknessSliderState.value = clampedThickness
+        }
+    }
 
     // Deduplicated palette: active tool's palette colors first, followed by curated study colors
     val swatches = remember(paletteColors, isAllHighlighters) {
@@ -345,13 +358,12 @@ internal fun LassoStylePopoverContent(
             }
 
             Slider(
-                value = clampedThickness,
+                state = thicknessSliderState,
                 onValueChange = { raw ->
                     val snapped = (raw * 10f).roundToInt() / 10f
                     hasModified = true
                     onChangeThickness(snapped.coerceIn(range.start, range.endInclusive))
                 },
-                valueRange = range,
                 modifier = Modifier.weight(1f),
             )
 

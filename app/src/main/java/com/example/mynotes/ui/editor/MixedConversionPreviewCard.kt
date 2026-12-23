@@ -12,7 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -54,12 +53,11 @@ import com.example.mynotes.engine.ocr.MixedSegmentKind
 
 /**
  * Compact floating non-destructive Hybrid Mixed-Content (`T+Σ`) preview popover anchored beside
- * the dashed lasso bounding box so users can compare their original handwriting with the rendered
- * inline text + LaTeX formula (in the original ink color), toggle any segment between `文字` and
- * `公式`, optionally tweak raw `$...$` markup in **編輯語法**, and choose **替換**, **保留兩者**,
- * or **取消**.
+ * the dashed lasso bounding box. Users can compare their original handwriting with the rendered
+ * inline text + LaTeX formula (in the original ink color) and toggle any segment between `文字`
+ * and `公式`. They can also tweak raw `$...$` markup in **編輯語法**, then choose **替換**,
+ * **保留兩者**, or **取消**.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MixedConversionPreviewCard(
     previewState: MixedPreviewState,
@@ -337,7 +335,7 @@ fun MixedConversionPreviewCard(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = "提示：文字直接輸入，數學公式以 \$...\$ 包裹即可即時預覽",
+                        text = "提示：文字直接輸入，數學公式以 $...$ 包裹即可即時預覽",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

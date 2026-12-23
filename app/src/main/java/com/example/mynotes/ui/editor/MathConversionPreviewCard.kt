@@ -18,10 +18,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -401,8 +399,8 @@ fun MathConversionPreviewCard(
                 )
             }
 
-            // Fallback color selector row only when a vertically nested multi-color expression
-            // could not be split into inline \textcolor{#RRGGBB}{...} segments automatically
+            // Fallback color selector row only when a vertically nested multicolor expression
+            // could not be split into inline color LaTeX segments automatically
             if (!previewState.isLoading && !previewState.hasInlineMultiColor && previewState.detectedColors.size > 1) {
                 DetectedInkColorChipsRow(
                     detectedColors = previewState.detectedColors,
@@ -432,6 +430,7 @@ fun MathConversionPreviewCard(
                     )
                     if (previewState.detectedColors.size > 1) {
                         val sampleHex = InkColorPalette.formatHexRgb(previewState.detectedColors.first())
+                        @Suppress("SpellCheckingInspection")
                         Text(
                             text = "局部著色語法：\\textcolor{$sampleHex}{...}",
                             style = MaterialTheme.typography.labelSmall,
