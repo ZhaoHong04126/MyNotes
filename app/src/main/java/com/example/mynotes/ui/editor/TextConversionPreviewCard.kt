@@ -11,7 +11,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,7 +40,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,11 +47,10 @@ import com.example.mynotes.engine.ocr.TextRecognitionLanguage
 
 /**
  * Compact floating non-destructive handwritten-text OCR preview popover anchored beside the
- * dashed selection bounding box so users can visually compare the recognized printed text
- * against their original handwriting, switch language/candidates, optionally tweak the text,
- * and choose **替換**, **保留兩者**, or **取消**.
+ * dashed selection bounding box. Users can compare the recognized printed text against their
+ * original handwriting, switch language or candidates, optionally tweak the text, and choose
+ * **替換**, **保留兩者**, or **取消**.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TextConversionPreviewCard(
     previewState: TextPreviewState,

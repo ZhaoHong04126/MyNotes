@@ -1,7 +1,6 @@
 package com.example.mynotes.ui.editor
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -16,7 +15,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import com.example.mynotes.engine.ink.PenStyle
 
 private const val ICON_VIEWPORT = 24f
@@ -41,8 +39,8 @@ private const val BASE_STROKE_UNITS = 1.8f
 fun PenToolIcon(
     style: PenStyle,
     tint: Color,
+    modifier: Modifier = Modifier,
     contentDescription: String? = null,
-    modifier: Modifier = Modifier.size(24.dp),
 ) {
     ToolIconCanvas(
         contentDescription = contentDescription,
@@ -65,8 +63,8 @@ fun PenToolIcon(
 @Composable
 fun HighlighterToolIcon(
     tint: Color,
+    modifier: Modifier = Modifier,
     contentDescription: String? = null,
-    modifier: Modifier = Modifier.size(24.dp),
 ) {
     ToolIconCanvas(
         contentDescription = contentDescription,
@@ -82,8 +80,8 @@ fun HighlighterToolIcon(
 @Composable
 fun EraserToolIcon(
     tint: Color,
+    modifier: Modifier = Modifier,
     contentDescription: String? = null,
-    modifier: Modifier = Modifier.size(24.dp),
 ) {
     ToolIconCanvas(
         contentDescription = contentDescription,
@@ -99,14 +97,14 @@ fun EraserToolIcon(
 @Composable
 fun LassoToolIcon(
     tint: Color,
+    modifier: Modifier = Modifier,
     contentDescription: String? = null,
-    modifier: Modifier = Modifier.size(24.dp),
 ) {
     ToolIconCanvas(
         contentDescription = contentDescription,
         modifier = modifier,
-    ) { u, stroke ->
-        drawLassoIcon(u, tint, stroke)
+    ) { u, _ ->
+        drawLassoIcon(u, tint)
     }
 }
 
@@ -117,8 +115,8 @@ fun LassoToolIcon(
 @Composable
 fun ShapeToolIcon(
     tint: Color,
+    modifier: Modifier = Modifier,
     contentDescription: String? = null,
-    modifier: Modifier = Modifier.size(24.dp),
 ) {
     ToolIconCanvas(
         contentDescription = contentDescription,
@@ -134,8 +132,8 @@ fun ShapeToolIcon(
 @Composable
 fun TextToolIcon(
     tint: Color,
+    modifier: Modifier = Modifier,
     contentDescription: String? = null,
-    modifier: Modifier = Modifier.size(24.dp),
 ) {
     ToolIconCanvas(
         contentDescription = contentDescription,
@@ -546,9 +544,8 @@ private fun DrawScope.drawEraserIcon(
 private fun DrawScope.drawLassoIcon(
     u: Float,
     tint: Color,
-    stroke: Stroke,
 ) {
-    // Organic rounded freeform selection loop drawn with evenly spaced rounded dashes
+    // Organic rounded freehand selection loop drawn with evenly spaced rounded dashes
     val loopPath = Path().apply {
         moveTo(12.4f * u, 4.2f * u)
         cubicTo(17.2f * u, 3.8f * u, 20.8f * u, 6.6f * u, 20.6f * u, 10.2f * u)
@@ -571,7 +568,7 @@ private fun DrawScope.drawLassoIcon(
         ),
     )
 
-    // Small lasso knot anchoring the bottom-left of the loop
+    // Small knot anchoring the bottom-left of the lasso loop
     drawCircle(
         color = tint,
         radius = 1.45f * u,

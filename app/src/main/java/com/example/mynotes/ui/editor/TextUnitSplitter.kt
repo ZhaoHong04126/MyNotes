@@ -39,16 +39,12 @@ object TextUnitSplitter {
     /**
      * Returns true when [text] contains 2 or more independent movable text units.
      */
-    fun canSplit(text: String): Boolean {
-        var unitCount = 0
-        for (token in tokenize(text)) {
-            if (!token.isWhitespace && !token.isNewline) {
-                unitCount++
-                if (unitCount >= 2) return true
-            }
-        }
-        return false
-    }
+    fun canSplit(text: String): Boolean =
+        tokenize(text)
+            .asSequence()
+            .filter { !it.isWhitespace && !it.isNewline }
+            .take(2)
+            .count() >= 2
 
     /**
      * Tokenizes [text] into ordered [TextUnitToken] items while preserving exact UTF-16
@@ -225,23 +221,23 @@ object TextUnitSplitter {
             lineHasContent = false
         }
 
-        for (token in tokens) {
-            if (token.isNewline) {
+        for ([tokenText, tokenStart, tokenEnd, isWhitespace, isNewline, isInlineMath] in tokens) {
+            if (isNewline) {
                 advanceToNextLine()
                 continue
             }
 
-            if (token.isWhitespace) {
+            if (isWhitespace) {
                 if (lineHasContent) {
-                    val spaceAdvance = measurePlainAdvanceWorld(token.text, safeFontSize, paint)
+                    val spaceAdvance = measurePlainAdvanceWorld(tokenText, safeFontSize, paint)
                     cursorX += spaceAdvance
                 }
                 continue
             }
 
-            val (advanceW, contentH) = if (token.isInlineMath) {
-                val innerLatex = token.text.removePrefix("$").removeSuffix("$").trim()
-                val (mw, mh) = measureInlineMathSizeWorld(
+            val [advanceW, contentH] = if (isInlineMath) {
+                val innerLatex = tokenText.removePrefix("$").removeSuffix("$").trim()
+                val [mw, mh] = measureInlineMathSizeWorld(
                     latex = innerLatex,
                     fontSizeWorld = safeFontSize,
                     renderMathSizePx = renderMathSizePx,
@@ -250,7 +246,7 @@ object TextUnitSplitter {
                 val mathPad = (safeFontSize * 0.05f).coerceIn(1f, 6f) * 2f
                 (mw + mathPad) to max(lineHeight, mh)
             } else {
-                measurePlainAdvanceWorld(token.text, safeFontSize, paint) to lineHeight
+                measurePlainAdvanceWorld(tokenText, safeFontSize, paint) to lineHeight
             }
 
             // Wrap to next line if this unit exceeds the right edge
@@ -263,8 +259,8 @@ object TextUnitSplitter {
             val blockW = (advanceW + padH * 2f).coerceIn(24f, DocumentLayout.PAGE_WIDTH_WORLD)
             val blockH = (contentH + padV * 2f).coerceIn(20f, DocumentLayout.PAGE_HEIGHT_WORLD)
             val unitColor = resolveDominantColor(
-                start = token.start,
-                end = token.end,
+                start = tokenStart,
+                end = tokenEnd,
                 colorSpans = colorSpans,
                 fallbackColorArgb = opaqueDefault,
             )
@@ -273,7 +269,7 @@ object TextUnitSplitter {
                 TextBlock(
                     id = idProvider(),
                     pageId = pageId,
-                    text = token.text,
+                    text = tokenText,
                     x = blockX,
                     y = blockY,
                     width = blockW,
@@ -324,13 +320,13 @@ object TextUnitSplitter {
         if (colorSpans.isEmpty()) return fallbackColorArgb
         var bestColor = fallbackColorArgb
         var bestOverlap = 0
-        for (span in colorSpans) {
-            val overlapStart = max(start, span.start)
-            val overlapEnd = minOf(end, span.end)
+        for ([spanStart, spanEnd, spanColorArgb] in colorSpans) {
+            val overlapStart = max(start, spanStart)
+            val overlapEnd = minOf(end, spanEnd)
             val overlap = overlapEnd - overlapStart
             if (overlap > bestOverlap) {
                 bestOverlap = overlap
-                bestColor = InkColorPalette.toOpaqueArgb(span.colorArgb)
+                bestColor = InkColorPalette.toOpaqueArgb(spanColorArgb)
             }
         }
         return bestColor
