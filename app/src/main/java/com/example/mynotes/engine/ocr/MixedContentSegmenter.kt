@@ -105,7 +105,7 @@ object MixedContentSegmenter {
         }
 
         val scratch = StrokeInput()
-        return effective.mapNotNull { (idx, stroke) ->
+        return effective.mapNotNull { [idx, stroke] ->
             val box = stroke.shape.computeBoundingBox() ?: return@mapNotNull null
             val inputs = stroke.inputs
             val count = inputs.size
@@ -172,7 +172,7 @@ object MixedContentSegmenter {
 
             // Build preliminary overlap-connected glyph atoms (strict X-overlap only so closely
             // spaced math glyphs like f, (, x, ) do not fuse into a single pseudo-CJK atom).
-            val atoms = buildOverlapAtoms(sortedByMinX, overlapTolerance = 0f)
+            val atoms = buildOverlapAtoms(sortedByMinX)
             val significantAtoms = atoms.filter {
                 it.bounds.width >= lineHeight * 0.14f || it.bounds.height >= lineHeight * 0.22f
             }.ifEmpty { atoms }
@@ -252,7 +252,7 @@ object MixedContentSegmenter {
                 lineHeight = lineHeight,
             )
 
-            // Merge consecutive clusters of the same kind on the same line so multi-part math
+            // Merge consecutive clusters of the same kind on the same line so multipart math
             // expressions (e.g. "∫", "f(x)", "dx") are recognized holistically in one pass.
             val mergedLineClusters = mergeSameKindClusters(
                 classified = classified,
@@ -347,7 +347,6 @@ object MixedContentSegmenter {
     ) {
         val width: Float get() = bounds.width.coerceAtLeast(1f)
         val height: Float get() = bounds.height.coerceAtLeast(1f)
-        val centerY: Float get() = (bounds.top + bounds.bottom) * 0.5f
     }
 
     private data class RawCluster(
@@ -403,7 +402,6 @@ object MixedContentSegmenter {
 
     private fun buildOverlapAtoms(
         sortedStrokes: List<SegmentStrokeGeometry>,
-        overlapTolerance: Float,
     ): List<GlyphAtom> {
         if (sortedStrokes.isEmpty()) return emptyList()
         val atoms = mutableListOf<GlyphAtom>()
@@ -412,7 +410,7 @@ object MixedContentSegmenter {
 
         for (i in 1 until sortedStrokes.size) {
             val s = sortedStrokes[i]
-            if (s.bounds.left <= currentBounds.right + overlapTolerance) {
+            if (s.bounds.left <= currentBounds.right) {
                 currentStrokes.add(s)
                 currentBounds = unionTwo(currentBounds, s.bounds)
             } else {
@@ -636,10 +634,9 @@ object MixedContentSegmenter {
     }
 
     private fun detectEqualsSign(atoms: List<GlyphAtom>): Boolean {
-        for (atom in atoms) {
-            if (atom.strokes.size != 2) continue
-            val s0 = atom.strokes[0]
-            val s1 = atom.strokes[1]
+        for ([strokes] in atoms) {
+            if (strokes.size != 2) continue
+            val [s0, s1] = strokes
             val bothHorizontal = s0.width >= s0.height * 2.2f && s1.width >= s1.height * 2.2f
             if (!bothHorizontal) continue
             val overlapX = min(s0.bounds.right, s1.bounds.right) - max(s0.bounds.left, s1.bounds.left)

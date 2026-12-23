@@ -3,6 +3,7 @@ package com.example.mynotes.engine.ocr
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import androidx.core.graphics.createBitmap
 import ru.noties.jlatexmath.JLatexMathDrawable
 import java.util.Locale
 
@@ -13,10 +14,10 @@ import java.util.Locale
 object LatexDrawableRenderer {
 
     private val HTML_TEXTCOLOR_REGEX = Regex(
-        """\\textcolor\s*\[\s*HTML\s*\]\s*\{\s*#?([0-9A-Fa-f]{6})\s*\}""",
+        """\\textcolor\s*\[\s*HTML\s*]\s*\{\s*#?([0-9A-Fa-f]{6})\s*\}""",
     )
     private val RGB_TEXTCOLOR_REGEX = Regex(
-        """\\textcolor\s*\[\s*RGB\s*\]\s*\{\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\}""",
+        """\\textcolor\s*\[\s*RGB\s*]\s*\{\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\}""",
     )
     private val BARE_HEX_TEXTCOLOR_REGEX = Regex(
         """\\textcolor\s*\{\s*#([0-9A-Fa-f]{6})\s*\}""",
@@ -88,7 +89,7 @@ object LatexDrawableRenderer {
 
         val width = drawable.intrinsicWidth.coerceAtLeast(1)
         val height = drawable.intrinsicHeight.coerceAtLeast(1)
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(width, height)
         val canvas = Canvas(bitmap)
         drawable.setBounds(0, 0, width, height)
         drawable.draw(canvas)

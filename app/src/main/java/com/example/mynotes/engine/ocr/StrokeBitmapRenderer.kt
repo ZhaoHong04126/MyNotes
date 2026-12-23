@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.RectF
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withMatrix
 import androidx.ink.brush.Brush
 import androidx.ink.brush.StockBrushes
@@ -32,7 +33,6 @@ object StrokeBitmapRenderer {
     const val DEFAULT_PADDING_PX = 16f
     const val MIN_OUTPUT_HEIGHT_PX = 128
     const val MAX_OUTPUT_HEIGHT_PX = 256
-    const val TARGET_OUTPUT_HEIGHT_PX = 192
     const val MAX_OUTPUT_WIDTH_PX = 1024
 
     // Clamped rendered stroke thickness (in output bitmap pixels) so hairline pen tapers don't
@@ -60,7 +60,7 @@ object StrokeBitmapRenderer {
         // Exclude translucent highlighters if regular pen strokes are present so highlighted
         // formulas aren't obliterated into solid black bars.
         val penStrokes = selectedStrokes.filterNot { it.brush.family == StockBrushes.highlighter() }
-        val strokesToRender = if (penStrokes.isNotEmpty()) penStrokes else selectedStrokes
+        val strokesToRender = penStrokes.ifEmpty { selectedStrokes }
 
         val bounds = computeUnionRectF(strokesToRender) ?: return null
         val contentWidth = bounds.width().coerceAtLeast(1f)
@@ -72,11 +72,7 @@ object StrokeBitmapRenderer {
             paddingPx = paddingPx,
         )
 
-        val bitmap = Bitmap.createBitmap(
-            layout.bitmapWidth,
-            layout.bitmapHeight,
-            Bitmap.Config.ARGB_8888,
-        )
+        val bitmap = createBitmap(layout.bitmapWidth, layout.bitmapHeight)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
 
@@ -128,7 +124,7 @@ object StrokeBitmapRenderer {
         val outW = (contentW * scale + paddingPx * 2f).roundToInt().coerceIn(32, maxOutputDimPx)
         val outH = (contentH * scale + paddingPx * 2f).roundToInt().coerceIn(32, maxOutputDimPx)
 
-        val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(outW, outH)
         bitmap.eraseColor(Color.TRANSPARENT)
         val canvas = Canvas(bitmap)
 

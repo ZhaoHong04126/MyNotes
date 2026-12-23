@@ -236,14 +236,14 @@ class DigitalInkTextRecognizer(
 
         // Exclude translucent highlighter overlays when pen ink strokes are also selected
         val nonHighlighterStrokes = strokes.filterNot { InkEraserEngine.isHighlighterStroke(it) }
-        val effectiveStrokes = if (nonHighlighterStrokes.isNotEmpty()) nonHighlighterStrokes else strokes
+        val effectiveStrokes = nonHighlighterStrokes.ifEmpty { strokes }
         val ink = convertStrokesToInk(effectiveStrokes)
 
         if (language == TextRecognitionLanguage.AUTO) {
             return@withContext recognizeAuto(ink, effectiveStrokes.size)
         }
 
-        val (resolvedLanguage, downloadedNow) = ensureSingleModelReady(language)
+        val [resolvedLanguage, downloadedNow] = ensureSingleModelReady(language)
         val candidates = runModelRecognition(resolvedLanguage, ink)
         Log.d(
             TAG,
@@ -328,7 +328,11 @@ class DigitalInkTextRecognizer(
 
     override fun close() {
         recognizers.values.forEach { recognizer ->
-            runCatching { recognizer.close() }
+            try {
+                recognizer.close()
+            } catch (_: Throwable) {
+                // Ignore cleanup errors
+            }
         }
         recognizers.clear()
     }
@@ -340,7 +344,7 @@ class DigitalInkTextRecognizer(
     )
 
     private suspend fun tryEnsureModelReady(language: TextRecognitionLanguage): ModelReadiness {
-        val identifier = language.modelIdentifier ?: return ModelReadiness(false, false)
+        val identifier = language.modelIdentifier ?: return ModelReadiness(available = false, downloadedNow = false)
         val model = DigitalInkRecognitionModel.builder(identifier).build()
         val alreadyDownloaded = runCatching {
             remoteModelManager.isModelDownloaded(model).awaitTask()

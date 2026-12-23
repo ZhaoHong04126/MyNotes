@@ -22,8 +22,8 @@ import kotlin.math.min
  * powered by ONNX Runtime (`com.microsoft.onnxruntime:onnxruntime-android`).
  *
  * Loads from `assets/math_ocr/`:
- * - `encoder_model.onnx` (`pixel_values` [1, 3, 384, 384] -> `last_hidden_state` [1, 578, 384])
- * - `decoder_model.onnx` (`input_ids` [1, seq_len] + `encoder_hidden_states` [1, 578, 384] -> `logits` [1, seq_len, 1868])
+ * - `encoder_model.onnx`: `pixel_values [1, 3, 384, 384]` -> `last_hidden_state [1, 578, 384]`
+ * - `decoder_model.onnx`: `input_ids [1, seq_len]` + `encoder_hidden_states [1, 578, 384]` -> `logits [1, seq_len, 1868]`
  * - `tokenizer.json` (ByteLevel BPE vocab & special tokens)
  * - `generation_config.json` (optional: `decoder_start_token_id`, `eos_token_id`, `max_new_tokens`)
  *
@@ -236,7 +236,7 @@ class Pix2TextOnnxMathRecognizer(
                 var consecutiveRepeatCount = 0
                 var previousTokenId = -1
 
-                for (step in 0 until effectiveMaxNewTokens) {
+                while (decodedStepCount < effectiveMaxNewTokens) {
                     val seqLen = generatedIds.size
                     val inputIdsArray = LongArray(seqLen) { idx -> generatedIds[idx].toLong() }
                     val inputIdsShape = longArrayOf(1L, seqLen.toLong())
@@ -309,7 +309,7 @@ class Pix2TextOnnxMathRecognizer(
 
     /**
      * Reads the last sequence step's logits directly from [OnnxTensor.getFloatBuffer] without
-     * allocating multi-dimensional arrays, returning argmax token ID and softmax probability.
+     * allocating multidimensional arrays, returning argmax token ID and softmax probability.
      */
     private fun selectBestTokenFromLastStep(logitsTensor: OnnxTensor, seqLen: Int): StepPrediction {
         val shape = logitsTensor.info.shape

@@ -20,7 +20,6 @@ object TexletImagePreprocessor {
     const val INPUT_SIZE = 384
     const val IMAGE_MEAN = 0.7931f
     const val IMAGE_STD = 0.1738f
-    const val PAD_FILL = 0f
 
     private const val INK_THRESHOLD = 200f
     private const val MAX_ASPECT_RATIO = 200f
@@ -51,7 +50,7 @@ object TexletImagePreprocessor {
             "Expected ${width * height} pixels, got ${argbPixels.size}"
         }
 
-        // 1. Alpha-blend onto white and convert to grayscale [0f..255f]
+        // 1. Alpha-blend onto white and convert to grayscale [0f, 255f]
         val gray = FloatArray(width * height)
         var minVal = 255f
         var maxVal = 0f
@@ -134,7 +133,7 @@ object TexletImagePreprocessor {
         )
 
         // 4. Center-pad onto targetSize x targetSize with pad_fill = 0 (black)
-        val padded = FloatArray(targetSize * targetSize) { PAD_FILL }
+        val padded = FloatArray(targetSize * targetSize)
         val padLeft = (targetSize - resizedW) / 2
         val padTop = (targetSize - resizedH) / 2
         for (y in 0 until resizedH) {

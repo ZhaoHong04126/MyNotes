@@ -71,7 +71,7 @@ object MathLatexPostProcessor {
     private val openParenSpaceRegex = Regex("""([(\[])\s+""")
     private val closeParenSpaceRegex = Regex("""\s+([)\],;])""")
     private val operatorSpaceRegex = Regex("""(?<=[^\\])\s*([+\-=])\s*""")
-    private val scriptSpaceRegex = Regex("""\s*(\^|_)\s*""")
+    private val scriptSpaceRegex = Regex("""\s*([_^])\s*""")
     private val multiSpaceRegex = Regex("""\s{2,}""")
     private val leftTokenRegex = Regex("""\\left(?![a-zA-Z])""")
     private val rightTokenRegex = Regex("""\\right(?![a-zA-Z])""")
@@ -87,11 +87,11 @@ object MathLatexPostProcessor {
         text = varkappaRegex.replace(text, "x")
         text = strayFunctionSuperscriptMinusRegex.replace(text) { m -> "\\${m.groupValues[1]}" }
 
-        for ((pattern, replacement) in unsupportedMacroReplacements) {
+        for ([pattern, replacement] in unsupportedMacroReplacements) {
             text = pattern.replace(text, replacement)
         }
 
-        for ((pattern, replacement) in illegalSymbolReplacements) {
+        for ([pattern, replacement] in illegalSymbolReplacements) {
             text = pattern.replace(text, replacement)
         }
 

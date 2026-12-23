@@ -96,7 +96,7 @@ class ByteLevelBpeTokenizer(
             val modelObj = root["model"] as? Map<*, *>
             val vocabObj = modelObj?.get("vocab") as? Map<*, *>
             if (vocabObj != null) {
-                for ((tokenAny, idAny) in vocabObj) {
+                for ([tokenAny, idAny] in vocabObj) {
                     val token = tokenAny as? String ?: continue
                     val id = (idAny as? Number)?.toInt() ?: continue
                     idToToken[id] = token
@@ -234,8 +234,7 @@ internal class SimpleJsonParser(private val input: String) {
         expectChar('"')
         val sb = StringBuilder()
         while (pos < input.length) {
-            val c = input[pos++]
-            when (c) {
+            when (val c = input[pos++]) {
                 '"' -> return sb.toString()
                 '\\' -> {
                     if (pos >= input.length) error("Unterminated escape sequence")

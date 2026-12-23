@@ -66,7 +66,7 @@ object MathImagePreprocessor {
             }
         }
 
-        val (cropX0, cropY0, cropW, cropH) = if (maxX >= minX && maxY >= minY) {
+        val [cropX0, cropY0, cropW, cropH] = if (maxX >= minX && maxY >= minY) {
             val pad = 6
             val x0 = (minX - pad).coerceAtLeast(0)
             val y0 = (minY - pad).coerceAtLeast(0)
@@ -103,12 +103,11 @@ object MathImagePreprocessor {
 
         val planeSize = INPUT_WIDTH * INPUT_HEIGHT
         val output = FloatArray(NUM_CHANNELS * planeSize)
-        val gOffset = planeSize
         val bOffset = planeSize * 2
         for (i in 0 until planeSize) {
             val norm = ((resized[i] * RESCALE_FACTOR) - MEAN) / STD
             output[i] = norm
-            output[gOffset + i] = norm
+            output[planeSize + i] = norm
             output[bOffset + i] = norm
         }
         return output
@@ -129,7 +128,6 @@ object MathImagePreprocessor {
             "Expected $planeSize pixels for ${width}x${height}, got ${argbPixels.size}"
         }
         val output = FloatArray(NUM_CHANNELS * planeSize)
-        val gOffset = planeSize
         val bOffset = planeSize * 2
 
         for (i in 0 until planeSize) {
@@ -147,7 +145,7 @@ object MathImagePreprocessor {
             }
 
             output[i] = ((r * RESCALE_FACTOR) - MEAN) / STD
-            output[gOffset + i] = ((g * RESCALE_FACTOR) - MEAN) / STD
+            output[planeSize + i] = ((g * RESCALE_FACTOR) - MEAN) / STD
             output[bOffset + i] = ((b * RESCALE_FACTOR) - MEAN) / STD
         }
         return output

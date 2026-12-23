@@ -136,11 +136,7 @@ object MathBeamSearchUtils {
             }
         }
 
-        return if (validCandidates.isNotEmpty()) {
-            validCandidates
-        } else {
-            fallbackCandidates
-        }
+        return validCandidates.ifEmpty { fallbackCandidates }
     }
 }
 
@@ -421,9 +417,8 @@ class TexletOnnxMathRecognizer(
             if (activeBeams.isEmpty()) break
 
             val batchSize = activeBeams.size
-            val pastLen = step
-            val singleBeamPastSize = numHeads * pastLen * headDim
-            val singleBeamPresentSize = numHeads * (pastLen + 1) * headDim
+            val singleBeamPastSize = numHeads * step * headDim
+            val singleBeamPresentSize = numHeads * (step + 1) * headDim
 
             val inputIdsArray = LongArray(batchSize) { i -> activeBeams[i].lastTokenId.toLong() }
             val batchPastK0 = concatBeamKv(activeBeams, singleBeamPastSize) { it.pastK0 }
@@ -437,7 +432,7 @@ class TexletOnnxMathRecognizer(
             val batchCrossV1 = tileArray(crossV1, batchSize)
 
             val inputIdsShape = longArrayOf(batchSize.toLong(), 1L)
-            val pastShape = longArrayOf(batchSize.toLong(), numHeads.toLong(), pastLen.toLong(), headDim.toLong())
+            val pastShape = longArrayOf(batchSize.toLong(), numHeads.toLong(), step.toLong(), headDim.toLong())
             val crossShape = longArrayOf(
                 batchSize.toLong(),
                 numHeads.toLong(),
@@ -519,8 +514,8 @@ class TexletOnnxMathRecognizer(
                     vocabSize = vocabSize,
                     k = topKPerBeam,
                 )
-                for (scored in topTokens) {
-                    val nextLogProbSum = parent.logProbSum + scored.logProb
+                for ([tokenId, logProb] in topTokens) {
+                    val nextLogProbSum = parent.logProbSum + logProb
                     val nextStepCount = parent.stepCount + 1
                     val score = MathBeamSearchUtils.RawBeamHypothesis(
                         tokenIds = emptyList(),
@@ -531,7 +526,7 @@ class TexletOnnxMathRecognizer(
                         Expansion(
                             beamIndex = b,
                             parent = parent,
-                            tokenId = scored.tokenId,
+                            tokenId = tokenId,
                             newLogProbSum = nextLogProbSum,
                             newStepCount = nextStepCount,
                             sortScore = score,
@@ -543,13 +538,13 @@ class TexletOnnxMathRecognizer(
             expansions.sortByDescending { it.sortScore }
 
             val nextActive = ArrayList<ActiveBeam>(effectiveBeamWidth)
-            for (expItem in expansions) {
-                if (expItem.tokenId == eosTokenId) {
+            for ([bIdx, parent, tokenId, newLogProbSum, newStepCount] in expansions) {
+                if (tokenId == eosTokenId) {
                     completed.add(
                         MathBeamSearchUtils.RawBeamHypothesis(
-                            tokenIds = expItem.parent.tokenIds,
-                            logProbSum = expItem.newLogProbSum,
-                            stepCount = expItem.newStepCount,
+                            tokenIds = parent.tokenIds,
+                            logProbSum = newLogProbSum,
+                            stepCount = newStepCount,
                         ),
                     )
                     continue
@@ -557,34 +552,33 @@ class TexletOnnxMathRecognizer(
 
                 if (nextActive.size >= effectiveBeamWidth) continue
 
-                val newRepeat = if (expItem.tokenId == expItem.parent.lastTokenId) {
-                    expItem.parent.repeatCount + 1
+                val newRepeat = if (tokenId == parent.lastTokenId) {
+                    parent.repeatCount + 1
                 } else {
                     0
                 }
                 if (newRepeat >= MAX_CONSECUTIVE_TOKEN_REPEATS) {
                     completed.add(
                         MathBeamSearchUtils.RawBeamHypothesis(
-                            tokenIds = expItem.parent.tokenIds,
-                            logProbSum = expItem.newLogProbSum,
-                            stepCount = expItem.newStepCount,
+                            tokenIds = parent.tokenIds,
+                            logProbSum = newLogProbSum,
+                            stepCount = newStepCount,
                         ),
                     )
                     continue
                 }
 
-                val bIdx = expItem.beamIndex
                 val kvOffset = bIdx * singleBeamPresentSize
-                val newTokens = ArrayList<Int>(expItem.parent.tokenIds.size + 1).apply {
-                    addAll(expItem.parent.tokenIds)
-                    add(expItem.tokenId)
+                val newTokens = ArrayList<Int>(parent.tokenIds.size + 1).apply {
+                    addAll(parent.tokenIds)
+                    add(tokenId)
                 }
                 nextActive.add(
                     ActiveBeam(
                         tokenIds = newTokens,
-                        lastTokenId = expItem.tokenId,
-                        logProbSum = expItem.newLogProbSum,
-                        stepCount = expItem.newStepCount,
+                        lastTokenId = tokenId,
+                        logProbSum = newLogProbSum,
+                        stepCount = newStepCount,
                         repeatCount = newRepeat,
                         pastK0 = presentK0All.copyOfRange(kvOffset, kvOffset + singleBeamPresentSize),
                         pastV0 = presentV0All.copyOfRange(kvOffset, kvOffset + singleBeamPresentSize),
