@@ -183,12 +183,11 @@ fun HomeScreen(
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
-        val exporter = onExportBackup
-        if (uri == null || exporter == null || isBackupBusy || isRestartingAfterRestore) return@rememberLauncherForActivityResult
+        if (uri == null || onExportBackup == null || isBackupBusy || isRestartingAfterRestore) return@rememberLauncherForActivityResult
         isBackupBusy = true
         backupBusyMessage = "正在建立本機備份…"
         scope.launch {
-            val result = exporter(uri)
+            val result = onExportBackup(uri)
             isBackupBusy = false
             backupBusyMessage = ""
             result.fold(
@@ -206,12 +205,11 @@ fun HomeScreen(
     val restoreBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        val restorer = onRestoreBackup
-        if (uri == null || restorer == null || isBackupBusy || isRestartingAfterRestore) return@rememberLauncherForActivityResult
+        if (uri == null || onRestoreBackup == null || isBackupBusy || isRestartingAfterRestore) return@rememberLauncherForActivityResult
         isBackupBusy = true
         backupBusyMessage = "正在驗證並還原備份…"
         scope.launch {
-            val result = restorer(uri)
+            val result = onRestoreBackup(uri)
             isBackupBusy = false
             backupBusyMessage = ""
             result.fold(
@@ -797,14 +795,12 @@ private fun BackupRestoreDialog(
                     )
                     Button(
                         onClick = onExportClick,
-                        enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("匯出本機備份 (.zip)")
                     }
                     OutlinedButton(
                         onClick = onRestoreClick,
-                        enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("從備份還原")
