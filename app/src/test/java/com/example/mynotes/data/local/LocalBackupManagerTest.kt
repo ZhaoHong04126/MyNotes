@@ -172,15 +172,18 @@ class LocalBackupManagerTest {
         }
 
         var closedCount = 0
+        val touchedTimestamps = mutableListOf<Long>()
         val targetManager = createManager(
             root = targetRoot,
             onClose = { closedCount++ },
+            onTouchRestoredTimestamps = { touchedTimestamps.add(it) },
         )
 
         val restoredManifest = targetManager.restoreBackupFromStream(ByteArrayInputStream(backupZip))
 
         assertEquals(AppDatabase.SCHEMA_VERSION, restoredManifest.schemaVersion)
         assertEquals(1, closedCount)
+        assertEquals(listOf(FIXED_NOW_MILLIS), touchedTimestamps)
         assertEquals("restored-db", targetDb.readText())
         assertFalse(targetWal.exists())
         assertFalse(targetShm.exists())
@@ -197,7 +200,12 @@ class LocalBackupManagerTest {
         val targetRoot = tempFolder.newFolder("missing_db_target")
         val [dbFile, strokeFile] = seedTargetData(targetRoot)
         var closedCount = 0
-        val manager = createManager(targetRoot, onClose = { closedCount++ })
+        var touchCount = 0
+        val manager = createManager(
+            root = targetRoot,
+            onClose = { closedCount++ },
+            onTouchRestoredTimestamps = { touchCount++ },
+        )
 
         val badZip = buildZip(
             "backup_manifest.json" to BackupManifestCodec.encode(
@@ -214,6 +222,7 @@ class LocalBackupManagerTest {
         }
 
         assertEquals(0, closedCount)
+        assertEquals(0, touchCount)
         assertEquals("original-db", dbFile.readText())
         assertEquals("original-ink", strokeFile.readText())
         assertFalse(File(targetRoot, "cache/${LocalBackupManager.RESTORE_STAGING_DIR_NAME}").exists())
@@ -283,6 +292,7 @@ class LocalBackupManagerTest {
         root: File,
         onCheckpoint: suspend () -> Unit = {},
         onClose: () -> Unit = {},
+        onTouchRestoredTimestamps: (Long) -> Unit = {},
     ): LocalBackupManager = LocalBackupManager(
         filesDir = File(root, "files").apply { mkdirs() },
         cacheDir = File(root, "cache").apply { mkdirs() },
@@ -290,7 +300,8 @@ class LocalBackupManagerTest {
         appVersion = "0.36.0",
         checkpointDatabase = onCheckpoint,
         closeDatabase = onClose,
-        nowMillis = { 1_798_097_154_000L },
+        nowMillis = { FIXED_NOW_MILLIS },
+        touchRestoredTimestamps = onTouchRestoredTimestamps,
     )
 
     private fun seedTargetData(root: File): Pair<File, File> {
@@ -329,5 +340,9 @@ class LocalBackupManagerTest {
             }
         }
         return names
+    }
+
+    private companion object {
+        const val FIXED_NOW_MILLIS = 1_798_097_154_000L
     }
 }

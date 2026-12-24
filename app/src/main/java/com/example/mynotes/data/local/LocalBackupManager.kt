@@ -92,18 +92,25 @@ class LocalBackupManager internal constructor(
     private val checkpointDatabase: suspend () -> Unit,
     private val closeDatabase: () -> Unit,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val touchRestoredTimestamps: (Long) -> Unit = {},
 ) {
     constructor(
         context: Context,
         databaseProvider: () -> AppDatabase,
         appVersion: String = BuildConfig.VERSION_NAME,
     ) : this(
-        filesDir = context.filesDir,
-        cacheDir = context.cacheDir,
-        databaseFile = context.getDatabasePath(AppDatabase.DATABASE_NAME),
+        filesDir = context.applicationContext.filesDir,
+        cacheDir = context.applicationContext.cacheDir,
+        databaseFile = context.applicationContext.getDatabasePath(AppDatabase.DATABASE_NAME),
         appVersion = appVersion,
         checkpointDatabase = { databaseProvider().checkpointWal() },
         closeDatabase = { AppDatabase.closeInstance() },
+        touchRestoredTimestamps = { restoredAtMillis ->
+            updateRestoredTimestamps(
+                context = context.applicationContext,
+                restoredAtMillis = restoredAtMillis,
+            )
+        },
     )
 
     /**
@@ -234,6 +241,9 @@ class LocalBackupManager internal constructor(
 
                 // Clear cached thumbnails so previews regenerate cleanly from restored notes.
                 File(filesDir, THUMBNAILS_DIR_NAME).deleteRecursively()
+
+                // Stamp restored notebooks & pages with the import time so UI shows when restored.
+                touchRestoredTimestamps(nowMillis())
 
                 manifest
             } finally {
@@ -454,5 +464,29 @@ class LocalBackupManager internal constructor(
             PDFS_DIR_NAME,
         )
         private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:")
+
+        private fun updateRestoredTimestamps(context: Context, restoredAtMillis: Long) {
+            val restoredDb = AppDatabase.getInstance(context)
+            try {
+                val sqliteDb = restoredDb.openHelper.writableDatabase
+                sqliteDb.beginTransaction()
+                try {
+                    sqliteDb.execSQL(
+                        "UPDATE notebooks SET updated_at = ?",
+                        arrayOf(restoredAtMillis),
+                    )
+                    sqliteDb.execSQL(
+                        "UPDATE pages SET updated_at = ?",
+                        arrayOf(restoredAtMillis),
+                    )
+                    sqliteDb.setTransactionSuccessful()
+                } finally {
+                    sqliteDb.endTransaction()
+                }
+                restoredDb.checkpointWal()
+            } finally {
+                AppDatabase.closeInstance()
+            }
+        }
     }
 }
