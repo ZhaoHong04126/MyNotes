@@ -1,6 +1,7 @@
 package com.example.mynotes.ui.home
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
@@ -77,6 +79,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
@@ -89,6 +92,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -100,6 +105,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -117,6 +123,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mynotes.BuildConfig
+import com.example.mynotes.data.local.BackupManifest
 import com.example.mynotes.domain.model.BookmarkedPageSummary
 import com.example.mynotes.domain.model.Folder
 import com.example.mynotes.domain.model.Notebook
@@ -127,6 +134,9 @@ import com.example.mynotes.ui.components.PageTemplatePreviewStrip
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 private val FavoriteGoldColor = Color(0xFFFFD54F)
 
@@ -141,8 +151,15 @@ fun HomeScreen(
     onOpenNotebook: (notebookId: String, initialPageIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
     onOpenElementDesigner: (collectionId: String?) -> Unit = {},
+    suggestedBackupFileName: (() -> String)? = null,
+    onExportBackup: (suspend (Uri) -> Result<BackupManifest>)? = null,
+    onRestoreBackup: (suspend (Uri) -> Result<BackupManifest>)? = null,
+    onRestartAfterRestore: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    @Suppress("SpellCheckingInspection")
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var showCreateNotebookDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Notebook?>(null) }
@@ -156,6 +173,63 @@ fun HomeScreen(
     var editFolderTarget by remember { mutableStateOf<Folder?>(null) }
     var deleteFolderTarget by remember { mutableStateOf<Folder?>(null) }
     var activeElementCollectionId by remember { mutableStateOf("__all__") }
+
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var showRestoreConfirmDialog by remember { mutableStateOf(false) }
+    var isBackupBusy by remember { mutableStateOf(false) }
+    var backupBusyMessage by remember { mutableStateOf("") }
+    var isRestartingAfterRestore by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        val exporter = onExportBackup
+        if (uri == null || exporter == null || isBackupBusy || isRestartingAfterRestore) return@rememberLauncherForActivityResult
+        isBackupBusy = true
+        backupBusyMessage = "正在建立本機備份…"
+        scope.launch {
+            val result = exporter(uri)
+            isBackupBusy = false
+            backupBusyMessage = ""
+            result.fold(
+                onSuccess = {
+                    showBackupDialog = false
+                    snackbarHostState.showSnackbar("備份已完成匯出")
+                },
+                onFailure = { error ->
+                    snackbarHostState.showSnackbar("匯出失敗：${error.message ?: "未知錯誤"}")
+                },
+            )
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val restorer = onRestoreBackup
+        if (uri == null || restorer == null || isBackupBusy || isRestartingAfterRestore) return@rememberLauncherForActivityResult
+        isBackupBusy = true
+        backupBusyMessage = "正在驗證並還原備份…"
+        scope.launch {
+            val result = restorer(uri)
+            isBackupBusy = false
+            backupBusyMessage = ""
+            result.fold(
+                onSuccess = {
+                    showRestoreConfirmDialog = false
+                    isRestartingAfterRestore = true
+                    launch {
+                        snackbarHostState.showSnackbar("還原完成，即將重新載入")
+                    }
+                    delay(1200.milliseconds)
+                    onRestartAfterRestore()
+                },
+                onFailure = { error ->
+                    snackbarHostState.showSnackbar("還原失敗：${error.message ?: "未知錯誤"}")
+                },
+            )
+        }
+    }
 
     val elementPhotoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -199,6 +273,11 @@ fun HomeScreen(
                     },
                     onEditFolder = { editFolderTarget = it },
                     onDeleteFolder = { deleteFolderTarget = it },
+                    onOpenBackupRestore = if (onExportBackup != null && onRestoreBackup != null) {
+                        { showBackupDialog = true }
+                    } else {
+                        null
+                    },
                 )
                 VerticalDivider(
                     thickness = 1.dp,
@@ -218,6 +297,7 @@ fun HomeScreen(
                 .fillMaxHeight(),
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 HomeTopSearchSortBar(
                     uiState = uiState,
@@ -616,6 +696,132 @@ fun HomeScreen(
             },
         )
     }
+
+    if (showBackupDialog) {
+        BackupRestoreDialog(
+            isBusy = isBackupBusy || isRestartingAfterRestore,
+            busyMessage = if (isRestartingAfterRestore) "還原完成，即將重新載入…" else backupBusyMessage,
+            onDismiss = {
+                if (!isBackupBusy && !isRestartingAfterRestore) {
+                    showBackupDialog = false
+                }
+            },
+            onExportClick = {
+                val fileName = suggestedBackupFileName?.invoke() ?: "MyNotes_Backup.zip"
+                exportBackupLauncher.launch(fileName)
+            },
+            onRestoreClick = {
+                showRestoreConfirmDialog = true
+            },
+        )
+    }
+
+    if (showRestoreConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isBackupBusy && !isRestartingAfterRestore) {
+                    showRestoreConfirmDialog = false
+                }
+            },
+            title = { Text("確認還原備份？") },
+            text = {
+                Text("將覆蓋目前所有筆記、手寫筆跡、資料夾與自訂素材，且無法復原。確定要選擇備份檔還原嗎？")
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isBackupBusy && !isRestartingAfterRestore,
+                    onClick = {
+                        showRestoreConfirmDialog = false
+                        restoreBackupLauncher.launch(arrayOf("application/zip"))
+                    },
+                ) {
+                    Text("確定選擇備份檔")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBackupBusy && !isRestartingAfterRestore,
+                    onClick = { showRestoreConfirmDialog = false },
+                ) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun BackupRestoreDialog(
+    isBusy: Boolean,
+    busyMessage: String,
+    onDismiss: () -> Unit,
+    onExportClick: () -> Unit,
+    onRestoreClick: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.FolderZip,
+                contentDescription = null,
+            )
+        },
+        title = { Text("備份與還原") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (isBusy) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.5.dp,
+                        )
+                        Text(
+                            text = busyMessage.ifEmpty { "處理中…" },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "將資料庫、所有手寫筆跡、公式與文字區塊、自訂素材及 PDF 匯出為單一離線 ZIP 檔案（不含可重建的縮圖快取）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = onExportClick,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("匯出本機備份 (.zip)")
+                    }
+                    OutlinedButton(
+                        onClick = onRestoreClick,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("從備份還原")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isBusy,
+            ) {
+                Text("關閉")
+            }
+        },
+    )
 }
 
 @Composable
@@ -627,6 +833,7 @@ private fun HomeNavigationSidebar(
     onCreateSubfolder: (Folder) -> Unit,
     onEditFolder: (Folder) -> Unit,
     onDeleteFolder: (Folder) -> Unit,
+    onOpenBackupRestore: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = Modifier
@@ -814,7 +1021,16 @@ private fun HomeNavigationSidebar(
                 }
             }
 
-            // 3. Bottom Utilities (Version Info + Trash)
+            // 3. Bottom Utilities (Backup & Restore + Version Info + Trash)
+            if (onOpenBackupRestore != null) {
+                SidebarNavItem(
+                    label = "備份與還原",
+                    icon = Icons.Rounded.FolderZip,
+                    badgeCount = 0,
+                    selected = false,
+                    onClick = onOpenBackupRestore,
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

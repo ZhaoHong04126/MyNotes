@@ -1,5 +1,8 @@
 package com.example.mynotes.ui
 
+import android.content.Context
+import android.content.Intent
+import android.os.Process
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -63,6 +66,14 @@ fun MyNotesApp() {
                 onOpenElementDesigner = { collectionId ->
                     navController.navigate(AppRoutes.elementDesigner(collectionId))
                 },
+                suggestedBackupFileName = { app.localBackupManager.suggestBackupFileName() },
+                onExportBackup = { destinationUri ->
+                    runCatching { app.localBackupManager.createBackup(app, destinationUri) }
+                },
+                onRestoreBackup = { sourceUri ->
+                    runCatching { app.localBackupManager.restoreBackup(app, sourceUri) }
+                },
+                onRestartAfterRestore = { restartApplication(context) },
             )
         }
 
@@ -125,4 +136,12 @@ fun MyNotesApp() {
             )
         }
     }
+}
+
+private fun restartApplication(context: Context) {
+    val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        ?: return
+    val restartIntent = Intent.makeRestartActivityTask(launchIntent.component)
+    context.startActivity(restartIntent)
+    Process.killProcess(Process.myPid())
 }

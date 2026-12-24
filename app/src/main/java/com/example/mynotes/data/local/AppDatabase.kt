@@ -35,7 +35,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun pageDao(): PageDao
 
     companion object {
-        private const val DATABASE_NAME = "mynotes.db"
+        internal const val DATABASE_NAME = "mynotes.db"
+        internal const val SCHEMA_VERSION = 4
 
         /**
          * Preserves existing notebooks and pages when upgrading from v1 -> v2 by adding
@@ -53,6 +54,8 @@ abstract class AppDatabase : RoomDatabase() {
          * Preserves existing notebooks and pages when upgrading from v2 -> v3 by creating the
          * `folders` table and adding `is_favorite`, `folder_id` (FK to `folders.id` with
          * ON DELETE SET NULL), `is_trashed`, and the `folder_id` index to `notebooks`.
+         *
+         * Verified against `app/schemas/com.example.mynotes.data.local.AppDatabase/3.json`.
          */
         val MIGRATION_2_3: Migration = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -98,9 +101,29 @@ abstract class AppDatabase : RoomDatabase() {
                     DATABASE_NAME,
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }
             }
+
+        /**
+         * Safely closes and clears the singleton [AppDatabase] connection so a backup file can
+         * replace `mynotes.db` on disk without open handles or stale WAL state.
+         */
+        fun closeInstance() {
+            synchronized(this) {
+                instance?.close()
+                instance = null
+            }
+        }
+    }
+
+    /**
+     * Flushes all committed frames from `-wal` and `-shm` into the main database file so
+     * copying `mynotes.db` produces a consistent snapshot.
+     */
+    fun checkpointWal() {
+        openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { cursor ->
+            cursor.moveToFirst()
+        }
     }
 }

@@ -10,6 +10,7 @@ import com.example.mynotes.data.local.HighlighterSettingsStore
 import com.example.mynotes.data.local.InkColorPaletteStore
 import com.example.mynotes.data.local.InkFileStorage
 import com.example.mynotes.data.local.LaserPointerSettingsStore
+import com.example.mynotes.data.local.LocalBackupManager
 import com.example.mynotes.data.local.MathBlockFileStorage
 import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookRepository
@@ -97,6 +98,13 @@ class MyNotesApplication : Application() {
             context = this,
             backgroundScope = applicationScope,
             elementBitmapLoader = elementLibraryStorage::loadBitmapBlockingForBackground,
+        )
+    }
+
+    val localBackupManager: LocalBackupManager by lazy {
+        LocalBackupManager(
+            context = this,
+            databaseProvider = { database },
         )
     }
 

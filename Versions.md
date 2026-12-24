@@ -4,6 +4,27 @@
 
 ---
 
+## v0.36.0 — 2026-12-24
+**資料庫安全加固、一鍵本機 ZIP 備份與還原、`AGENTS.md` 同步更新**
+
+### 任務一：`AppDatabase` 安全加固
+- 核對 `AppDatabase.kt` 之 `MIGRATION_2_3` 與 `app/schemas/com.example.mynotes.data.local.AppDatabase/3.json` 完全一致（包含 `folders` 建表與 ``PRIMARY KEY(`id`)``、`notebooks` 新增 `is_favorite` / `folder_id` 外鍵 `ON DELETE SET NULL` / `is_trashed` 及 `index_notebooks_folder_id` 索引）。
+- 移除 `.fallbackToDestructiveMigration(dropAllTables = true)`，防止 Schema 異常時靜默清空使用者筆記資料表。
+- 新增 `closeInstance()` 安全關閉與釋放單例連線，並新增 `checkpointWal()` 執行 `PRAGMA wal_checkpoint(FULL)` 以確保 WAL 變更完整刷入主資料庫檔。
+
+### 任務二：一鍵本機 ZIP 備份與還原（`data/local/LocalBackupManager.kt`）
+- 新增 `LocalBackupManager`，所有 I/O 嚴格於 `Dispatchers.IO` 執行並透過 Android SAF（`CreateDocument` / `OpenDocument`、`application/zip`）存取，免額外儲存權限。
+- 備份檔命名 `MyNotes_Backup_yyyyMMdd_HHmm.zip`，內含 `backup_manifest.json`（`schemaVersion = 4`、`appVersion`、`createdAtMillis`）、先執行 WAL checkpoint 的 `database/mynotes.db`、`files/strokes/`、`files/elements/` 與 `files/pdfs/`（若存在），刻意排除可重建之 `thumbnails/` 及 `.tmp` 暫存檔。
+- 還原流程解壓至 `context.cacheDir/restore_staging/`，嚴格檢查每個 `ZipEntry` 防禦 Zip Slip 路徑穿越攻擊，驗證 `backup_manifest.json`（含 `schemaVersion` 上限檢查）與 `database/mynotes.db` 皆有效後，關閉 `AppDatabase`、清除 `-wal` / `-shm` / `-journal` 殘留檔，原子覆蓋資料庫與內容資料夾並清空 `thumbnails/` 快取。
+- **`HomeScreen.kt` / `MyNotesApp.kt`**：於左側導覽欄底部版本號上方新增「備份與還原」入口，點擊開啟 Material 3 對話框（含「匯出本機備份 (.zip)」、「從備份還原」與二次確認警告「將覆蓋目前所有筆記」），處理中顯示 `CircularProgressIndicator` 防重複點擊；還原成功提示「還原完成，即將重新載入」並安全重啟程序避免舊狀態殘留。
+- 新增單元測試 `LocalBackupManagerTest.kt`：驗證清單 JSON 編解碼、檔名格式、WAL checkpoint 呼叫與 `thumbnails/` 排除、還原覆蓋與快取清除、缺少 `mynotes.db`、較高 `schemaVersion` 與惡意 `../` 路徑穿越拒收且保留原檔。
+
+### 任務三：同步更新 `AGENTS.md` 與版本紀錄
+- 更新 `AGENTS.md` 技術棧（`targetSdk = 37`、Kotlin `2.5.0`、Gradle `9.9.4`、Compose BOM `2026.12.00`、Room `2.8.5` v4）、離線 OCR 架構（TeXlet QAT INT8 21.6 MB 為主、Pix2Text 為備援、`MockMathRecognizer` 為保底、ML Kit Digital Ink `19.0.0` 中英雙模型與 `MixedContentSegmenter`）、完整目錄樹（補齊 `engine/shape/`、`engine/elements/`、元素庫與 `LocalBackupManager`）及 v0.34.x+ 程式碼規範（`TextFieldState`、`SliderState`、禁用 `toImmutable()`、`modifier` 為首位選填參數）。
+- **版本更新**：`app/build.gradle.kts` 之 `versionName` 更新至 **`0.36.0`**（未修改 `applicationId`）；`README.md` 版本徽章同步更新。
+
+---
+
 ## v0.35.1 — 2026-12-23 (`40c46d7`)
 **單元測試（`app/src/test/`）IDE 警告清理、多重錢號字串插值與命名一致性**
 
