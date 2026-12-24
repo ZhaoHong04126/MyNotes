@@ -50,6 +50,31 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
+         * Preserves existing notebooks and pages when upgrading from v2 -> v3 by creating the
+         * `folders` table and adding `is_favorite`, `folder_id` (FK to `folders.id` with
+         * ON DELETE SET NULL), `is_trashed`, and the `folder_id` index to `notebooks`.
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `folders` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `color` INTEGER NOT NULL, `created_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "ALTER TABLE notebooks ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE notebooks ADD COLUMN folder_id TEXT REFERENCES `folders`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL",
+                )
+                db.execSQL(
+                    "ALTER TABLE notebooks ADD COLUMN is_trashed INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_notebooks_folder_id` ON `notebooks` (`folder_id`)",
+                )
+            }
+        }
+
+        /**
          * Preserves existing folders, notebooks, and pages when upgrading from v3 -> v4 by adding
          * nullable `parent_id` and its index to `folders` for nested subfolder support.
          */
@@ -72,7 +97,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }
