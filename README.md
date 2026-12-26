@@ -56,6 +56,10 @@
     - 整合 Google ML Kit Digital Ink Recognition `19.0.0`（支援 16 KB ELF 對齊），採自由畫布向量辨識（`(x, y, t)` 單調時間戳正規化並自動過濾螢光筆）與 **`中英自動`（`AUTO`）雙模型辨識**（並行結合 `zh-Hani-TW` 與 `en-US`）。
     - **`T+Σ` 混合文字與行內公式模式（`MixedContentSegmenter` & `MixedConversionPreviewCard`）**：自動將同行手寫由左至右幾何分群為文字與數學區段，並行辨識後組裝為 `$ ... $` 行內公式語法並保留原手寫多色；預覽卡支援逐段一鍵切換「文字／公式」即時重辨識與編輯 `$ ... $` 語法，畫布與縮圖由 `InlineMathTextView` 與 `PageThumbnailRenderer` 基線對齊渲染。
     - **緊密邊界估算與實測同步（`TextBlockSizeEstimator`）**：新建、編輯與渲染純文字或混合公式區塊時自動估算並同步實際 Compose 排版尺寸（不新增多餘 Undo 紀錄），讓選取框、縮放控制點與點擊命中區緊貼內容。
+- **選配 AI 證明批改／解釋／驗算（MVP 1，預設維持離線示範）**
+  - **使用者手動點擊才連網**：既有筆記與離線 TeXlet / ML Kit 辨識完全不受影響；APK、Gradle 與 `BuildConfig` **不寫入任何 API Key**，所有呼叫一律經由獨立 `backend/` FastAPI 代理（預設支援 Google Gemini API，亦相容 OpenAI／OpenRouter／Ollama）。
+  - **Set-of-Mark 行號標記與數學證明痛點分類**：`AiTutorLineGrouper` 複用 `MixedContentSegmenter.groupIntoVisualLines()` 並防止分式、大型 `∑`／`∫`、上下限與矩陣誤拆行；`StrokeBitmapRenderer.renderMarkedLinesForAiBitmap()` 產生保留原色與螢光筆的高解析白底圖，於左側繪製紅字 `L1`, `L2`, ...。明確區分 `CALCULATION`、`LOGIC_GAP`（跳步）、`MISSING_HYPOTHESIS`（漏驗前提）、`QUANTIFIER_ERROR`（量詞順序錯）、`SYMBOL_MISREAD`（手寫誤讀）與 `COUNTEREXAMPLE`（反例）。
+  - **批改卡片、`Show on page` 定位與 `Keep` 離線釘選**：`TutorFeedbackCard` 支援 `SafeLatexView` 自動等比縮放與安全降級（解析失敗不崩潰）、**「定位」**（1.5 秒平滑淡出紅色半透明高亮框）與 **「釘選」**（直接轉為 `RichTextMathBlock.toTextBlock()` 存入既有 `{pageId}.text.json`，零資料庫 Migration，自動支援 Undo/Redo 與 ZIP 備份）；首次點擊跳出隱私說明，內建 **`AiTutorSettingsDialog`** 支援測試 `GET /health` 與免重啟熱切換後端網址（留空即切回 `OfflineMockAiTutorClient` 離線示範模式）。
 - **本機原子持久化、一鍵 ZIP 備份還原與 PDF 規劃**
   - 使用 **Room（SQLite + KSP，v4 含 `MIGRATION_1_2`、`MIGRATION_2_3`、`MIGRATION_3_4`，不啟用破壞性遷移）** 管理巢狀資料夾、筆記本（最愛、歸屬資料夾、軟刪除狀態）、12 款頁面範本、排序與書籤狀態。
   - **一鍵本機 ZIP 備份與還原（`LocalBackupManager`）**：透過 Android SAF 匯出／還原 `MyNotes_Backup_yyyyMMdd_HHmm.zip`（匯出前執行 `PRAGMA wal_checkpoint(FULL)`，刻意排除可重建的 `thumbnails/` 快取），還原時於暫存區防禦 Zip Slip 與驗證 `backup_manifest.json` 後原子覆蓋、清除縮圖快取並更新還原時間戳記。
@@ -75,6 +79,7 @@
 | 離線數學 OCR | `com.microsoft.onnxruntime:onnxruntime-android:1.32.0` + **TeXlet**（`PP-FormulaNet_plus-S` INT8 ONNX，732 LaTeX 原子詞表；Pix2Text MFR 1.5 備援） |
 | 離線手寫轉文字 | `com.google.mlkit:digital-ink-recognition:19.0.0`（16 KB ELF 對齊，`AUTO` 中英自動／`ZH_HANI_TW`／`EN_US`） |
 | LaTeX 渲染 | `ru.noties:jlatexmath-android:0.2.0` |
+| 選配 AI 證明輔導 | `okhttp:5.5.1`、`kotlinx-serialization-json:1.13.0`、獨立 `backend/` FastAPI 代理（Gemini API 預設／OpenAI 相容；App 內零金鑰） |
 | PDF 引擎 | Android 原生 `PdfRenderer` / `PdfDocument` |
 | 16 KB 頁面相容 | `jniLibs.useLegacyPackaging = false`，全部 64 位元 `.so` 均通過 16 KB ZIP 與 ELF `PT_LOAD` 對齊 |
 
@@ -85,11 +90,12 @@
 ```text
 app/src/main/java/com/example/mynotes/
 ├── data/
-│   ├── local/          # AppDatabase (Room v4)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)、TextBlockFileStorage (.text.json)、ElementBlockFileStorage (.elements.json)、ElementLibraryStorage、NotebookThumbnailManager、LocalBackupManager（WAL checkpoint + SAF ZIP 備份還原）、PenPreferences、StrokeThicknessPreferences、InkColorPalettePreferences、EraserPreferences、HighlighterPreferences、LaserPointerPreferences
+│   ├── local/          # AppDatabase (Room v4)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)、TextBlockFileStorage (.text.json)、ElementBlockFileStorage (.elements.json)、ElementLibraryStorage、NotebookThumbnailManager、LocalBackupManager（WAL checkpoint + SAF ZIP 備份還原）、PenPreferences、StrokeThicknessPreferences、InkColorPalettePreferences、EraserPreferences、HighlighterPreferences、LaserPointerPreferences、AiTutorPreferences
 │   └── repository/     # NotebookRepositoryImpl（協調 Room 交易與檔案原子存取）
 ├── domain/
 │   └── model/          # 領域模型（Folder、Notebook、NotePage、BookmarkedPageSummary、PageTemplate、MathBlock、TextBlock / ColoredTextSpan、RichTextMathBlock / InlineMathContentParser、ElementAsset / ElementCollection / ElementBlock、ToolType）
 ├── engine/
+│   ├── ai/             # 選配 AI 證明輔導（AiTutorLineGrouper、AiTutorModels、AiTutorClient、HttpAiTutorClient、OfflineMockAiTutorClient）
 │   ├── elements/       # BuiltinElementPresets（離線向量預設）、ElementStrokeBinder（元素與筆跡索引綁定）
 │   ├── ink/            # InkToolManager、PenStyle、StrokeEraser、InkEraserEngine、StraightLineHighlighter、LaserPointer、LassoSelectionManager、SelectionResizeTransform、StrokeColorAnalyzer、StrokeClipboard / BlockClipboardStore、PageStrokeClipper、UndoRedoManager、CanvasViewportTransform、DocumentLayout、PageTemplateRenderer、PageThumbnailRenderer / PageThumbnailCache
 │   ├── shape/          # ShapeRecognizer（離線純 Kotlin 幾何圖形辨識）、ShapeStrokeBuilder（向量筆跡建構）
@@ -99,8 +105,9 @@ app/src/main/java/com/example/mynotes/
     ├── theme/          # Material 3 One UI 中性淺／深色色彩階層與字體主題
     ├── components/     # 共用視覺化元件（PageTemplatePickerDialog、PageTemplatePreviewStrip、PageTemplatePreviewCard）
     ├── home/           # 平板雙欄書架主畫面（HomeScreen、HomeNavigationSidebar / HomeCollapsedNavRail、HomeViewModel、ManageFoldersScreen、HomeElementsLibraryContent、ElementDesignerScreen）
-    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、ToolIcons、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LaserPointerOverlay、LaserPointerPopover、LassoStylePopover、BlockFloatingActionBar、ElementsPopover、ElementBlockOverlay、SelectionCornerHandlesOverlay、MathConversionPreviewCard、TextConversionPreviewCard、MixedConversionPreviewCard、MathBlockOverlay、TextBlockOverlay、InlineMathTextView、InlineTextEditorHelper、TextBlockSizeEstimator、TextUnitSplitter、TextBlockGroupManager）
+    ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、ToolIcons、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LaserPointerOverlay、LaserPointerPopover、LassoStylePopover、BlockFloatingActionBar、ElementsPopover、ElementBlockOverlay、SelectionCornerHandlesOverlay、MathConversionPreviewCard、TextConversionPreviewCard、MixedConversionPreviewCard、TutorFeedbackCard / TutorFeedbackFormatter / AiTutorSettingsDialog、MathBlockOverlay、TextBlockOverlay、InlineMathTextView、InlineTextEditorHelper、TextBlockSizeEstimator、TextUnitSplitter、TextBlockGroupManager）
     └── MyNotesApp.kt   # Compose Navigation（Home <-> Editor）
+backend/                # 獨立 FastAPI 代理後端（main.py、prompts.py、schemas.py、.env.example、README.md）
 ```
 
 ---
@@ -137,4 +144,22 @@ app/src/main/java/com/example/mynotes/
 
 # 執行本機單元測試
 .\gradlew.bat :app:testDebugUnitTest
+```
+
+### 選配：啟動 AI 證明輔導代理後端（`backend/`）
+詳見 [backend/README.md](backend/README.md)。App 未設定網址時自動維持離線示範模式（`OfflineMockAiTutorClient`）。
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env  # 填入 GEMINI_API_KEY 與模型名稱（切勿提交 .env）
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+實體平板透過 USB 測試時，另開終端機執行並於 App 內「AI 助教後端設定」填入 `http://127.0.0.1:8000`（Android 模擬器填入 `http://10.0.2.2:8000`）：
+
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" reverse tcp:8000 tcp:8000
 ```

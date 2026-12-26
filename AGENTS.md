@@ -15,6 +15,8 @@ com.example.mynotes/
 │   └── model/          # Domain models (Notebook, NotePage, Folder, PageTemplate, MathBlock, TextBlock,
 │                       # RichTextMathBlock, ElementAsset, ElementCollection, ElementBlock, ToolConfig)
 ├── engine/
+│   ├── ai/             # Opt-in AI Proof Tutor (AiTutorLineGrouper, AiTutorModels, AiTutorClient,
+│   │                   # HttpAiTutorClient, OfflineMockAiTutorClient) — no API keys stored in APK
 │   ├── elements/       # BuiltinElementPresets (vector stickers/notes) & ElementStrokeBinder
 │   ├── ink/            # Jetpack Ink brush families (PenStyle), stroke eraser, lasso geometry, clipboard,
 │   │                   # straight-line highlighter, laser pointer, page template & thumbnail renderers, undo/redo
@@ -28,7 +30,9 @@ com.example.mynotes/
     ├── home/           # Notebook shelf HomeScreen & HomeViewModel (One UI sidebar/rail, grid/list views, nested folders, bookmarks, trash, backup/restore),
     │                   # ManageFoldersScreen, HomeElementsLibraryContent & ElementDesignerScreen
     └── editor/         # Low-latency EditorScreen & EditorViewModel, InkCanvasContainer, FinishedStrokesView,
-                        # popovers, Math/Text/Element overlays, Mixed/Math/Text conversion cards, LaserPointerOverlay
+                        # popovers, Math/Text/Element overlays, Mixed/Math/Text conversion cards,
+                        # TutorFeedbackCard/Formatter & AiTutorSettingsDialog, LaserPointerOverlay
+backend/                # Standalone FastAPI proxy (Gemini default + OpenAI-compatible, server-side API keys only)
 ```
 
 ## 2. Strict Tech Stack & Engineering Constraints
@@ -49,6 +53,9 @@ com.example.mynotes/
   - **Fallback Math OCR**: `Pix2TextOnnxMathRecognizer` loading Pix2Text MFR 1.5 models from `assets/math_ocr/` when present, with `MockMathRecognizer` as the final offline safety fallback.
   - **Handwritten Text & Mixed Content**: **ML Kit Digital Ink Recognition `19.0.0`** (`DigitalInkTextRecognizer`) supporting Chinese (`zh-Hant`) and English dual models, orchestrated alongside math detection by `MixedContentSegmenter`.
   - **LaTeX Rendering**: `ru.noties:jlatexmath-android` (`0.2.0`) rendering LaTeX directly to Android `Canvas`/`Bitmap` via `JLatexMathDrawable` (no WebView).
+- **Opt-in AI Proof Tutor (MVP 1)**:
+  - **Networking & Serialization**: `com.squareup.okhttp3:okhttp` (`5.5.1`), `org.jetbrains.kotlinx:kotlinx-serialization-json` (`1.13.0`), and `org.jetbrains.kotlin.plugin.serialization` (`2.5.0`) with `INTERNET` permission. Debug builds only (`app/src/debug/res/xml/network_security_config.xml`) allow cleartext HTTP strictly to `10.0.2.2`, `127.0.0.1`, and `localhost`.
+  - **Security & Offline-First**: **Never hardcode any LLM API key in the APK, Gradle, or `BuildConfig`.** All model calls route through the standalone `backend/` FastAPI proxy (`GEMINI_API_KEY` default, OpenAI-compatible). Leaving the URL blank falls back safely to `OfflineMockAiTutorClient`; `Keep` pins feedback as a `RichTextMathBlock.toTextBlock()` into `{pageId}.text.json` (no Room v5 migration).
 - **PDF Engine**: Native Android `PdfRenderer` and `PdfDocument`.
 - **Verification Gate**: Every change must end with `.\gradlew.bat :app:testDebugUnitTest` and `.\gradlew.bat :app:assembleDebug` passing cleanly.
 
@@ -90,6 +97,14 @@ com.example.mynotes/
 - [x] Implement `TexletOnnxMathRecognizer` (TeXlet QAT INT8 primary), `Pix2TextOnnxMathRecognizer` fallback, `MockMathRecognizer` safety fallback, and `JLatexMathDrawable` rendering.
 - [x] Integrate ML Kit Digital Ink `19.0.0` (zh-Hant / en dual models) and `MixedContentSegmenter` for inline math/text conversion.
 - [x] Verify compilation and unit tests for lasso geometry, OCR preprocessing, tokenizer decoding, mixed segmentation, and sidecar persistence.
+
+### MVP 1: Opt-in AI Proof Tutor (Undergraduate Math)
+- [x] Add `INTERNET` permission, `OkHttp 5.5.1`, `kotlinx-serialization-json 1.13.0`, and debug-only loopback `network_security_config.xml`.
+- [x] Extract `MixedContentSegmenter.groupIntoVisualLines`, implement math-aware `AiTutorLineGrouper` (`L1`, `L2`, ...) and `StrokeBitmapRenderer.renderMarkedLinesForAiBitmap()`.
+- [x] Implement `AiTutorModels`, `AiTutorClient`, `OfflineMockAiTutorClient`, `HttpAiTutorClient` (with `/health` check), and `AiTutorPreferences` + hot-swapping in `MyNotesApplication`.
+- [x] Wire Lasso `批改` / `解釋` / `驗算` actions, first-run privacy dialog, `TutorFeedbackCard` (auto-fit `SafeLatexView` + `Show on page` 1.5s red highlight + `Keep` offline pinning), and `AiTutorSettingsDialog`.
+- [x] Create standalone `backend/` FastAPI proxy (`GEMINI_API_KEY` default + OpenAI-compatible fallback, `JLaTeXMath 0.2.0`-safe system prompt, `.env` gitignored).
+- [x] Add unit tests (`AiTutorLineGrouperTest`, `AiTutorModelsSerializationTest`, `TutorFeedbackFormattingTest`, `EditorViewModelTutorIntegrationTest`) and verify `:app:testDebugUnitTest` + `:app:assembleDebug` (144/144 passing).
 
 ### Phase 5: PDF Import & Export
 - [ ] Implement PDF import using `PdfRenderer` (store local copy in `filesDir/pdfs/`, render pages as high-DPI note page backgrounds).

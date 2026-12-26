@@ -4,6 +4,38 @@
 
 ---
 
+## Unreleased（`v0.37.1` 後續開發）— 2026-12-27
+**MVP 1：大學數學系「AI 證明批改／解釋／驗算（Tutor）」核心功能、獨立 Gemini FastAPI 代理與後端設定對話框**
+
+> 注：`app/build.gradle.kts` 之 `versionName` 維持 **`0.37.1`**（尚未升版），未修改 `applicationId` 或 Room Schema v4。
+
+### 新增
+- **網路權限與依賴（`AndroidManifest.xml`、`libs.versions.toml`、`build.gradle.kts`、`app/build.gradle.kts`）**：
+  - 新增 `INTERNET` 權限、`okhttp` `5.5.1`、`kotlinx-serialization-json` `1.13.0` 與 `kotlin-serialization` plugin（Kotlin `2.5.0`）。
+  - 新增 Debug 專用 `app/src/debug/AndroidManifest.xml` 與 `network_security_config.xml`，僅對 `10.0.2.2`、`127.0.0.1`、`localhost` 開放明文 HTTP，Release 維持禁止明文。
+- **行分群與 Set-of-Mark 高解析標記圖**：
+  - `MixedContentSegmenter.kt` 將 `groupIntoVisualLines` 抽出為 `internal` helper（既有行為不變）。
+  - 新增 `engine/ai/AiTutorLineGrouper.kt`：防分式／大型 `∑`、`∫`／上下限／矩陣誤拆行，保留原始 `pageStrokeIndices` 並支援平行呼叫本地 OCR 填寫 `localTranscript`（單行失敗留空、丟棄 `MockMathRecognizer` 假公式）。
+  - `StrokeBitmapRenderer.kt` 保留 `renderToOcrBitmap()` 不動，新增 `renderMarkedLinesForAiBitmap()`（保留原色與螢光筆、白底左側紅字 `L1`, `L2`... 標籤與淡分隔線）及 `encodeBitmapToPngBase64()`。
+- **資料模型、離線示範與 HTTP 客戶端（`engine/ai/`、`data/local/`）**：
+  - 新增 `AiTutorModels.kt`（`@Serializable`、`snake_case` wire schema、`TutorMode`、`ProofIssueType`）、`AiTutorClient.kt`、`OfflineMockAiTutorClient.kt`（含逐點收斂反例 $f_n(x) = n \cdot \mathbf{1}_{(0,1/n)}(x)$ 且符合 `JLaTeXMath 0.2.0` 限制）、`HttpAiTutorClient.kt`（含 `GET /health` 連線檢查 `AiTutorHealthResult`）與 `AiTutorPreferences.kt`。
+  - `MyNotesApplication.kt` 支援 `updateAiTutorBackendUrl()` 熱切換 `aiTutorClient`（留空安全降級至 `OfflineMockAiTutorClient`）。
+- **編輯器 UI、`Show on page`、`Keep` 與設定對話框（`ui/editor/`）**：
+  - 套索操作列加入「`批改`」、「`解釋`」、「`驗算`」（可橫向捲動）及首次使用隱私說明對話框。
+  - 新增 `TutorFeedbackCard.kt`（`SafeLatexView` 透過 `BoxWithConstraints` 自動等比縮放寬公式並於解析失敗時降級等寬純文字）、`TutorFeedbackFormatter.kt`（`Keep` 轉為 `$ ... $` 混排 `RichTextMathBlock.toTextBlock()` 存入 `{pageId}.text.json`，完整支援 Undo/Redo 與 ZIP 備份）。
+  - 新增 `AiTutorSettingsDialog.kt`（`rememberTextFieldState`，支援快速填入模擬器／離線示範、即時測試 `/health` 與免重啟套用）。
+  - `FinishedStrokesView.kt` 與 `InkCanvasContainer.kt` 新增 1.5 秒平滑淡出的紅色半透明高亮框（鎖定頁面座標與縮放）。
+- **獨立 FastAPI 代理後端（`backend/`）**：
+  - 新增 `requirements.txt`、`.env.example`、`schemas.py`、`prompts.py`（繁體中文、`L1`/`L2` 嚴格錨定、`symbol_misread` 提示、`JLaTeXMath 0.2.0` 禁用語法清單）、`main.py`（預設支援 **Google Gemini API** `GEMINI_API_KEY` OpenAI 相容端點，亦相容 `LLM_API_KEY` / `OPENROUTER_API_KEY`，`json_schema` 遇 400 自動退回 `json_object` 並清洗越界 `line_id`）及 `README.md`。
+  - `.gitignore` 新增 `.env` 與 `backend/.env` 防止誤提交金鑰。
+- **單元測試**：新增 `AiTutorLineGrouperTest`、`AiTutorModelsSerializationTest`（含 `AiTutorHealthResult`）、`TutorFeedbackFormattingTest`、`EditorViewModelTutorIntegrationTest`，共 **144 / 144** 通過。
+
+### 變更
+- **`engine/ink/PageThumbnailRenderer.kt`**：將 `PageThumbnailCache` 內部由 `android.util.LruCache` 改為執行緒安全且相容本機 JVM 測試的 access-ordered `LinkedHashMap`。
+- **`engine/ai/AiTutorLineGrouper.kt`**：改用 Kotlin 2.5 `val [penIndexed, highlighterIndexed] = validIndexed.partition { ... }`。
+
+---
+
 ## v0.37.1 — 2026-12-26 (`ba980d4`)
 **主題色彩別名清理、控制流程簡化與註解拼寫修正**
 
