@@ -72,7 +72,7 @@ private val CreateFolderGreen = Color(0xFF1F9D55)
  * Samsung Notes-style full-screen **管理資料夾** page featuring:
  * - Centered rounded white card on soft One UI background
  * - Root `資料夾` row with tap menu (`建立子資料夾`)
- * - Indented nested folder tree with curved guide lines and per-row tap menu:
+ * - Indented nested folder tree with curved guidelines and per-row tap menu:
  *   `建立子資料夾` / `重新命名` / `刪除` / `變更資料夾色彩`
  * - Bottom `+ 建立資料夾` action row
  * - Multi-select batch delete mode toggled by `選擇`
@@ -524,7 +524,7 @@ private fun ManageFolderTreeRow(
                 val centerY = size.height / 2f
                 val cornerRadiusPx = 6.dp.toPx()
 
-                // Continuous ancestor guide lines
+                // Continuous ancestor guidelines
                 node.ancestorLines.forEachIndexed { ancestorIdx, drawLine ->
                     if (drawLine && ancestorIdx < 4) {
                         val x = (firstGuideX + depthStep * ancestorIdx).toPx()

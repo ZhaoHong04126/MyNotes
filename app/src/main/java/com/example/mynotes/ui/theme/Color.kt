@@ -36,11 +36,3 @@ val OneUiDarkTextPrimary = Color(0xFFECEEF3)
 val OneUiDarkTextSecondary = Color(0xFFA4A8B3)
 val OneUiDarkOutline = Color(0xFF6D717C)
 val OneUiDarkOutlineVariant = Color(0xFF2B2D35)
-
-// Legacy aliases retained for editor/canvas compatibility
-val PaperCream = OneUiLightBackground
-val PaperSurface = OneUiLightSurface
-val PaperSurfaceVariant = OneUiLightSurfaceContainer
-val SlateCharcoal = OneUiLightTextPrimary
-val SlateSurfaceDark = OneUiDarkBackground
-val SlateSurfaceVariantDark = OneUiDarkSurfaceContainerHigh

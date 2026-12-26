@@ -160,7 +160,7 @@ private val FavoriteGoldColor = Color(0xFFE5A000)
 
 /**
  * Samsung Notes (One UI Tablet)-inspired notebook shelf home screen featuring a collapsible
- * 248.dp neutral left navigation sidebar, open top header with search/sort/view toggle,
+ * 248.dp neutral left navigation sidebar, open-top header with search/sort/view toggle,
  * paper thumbnail grid & list modes, bottom-right compose FAB, folder tree, bookmarks, and trash.
  */
 @Composable
@@ -287,10 +287,8 @@ fun HomeScreen(
             },
             modifier = modifier,
         )
-        return
-    }
-
-    Row(
+    } else {
+        Row(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
@@ -925,6 +923,7 @@ fun HomeScreen(
             },
         )
     }
+    }
 }
 
 @Composable
@@ -1416,7 +1415,7 @@ private fun SidebarFolderItem(
                 val centerY = size.height / 2f
                 val cornerRadiusPx = 6.dp.toPx()
 
-                // Continuous vertical guide lines for ancestor levels that still have siblings below
+                // Continuous vertical guidelines for ancestor levels that still have siblings below
                 node.ancestorLines.forEachIndexed { ancestorIdx, drawLine ->
                     if (drawLine && ancestorIdx < 4) {
                         val x = (firstGuideX + depthStep * ancestorIdx).toPx()
