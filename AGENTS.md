@@ -23,10 +23,10 @@ com.example.mynotes/
 │   ├── pdf/            # Android PdfRenderer (backgrounds) & PdfDocument (flattened export) contracts
 │   └── shape/          # Hold-to-snap geometric ShapeRecognizer & ShapeStrokeBuilder
 └── ui/
-    ├── theme/          # Material 3 Compose theme (color, typography)
+    ├── theme/          # Material 3 One UI neutral light/dark color hierarchy & typography
     ├── components/     # Shared Compose widgets (PageTemplatePicker)
-    ├── home/           # Notebook shelf HomeScreen & HomeViewModel (nested folders, bookmarks, trash, backup/restore),
-    │                   # HomeElementsLibraryContent & ElementDesignerScreen
+    ├── home/           # Notebook shelf HomeScreen & HomeViewModel (One UI sidebar/rail, grid/list views, nested folders, bookmarks, trash, backup/restore),
+    │                   # ManageFoldersScreen, HomeElementsLibraryContent & ElementDesignerScreen
     └── editor/         # Low-latency EditorScreen & EditorViewModel, InkCanvasContainer, FinishedStrokesView,
                         # popovers, Math/Text/Element overlays, Mixed/Math/Text conversion cards, LaserPointerOverlay
 ```
@@ -82,8 +82,8 @@ com.example.mynotes/
 ### Phase 3: Local Persistence, Backup & Notebook Shelf
 - [x] Implement Room entities (`FolderEntity`, `NotebookEntity`, `PageEntity`), DAOs, `AppDatabase` (schema v4, strict migrations, no destructive fallback).
 - [x] Implement atomic `InkFileStorage`, sidecar JSON stores, `ElementLibraryStorage`, and `NotebookThumbnailManager`.
-- [x] Build tablet `HomeScreen` with nested folders, bookmarks, trash, element library, and `ElementDesignerScreen`.
-- [x] Implement `LocalBackupManager` one-click SAF ZIP backup/restore (`PRAGMA wal_checkpoint(FULL)`, Zip Slip defense, atomic replacement, thumbnail cache exclusion/clear, UI entry + confirmation dialog) with `LocalBackupManagerTest`.
+- [x] Build tablet `HomeScreen` with One UI sidebar/collapsed rail, grid/list views, nested folders, `ManageFoldersScreen`, bookmarks, trash, element library, and `ElementDesignerScreen`.
+- [x] Implement `LocalBackupManager` one-click SAF ZIP backup/restore (`PRAGMA wal_checkpoint(FULL)`, Zip Slip defense, atomic replacement, thumbnail cache exclusion/clear, restored timestamp update, UI entry + confirmation dialog) with `LocalBackupManagerTest`.
 
 ### Phase 4: Lasso Selection & Offline Math / Text OCR Integration
 - [x] Implement Lasso selection mode (`LassoSelectionManager`), resize/move handles, clipboard, and style popover.

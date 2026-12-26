@@ -4,7 +4,58 @@
 
 ---
 
-## v0.36.0 — 2026-12-24
+## v0.37.1 — 2026-12-26 (`ba980d4`)
+**主題色彩別名清理、控制流程簡化與註解拼寫修正**
+
+- **`ui/theme/Color.kt`**：移除已不再使用的舊版色彩別名（`PaperCream`、`PaperSurface`、`PaperSurfaceVariant`、`SlateCharcoal`、`SlateSurfaceDark`、`SlateSurfaceVariantDark`）。
+- **`ui/home/HomeScreen.kt`**：將開啟 `ManageFoldersScreen` 時的 early `return` 改寫為結構化 `if / else` 分支；修正 KDoc 與註解拼寫（`open top` → `open-top`、`guide lines` → `guidelines`）。
+- **`ui/home/ManageFoldersScreen.kt`**：修正 KDoc 與註解拼寫（`guide lines` → `guidelines`）。
+- **版本更新**：`app/build.gradle.kts` 之 `versionName` 更新至 **`0.37.1`**；`README.md` 版本徽章同步更新。
+
+---
+
+## v0.37.0 — 2026-12-26 (`586e867`)
+**Samsung Notes（One UI 平板）風格書架改版、獨立「管理資料夾」頁面、格狀／清單雙檢視與中性淺深色主題**
+
+### 新增
+- **獨立「管理資料夾」全螢幕頁面（`ui/home/ManageFoldersScreen.kt`）**：
+  - 採用置中圓角白色卡片與柔和 One UI 背景，完整呈現根目錄 `資料夾` 列與帶圓弧導線（curved guidelines）的巢狀樹狀子資料夾。
+  - 每列支援點擊選單（`建立子資料夾`／`重新命名`／`刪除`／`變更資料夾色彩`），底部提供 `+ 建立資料夾` 快捷列，右上角 `選擇` 可切換多選批次刪除模式。
+- **「所有資料夾」檢視與格狀／清單雙檢視模式（`HomeViewModel.kt` & `HomeScreen.kt`）**：
+  - `HomeNavDestination` 新增 `AllFolders`，同步追蹤 `rootFolderCount`、`uncategorizedCount` 與 `allFoldersItemCount`。
+  - 新增 `NotebookViewMode`（`GRID` 格狀檢視／`LIST` 清單檢視）與 `toggleViewMode()`，書架支援 `NotebookGridCard` 與 `NotebookListRow` 即時切換。
+  - `FolderTreeNode` 新增 `isLastSibling` 與 `ancestorLines` 供左側欄與管理頁面繪製連續樹狀導線；`createFolder` 支援 `navigateToFolder` 參數，並新增 `deleteFolders(folderIds)` 由最深層子資料夾依序刪除。
+
+### 變更
+- **書架 UI 全面重構（`ui/home/HomeScreen.kt`）**：
+  - 左側導覽欄升級為浮動四圓角 `248.dp` 中性卡片（`HomeNavigationSidebar`），收合時改以 `HomeCollapsedNavRail` 精簡圖示欄呈現，搭配開放式頂部標題／膠囊搜尋／排序／檢視切換列（`HomeTopSearchSortBar`）、`FolderTileCard`／`SubfolderGridCard` 與右下角新增筆記本 FAB。
+- **One UI 中性淺／深色主題階層（`ui/theme/Color.kt` & `Theme.kt`）**：
+  - 導入 `OneUiLight*` 與 `OneUiDark*` 中性表面色階（避免預設 Material 淡紫底色），完整對應 `surfaceContainerLowest..Highest`、`outline`、`outlineVariant` 與 `secondaryContainer` 選中膠囊色。
+- **建置維護（`8c52b29`）**：於 `settings.gradle.kts` 加上 `@file:Suppress("UnstableApiUsage")`。
+- **版本更新**：`app/build.gradle.kts` 之 `versionName` 更新至 **`0.37.0`**。
+
+---
+
+## v0.36.2 — 2026-12-24 (`6507e66`)
+**還原備份後自動更新筆記本與頁面時間戳記**
+
+- **`data/local/LocalBackupManager.kt`**：
+  - 建構子改用 `context.applicationContext` 取得 `filesDir`、`cacheDir` 與 `databaseFile`，避免保留 Activity Context 參考。
+  - 新增 `touchRestoredTimestamps` 回呼與 `updateRestoredTimestamps()`：還原完成後以單一 SQLite 交易將 `notebooks.updated_at` 與 `pages.updated_at` 更新為匯入當下時間並執行 `checkpointWal()`，讓書架立即顯示本次還原時間。
+- **`data/local/LocalBackupManagerTest.kt`**：補齊還原成功時更新時間戳記及驗證失敗不觸發更新的斷言，並抽出 `FIXED_NOW_MILLIS` 常數。
+- **版本更新**：`app/build.gradle.kts` 之 `versionName` 更新至 **`0.36.2`**。
+
+---
+
+## v0.36.1 — 2026-12-24 (`679228a`)
+**備份匯出／還原對話框與啟動器簡化**
+
+- **`ui/home/HomeScreen.kt`**：精簡 `exportBackupLauncher` 與 `restoreBackupLauncher` 的空值檢查與呼叫流程，移除 `BackupRestoreDialog` 內非處理中狀態下多餘的 `enabled = !isBusy` 屬性。
+- **版本更新**：`app/build.gradle.kts` 之 `versionName` 更新至 **`0.36.1`**。
+
+---
+
+## v0.36.0 — 2026-12-24 (`c6f3434`)
 **資料庫安全加固、一鍵本機 ZIP 備份與還原、`AGENTS.md` 同步更新**
 
 ### 任務一：`AppDatabase` 安全加固

@@ -1,6 +1,6 @@
 # MyNotes
 
-[![Version](https://img.shields.io/badge/Version-0.36.0-2563EB?style=flat-square)](Versions.md)
+[![Version](https://img.shields.io/badge/Version-0.37.1-2563EB?style=flat-square)](Versions.md)
 ![Android](https://img.shields.io/badge/Android-API%2026%2B%20%7C%20Target%2037-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
@@ -22,11 +22,12 @@
   - 按住 S Pen 側鍵（`BUTTON_STYLUS_PRIMARY`）即時切換為筆畫橡皮擦，放開自動復原原筆刷。
   - **S Pen 懸浮功能提示與標題原地編輯**：S Pen 筆尖移至標題列或書寫工具列任一按鈕上方時，即時於下方顯示中文功能名稱（亦支援手指長按顯示）；點擊編輯器頂部筆記本名稱可直接行內重新命名（支援 `Enter`／點外儲存與 `Esc` 取消）並同步寫入資料庫。
   - **沉浸式滿版書寫、全螢幕檢視、閱讀模式與簡報雷射游標（`LaserPointerOverlay` & `LaserPointerPopover`）**：透過 `WindowInsetsControllerCompat` 自動隱藏底部導覽列與工作列；編輯器支援一鍵切換 **全螢幕** 與 **閱讀模式**（隱藏書寫工具列並鎖定畫布／公式／文字編輯防誤觸）。閱讀模式內建 Samsung Notes 風格 **雷射游標**，提供 **實心光束／中空光束／雷射光點** 與 **流動彩虹／6 色單色**（`SharedPreferences` 持久化），軌跡錨定文件世界座標並於提筆後平滑淡出，同時保留雙指縮放與防手掌誤觸。
-- **平板雙欄書架、第一頁即時預覽與巢狀資料夾／最愛／書籤／垃圾桶管理（`HomeScreen`）**
-  - 採用 GoodNotes／Samsung Notes 風格可收合 `220.dp` 左側導覽側邊欄（`HomeNavigationSidebar`），整合「所有筆記」、「已加星號」、「書籤頁面」（跨筆記本一鍵跳轉至對應頁碼）、**支援巢狀子資料夾樹狀展開／收合**的自訂科目「資料夾分類」（含色標、遞迴計數、右欄麵包屑導覽與 `SubfolderGridCard`）及底部版本資訊與「最近刪除」軟刪除垃圾桶（支援還原、永久刪除與清空垃圾桶）。
+- **平板雙欄書架（Samsung Notes One UI 風格）、格狀／清單檢視、獨立管理資料夾頁面與第一頁即時預覽（`HomeScreen` & `ManageFoldersScreen`）**
+  - 採用 Samsung Notes（One UI Tablet）風格浮動四圓角 `248.dp` 左側中性導覽卡片（`HomeNavigationSidebar`，收合時切換為精簡圖示列 `HomeCollapsedNavRail`），搭配 One UI 淺／深色中性表面色階；整合「所有筆記」、「已加星號」、「書籤頁面」（跨筆記本一鍵跳轉至對應頁碼）、「資料夾」（含 `AllFolders` 與帶圓弧導線的巢狀子資料夾樹狀展開／收合）及底部「備份與還原」、版本資訊與「最近刪除」軟刪除垃圾桶（支援還原、永久刪除與清空垃圾桶）。
+  - **獨立「管理資料夾」全螢幕頁面（`ManageFoldersScreen`）**：置中圓角卡片呈現根目錄與巢狀樹狀導線，支援單列建立子資料夾、重新命名、變更資料夾色彩、刪除，以及右上角「選擇」多選批次刪除模式（由最深層子資料夾依序清理）。
   - **第一頁即時內容預覽（`NotebookThumbnailManager`）**：每張筆記本卡片直接呈現第 1 頁的乾淨紙張範本／PDF、元素素材、手寫筆跡、LaTeX 公式與印刷體文字區塊預覽（`400 × 566 px` 磁碟 PNG 原子快取＋20 MB 記憶體快取，編輯返回即時更新，舊筆記本自動背景補產）。
   - **離線元素庫與自訂元素設計器（`HomeElementsLibraryContent` & `ElementDesignerScreen`）**：內建 GoodNotes 風格元素庫，支援系統向量預設（便條等）、巢狀分類管理、相簿圖片離線匯入，以及使用 Jetpack Ink 手繪透明素材的 **Element Designer**；於編輯器透過 `ElementsPopover` 置入頁面後，支援 `ElementStrokeBinder` 自動綁定元素上的手寫筆跡同步移動與縮放。
-  - 右側書架頂部整合搜尋框（`搜尋筆記本...`）、排序切換（`最近修改`／`名稱`）、`+ 子資料夾`（資料夾檢視內）與 `+ 新增筆記本` 主色按鈕，保持底部工作區無遮擋；筆記本卡片支援星號最愛切換、資料夾標籤與三點選單（移動至資料夾、重新命名、移至垃圾桶）。
+  - 右側書架頂部採開放式標題列整合膠囊搜尋框、排序切換（`最近修改`／`名稱`）與 **格狀／清單雙檢視切換**（`NotebookViewMode`：`NotebookGridCard`／`NotebookListRow`），搭配右下角新增筆記本 FAB；資料夾卡片（`FolderTileCard`／`SubfolderGridCard`）與筆記本卡片支援星號最愛切換、資料夾標籤與三點選單（移動至資料夾、重新命名、移至垃圾桶）。
 - **連續多頁畫布、12 款紙張範本與左側雙欄縮圖側邊欄**
   - 採垂直連續捲動 A4 文件排版（`1000 × 1414` 頁面世界座標、柔和立體紙張陰影與頁間距），內建 **12 款向量紙張範本**（`空白頁面`、`橫線`／窄／寬、`網格`、`方格`窄／寬、`點陣`／窄／寬、`紅邊橫線`、`康乃爾`），並提供 3 欄視覺化 A4 範本選單（`PageTemplatePickerDialog`／`PageTemplatePreviewStrip`）。
   - 以 Fit-to-Width 作為 `100%` 基準，縮小時自動水平置中不飄移、放大時支援以雙指中心點為焦點自由縮放平移。
@@ -55,9 +56,10 @@
     - 整合 Google ML Kit Digital Ink Recognition `19.0.0`（支援 16 KB ELF 對齊），採自由畫布向量辨識（`(x, y, t)` 單調時間戳正規化並自動過濾螢光筆）與 **`中英自動`（`AUTO`）雙模型辨識**（並行結合 `zh-Hani-TW` 與 `en-US`）。
     - **`T+Σ` 混合文字與行內公式模式（`MixedContentSegmenter` & `MixedConversionPreviewCard`）**：自動將同行手寫由左至右幾何分群為文字與數學區段，並行辨識後組裝為 `$ ... $` 行內公式語法並保留原手寫多色；預覽卡支援逐段一鍵切換「文字／公式」即時重辨識與編輯 `$ ... $` 語法，畫布與縮圖由 `InlineMathTextView` 與 `PageThumbnailRenderer` 基線對齊渲染。
     - **緊密邊界估算與實測同步（`TextBlockSizeEstimator`）**：新建、編輯與渲染純文字或混合公式區塊時自動估算並同步實際 Compose 排版尺寸（不新增多餘 Undo 紀錄），讓選取框、縮放控制點與點擊命中區緊貼內容。
-- **本機原子持久化與 PDF 規劃**
-  - 使用 **Room（SQLite + KSP，v4 含 `MIGRATION_1_2`、`MIGRATION_3_4`）** 管理巢狀資料夾、筆記本（最愛、歸屬資料夾、軟刪除狀態）、12 款頁面範本、排序與書籤狀態。
-  - 每頁筆跡以 `androidx.ink:ink-storage` 編碼保存於 `context.filesDir/strokes/{pageId}.ink`，公式區塊與印刷文字區塊分別保存於 `{pageId}.math.json` 與 `{pageId}.text.json`，第一頁縮圖快取於 `context.filesDir/thumbnails/notebook_{notebookId}.png`，皆採 `.tmp` + `fd.sync()` + 原子重新命名寫入，並支援 500ms 防抖、切頁、返回與 `ON_PAUSE` 自動存檔。
+- **本機原子持久化、一鍵 ZIP 備份還原與 PDF 規劃**
+  - 使用 **Room（SQLite + KSP，v4 含 `MIGRATION_1_2`、`MIGRATION_2_3`、`MIGRATION_3_4`，不啟用破壞性遷移）** 管理巢狀資料夾、筆記本（最愛、歸屬資料夾、軟刪除狀態）、12 款頁面範本、排序與書籤狀態。
+  - **一鍵本機 ZIP 備份與還原（`LocalBackupManager`）**：透過 Android SAF 匯出／還原 `MyNotes_Backup_yyyyMMdd_HHmm.zip`（匯出前執行 `PRAGMA wal_checkpoint(FULL)`，刻意排除可重建的 `thumbnails/` 快取），還原時於暫存區防禦 Zip Slip 與驗證 `backup_manifest.json` 後原子覆蓋、清除縮圖快取並更新還原時間戳記。
+  - 每頁筆跡以 `androidx.ink:ink-storage` 編碼保存於 `context.filesDir/strokes/{pageId}.ink`，公式區塊與印刷文字區塊分別保存於 `{pageId}.math.json` 與 `{pageId}.text.json`，元素區塊保存於 `{pageId}.elements.json`，第一頁縮圖快取於 `context.filesDir/thumbnails/notebook_{notebookId}.png`，皆採 `.tmp` + `fd.sync()` + 原子重新命名寫入，並支援 500ms 防抖、切頁、返回與 `ON_PAUSE` 自動存檔。
   - Phase 5 將整合 Android 原生 `PdfRenderer`（匯入 PDF 作為頁面底圖）與 `PdfDocument`（平面化 PDF 匯出）。
 
 
@@ -83,7 +85,7 @@
 ```text
 app/src/main/java/com/example/mynotes/
 ├── data/
-│   ├── local/          # AppDatabase (Room v4)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)、TextBlockFileStorage (.text.json)、ElementBlockFileStorage (.elements.json)、ElementLibraryStorage、NotebookThumbnailManager、PenPreferences、StrokeThicknessPreferences、InkColorPalettePreferences、EraserPreferences、HighlighterPreferences、LaserPointerPreferences
+│   ├── local/          # AppDatabase (Room v4)、Entities (Folder / Notebook / Page)、DAOs、InkFileStorage (.ink)、MathBlockFileStorage (.math.json)、TextBlockFileStorage (.text.json)、ElementBlockFileStorage (.elements.json)、ElementLibraryStorage、NotebookThumbnailManager、LocalBackupManager（WAL checkpoint + SAF ZIP 備份還原）、PenPreferences、StrokeThicknessPreferences、InkColorPalettePreferences、EraserPreferences、HighlighterPreferences、LaserPointerPreferences
 │   └── repository/     # NotebookRepositoryImpl（協調 Room 交易與檔案原子存取）
 ├── domain/
 │   └── model/          # 領域模型（Folder、Notebook、NotePage、BookmarkedPageSummary、PageTemplate、MathBlock、TextBlock / ColoredTextSpan、RichTextMathBlock / InlineMathContentParser、ElementAsset / ElementCollection / ElementBlock、ToolType）
@@ -94,9 +96,9 @@ app/src/main/java/com/example/mynotes/
 │   ├── ocr/            # StrokeBitmapRenderer、TexletOnnxMathRecognizer、TexletImagePreprocessor、TexletAtomTokenizer、MathImagePreprocessor、Pix2TextOnnxMathRecognizer、ByteLevelBpeTokenizer、MathLatexPostProcessor、LatexDrawableRenderer、MockMathRecognizer、DigitalInkTextRecognizer、MixedContentSegmenter
 │   └── pdf/            # PdfEngineContract（Phase 5 原生 PDF 匯入與匯出）
 └── ui/
-    ├── theme/          # Material 3 色彩與字體主題
+    ├── theme/          # Material 3 One UI 中性淺／深色色彩階層與字體主題
     ├── components/     # 共用視覺化元件（PageTemplatePickerDialog、PageTemplatePreviewStrip、PageTemplatePreviewCard）
-    ├── home/           # 平板雙欄書架主畫面（HomeScreen、HomeNavigationSidebar、HomeViewModel、HomeElementsLibraryContent、ElementDesignerScreen）
+    ├── home/           # 平板雙欄書架主畫面（HomeScreen、HomeNavigationSidebar / HomeCollapsedNavRail、HomeViewModel、ManageFoldersScreen、HomeElementsLibraryContent、ElementDesignerScreen）
     ├── editor/         # 多頁編輯器（EditorScreen、EditorViewModel、InkCanvasContainer、FinishedStrokesView、PageThumbnailSidebar、ToolIcons、PenSettingsPopover、StrokeThicknessSelector、InkColorPaletteSelector、EraserSettingsPopover、HighlighterSettingsPopover、LaserPointerOverlay、LaserPointerPopover、LassoStylePopover、BlockFloatingActionBar、ElementsPopover、ElementBlockOverlay、SelectionCornerHandlesOverlay、MathConversionPreviewCard、TextConversionPreviewCard、MixedConversionPreviewCard、MathBlockOverlay、TextBlockOverlay、InlineMathTextView、InlineTextEditorHelper、TextBlockSizeEstimator、TextUnitSplitter、TextBlockGroupManager）
     └── MyNotesApp.kt   # Compose Navigation（Home <-> Editor）
 ```
