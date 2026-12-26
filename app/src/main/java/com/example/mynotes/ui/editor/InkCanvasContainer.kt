@@ -7,6 +7,9 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -16,6 +19,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -97,6 +101,9 @@ fun InkCanvasContainer(
     movingElementStrokeIndices: Set<Int> = emptySet(),
     movingElementDragOffsetLocal: Offset = Offset.Zero,
     movingElementResizePreview: ResizePreviewTransform? = null,
+    highlightedPageId: String? = null,
+    highlightedWorldBounds: WorldBounds? = null,
+    highlightTriggerId: Long = 0L,
     elementOverlayContent: @Composable () -> Unit = {},
 ) {
     val latestPages by rememberUpdatedState(pages)
@@ -119,6 +126,19 @@ fun InkCanvasContainer(
     val latestOnSelectionDragPreview by rememberUpdatedState(onSelectionDragPreview)
     val latestOnMoveSelected by rememberUpdatedState(onMoveSelectedStrokes)
     val hostViewRef = remember { arrayOfNulls<InkCanvasHostView>(1) }
+    val highlightAlphaAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(highlightTriggerId, highlightedPageId, highlightedWorldBounds) {
+        if (highlightedPageId != null && highlightedWorldBounds != null) {
+            highlightAlphaAnim.snapTo(1f)
+            highlightAlphaAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            )
+        } else {
+            highlightAlphaAnim.snapTo(0f)
+        }
+    }
 
     Box(
         modifier = modifier
@@ -348,6 +368,9 @@ fun InkCanvasContainer(
                     movingElementStrokeIndices = movingElementStrokeIndices,
                     movingElementDragOffsetLocal = movingElementDragOffsetLocal,
                     movingElementResizePreview = movingElementResizePreview,
+                    highlightedPageId = highlightedPageId,
+                    highlightedWorldBounds = highlightedWorldBounds,
+                    highlightAlpha = highlightAlphaAnim.value,
                 )
             },
         )
@@ -568,6 +591,9 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
         movingElementStrokeIndices: Set<Int> = emptySet(),
         movingElementDragOffsetLocal: Offset = Offset.Zero,
         movingElementResizePreview: ResizePreviewTransform? = null,
+        highlightedPageId: String? = null,
+        highlightedWorldBounds: WorldBounds? = null,
+        highlightAlpha: Float = 0f,
     ) {
         this.pages = pages
         currentSelectedTool = selectedTool
@@ -592,6 +618,11 @@ internal class InkCanvasHostView(context: Context) : FrameLayout(context) {
             dragOffsetLocalX = movingElementDragOffsetLocal.x,
             dragOffsetLocalY = movingElementDragOffsetLocal.y,
             resizePreview = movingElementResizePreview,
+        )
+        finishedStrokesView.updateTutorHighlight(
+            pageId = highlightedPageId,
+            boundsLocal = highlightedWorldBounds,
+            alpha = highlightAlpha,
         )
 
         finishedStrokesView.setDocumentState(

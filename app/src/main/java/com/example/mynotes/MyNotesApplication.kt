@@ -1,6 +1,7 @@
 package com.example.mynotes
 
 import android.app.Application
+import com.example.mynotes.data.local.AiTutorSettingsStore
 import com.example.mynotes.data.local.AppDatabase
 import com.example.mynotes.data.local.ElementBlockFileStorage
 import com.example.mynotes.data.local.ElementBlockFileStore
@@ -16,6 +17,7 @@ import com.example.mynotes.data.local.MathBlockFileStore
 import com.example.mynotes.data.local.NotebookRepository
 import com.example.mynotes.data.local.NotebookThumbnailManager
 import com.example.mynotes.data.local.PenSettingsStore
+import com.example.mynotes.data.local.SharedPreferencesAiTutorSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesEraserSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesHighlighterSettingsStore
 import com.example.mynotes.data.local.SharedPreferencesInkColorPaletteStore
@@ -27,6 +29,8 @@ import com.example.mynotes.data.local.StrokeThicknessStore
 import com.example.mynotes.data.local.TextBlockFileStorage
 import com.example.mynotes.data.local.TextBlockFileStore
 import com.example.mynotes.data.repository.NotebookRepositoryImpl
+import com.example.mynotes.engine.ai.AiTutorClient
+import com.example.mynotes.engine.ai.HttpAiTutorClient
 import com.example.mynotes.engine.ocr.DigitalInkTextRecognizer
 import com.example.mynotes.engine.ocr.HandwrittenTextRecognizer
 import com.example.mynotes.engine.ocr.OnnxMathRecognizer
@@ -130,5 +134,38 @@ class MyNotesApplication : Application() {
 
     val laserPointerSettingsStore: LaserPointerSettingsStore by lazy {
         SharedPreferencesLaserPointerSettingsStore(this)
+    }
+
+    val aiTutorSettingsStore: AiTutorSettingsStore by lazy {
+        SharedPreferencesAiTutorSettingsStore(this)
+    }
+
+    @Volatile
+    private var currentAiTutorClient: AiTutorClient? = null
+
+    /**
+     * Live opt-in AI Tutor client.
+     * Automatically degrades to `OfflineMockAiTutorClient` when no backend URL is configured,
+     * with zero API keys bundled in the APK.
+     */
+    val aiTutorClient: AiTutorClient
+        get() = currentAiTutorClient ?: synchronized(this) {
+            currentAiTutorClient ?: HttpAiTutorClient.createOrOfflineFallback(
+                configuredBaseUrl = aiTutorSettingsStore.load().backendBaseUrl,
+            ).also { currentAiTutorClient = it }
+        }
+
+    /**
+     * Persists [rawUrl] and hot-swaps [aiTutorClient] immediately without restarting the app.
+     */
+    fun updateAiTutorBackendUrl(rawUrl: String): AiTutorClient {
+        val clean = rawUrl.trim().trimEnd('/')
+        val current = aiTutorSettingsStore.load()
+        aiTutorSettingsStore.save(current.copy(backendBaseUrl = clean))
+        return HttpAiTutorClient.createOrOfflineFallback(clean).also { updated ->
+            synchronized(this) {
+                currentAiTutorClient = updated
+            }
+        }
     }
 }

@@ -58,6 +58,11 @@ class FinishedStrokesView(context: Context) : View(context) {
     private var movingElementDragOffsetLocalY: Float = 0f
     private var movingElementResizePreview: ResizePreviewTransform? = null
 
+    // AI Tutor "Show on page" transient red highlight box (page-local coordinates)
+    private var highlightPageId: String? = null
+    private var highlightBoundsLocal: WorldBounds? = null
+    private var highlightAlpha: Float = 0f
+
     private val lassoPath = Path()
     private val selectionRectF = RectF()
     private val tempPoint = FloatArray(2)
@@ -97,6 +102,16 @@ class FinishedStrokesView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
         pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
+    }
+
+    private val tutorHighlightFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x38E53935
+        style = Paint.Style.FILL
+    }
+    private val tutorHighlightBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xDDE53935.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
     }
 
     fun setDocumentState(
@@ -181,6 +196,16 @@ class FinishedStrokesView(context: Context) : View(context) {
         straightPreviewPageIndex = pageIndex
         straightPreviewStroke = previewStroke
         invalidate()
+    }
+
+    fun updateTutorHighlight(pageId: String?, boundsLocal: WorldBounds?, alpha: Float) {
+        val clamped = alpha.coerceIn(0f, 1f)
+        if (highlightPageId != pageId || highlightBoundsLocal != boundsLocal || highlightAlpha != clamped) {
+            highlightPageId = pageId
+            highlightBoundsLocal = boundsLocal
+            highlightAlpha = clamped
+            invalidate()
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -312,6 +337,20 @@ class FinishedStrokesView(context: Context) : View(context) {
                     selectionRectF.inset(-padPx, -padPx)
                     canvas.drawRoundRect(selectionRectF, 12f, 12f, selectionBoxFillPaint)
                     canvas.drawRoundRect(selectionRectF, 12f, 12f, selectionBoxBorderPaint)
+                }
+            }
+
+            // Draw transient red AI Tutor "Show on page" highlight box with smooth fade-out
+            if (page.id == highlightPageId && highlightAlpha > 0.01f) {
+                highlightBoundsLocal?.let { bounds ->
+                    selectionRectF.set(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                    pageToViewMatrix.mapRect(selectionRectF)
+                    val padPx = 8f
+                    selectionRectF.inset(-padPx, -padPx)
+                    tutorHighlightFillPaint.alpha = (0x38 * highlightAlpha).toInt().coerceIn(0, 255)
+                    tutorHighlightBorderPaint.alpha = (0xDD * highlightAlpha).toInt().coerceIn(0, 255)
+                    canvas.drawRoundRect(selectionRectF, 12f, 12f, tutorHighlightFillPaint)
+                    canvas.drawRoundRect(selectionRectF, 12f, 12f, tutorHighlightBorderPaint)
                 }
             }
 

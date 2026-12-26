@@ -4,13 +4,18 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.util.Base64
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withMatrix
 import androidx.ink.brush.Brush
 import androidx.ink.brush.StockBrushes
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import com.example.mynotes.engine.ai.TutorInkLine
+import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -140,6 +145,114 @@ object StrokeBitmapRenderer {
             }
         }
         return bitmap
+    }
+
+    /**
+     * Renders grouped proof [lines] onto a high-resolution white `ARGB_8888` [Bitmap] for AI
+     * multimodal proof checking, preserving original stroke colors (including red emphasis pen
+     * and translucent highlighters) and drawing bold red Set-of-Mark line labels (`L1`, `L2`, ...)
+     * inside the left margin with faint horizontal guide separators between lines.
+     *
+     * Does not alter [renderToOcrBitmap] (which stays dedicated to compact TeXlet grayscale input).
+     */
+    fun renderMarkedLinesForAiBitmap(
+        lines: List<TutorInkLine>,
+        maxOutputWidthPx: Int = 1400,
+        maxOutputHeightPx: Int = 1600,
+        leftLabelMarginPx: Float = 84f,
+        paddingPx: Float = 28f,
+    ): Bitmap? {
+        val validLines = lines.filter { it.strokes.isNotEmpty() }
+        if (validLines.isEmpty()) return null
+
+        val allStrokes = validLines.flatMap { it.strokes }
+        val unionBounds = computeUnionRectF(allStrokes) ?: return null
+        val contentWidth = unionBounds.width().coerceAtLeast(1f)
+        val contentHeight = unionBounds.height().coerceAtLeast(1f)
+
+        val safeLeftMargin = leftLabelMarginPx.coerceAtLeast(48f)
+        val safePadding = paddingPx.coerceAtLeast(12f)
+        val availableWidth = (maxOutputWidthPx - safeLeftMargin - safePadding * 2f).coerceAtLeast(120f)
+        val availableHeight = (maxOutputHeightPx - safePadding * 2f).coerceAtLeast(120f)
+
+        val scale = min(availableWidth / contentWidth, availableHeight / contentHeight)
+            .coerceIn(0.4f, 3.0f)
+
+        val outW = (safeLeftMargin + contentWidth * scale + safePadding * 2f)
+            .roundToInt()
+            .coerceIn(160, maxOutputWidthPx)
+        val outH = (contentHeight * scale + safePadding * 2f)
+            .roundToInt()
+            .coerceIn(120, maxOutputHeightPx)
+
+        val bitmap = createBitmap(outW, outH)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+
+        val strokeOffsetX = safeLeftMargin + safePadding
+        val strokeToBitmapMatrix = Matrix().apply {
+            setTranslate(-unionBounds.left, -unionBounds.top)
+            postScale(scale, scale)
+            postTranslate(strokeOffsetX, safePadding)
+        }
+
+        // Faint guide separators between consecutive visual lines
+        val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(0xE2, 0xE6, 0xEC)
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+        }
+        val marginSeparatorX = safeLeftMargin - 6f
+        canvas.drawLine(marginSeparatorX, safePadding * 0.5f, marginSeparatorX, outH - safePadding * 0.5f, dividerPaint)
+
+        for (i in 0 until validLines.lastIndex) {
+            val upperBottom = (validLines[i].worldBounds.bottom - unionBounds.top) * scale + safePadding
+            val lowerTop = (validLines[i + 1].worldBounds.top - unionBounds.top) * scale + safePadding
+            val midY = ((upperBottom + lowerTop) * 0.5f).coerceIn(safePadding, outH - safePadding)
+            canvas.drawLine(10f, midY, outW - safePadding * 0.5f, midY, dividerPaint)
+        }
+
+        // Render original vector strokes preserving color, brush family, and highlighter translucency
+        val renderer = CanvasStrokeRenderer.create()
+        canvas.withMatrix(strokeToBitmapMatrix) {
+            for (line in validLines) {
+                for (stroke in line.strokes) {
+                    renderer.draw(this, stroke, strokeToBitmapMatrix)
+                }
+            }
+        }
+
+        // Draw crisp bold red Set-of-Mark line labels (L1, L2, ...) in left margin
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(0xD3, 0x2F, 0x2F)
+            textSize = (safeLeftMargin * 0.34f).coerceIn(22f, 34f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val fontMetrics = labelPaint.fontMetrics
+        val labelCenterOffset = -(fontMetrics.ascent + fontMetrics.descent) * 0.5f
+        val labelCenterX = marginSeparatorX * 0.5f
+
+        for (line in validLines) {
+            val topPx = (line.worldBounds.top - unionBounds.top) * scale + safePadding
+            val bottomPx = (line.worldBounds.bottom - unionBounds.top) * scale + safePadding
+            val centerY = ((topPx + bottomPx) * 0.5f).coerceIn(
+                safePadding + labelPaint.textSize * 0.4f,
+                outH - safePadding - labelPaint.textSize * 0.4f,
+            )
+            canvas.drawText("L${line.lineId}", labelCenterX, centerY + labelCenterOffset, labelPaint)
+        }
+
+        return bitmap
+    }
+
+    /**
+     * Compresses [bitmap] to a single-line PNG Base64 payload for backend transport.
+     */
+    fun encodeBitmapToPngBase64(bitmap: Bitmap): String {
+        val output = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+        return Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
     }
 
     /**

@@ -3,14 +3,17 @@ package com.example.mynotes.ui.editor
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.geometry.Offset
 import androidx.ink.strokes.Stroke
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.mynotes.data.local.AiTutorSettingsStore
 import com.example.mynotes.data.local.ElementLibraryStorage
 import com.example.mynotes.data.local.EraserSettingsStore
 import com.example.mynotes.data.local.HighlighterSettingsStore
+import com.example.mynotes.data.local.InMemoryAiTutorSettingsStore
 import com.example.mynotes.data.local.InMemoryEraserSettingsStore
 import com.example.mynotes.data.local.InMemoryHighlighterSettingsStore
 import com.example.mynotes.data.local.InMemoryInkColorPaletteStore
@@ -26,6 +29,15 @@ import com.example.mynotes.data.local.StrokeThicknessStore
 import com.example.mynotes.domain.model.ElementAsset
 import com.example.mynotes.domain.model.ElementBlock
 import com.example.mynotes.domain.model.MathBlock
+import com.example.mynotes.engine.ai.AiTutorClient
+import com.example.mynotes.engine.ai.AiTutorHealthResult
+import com.example.mynotes.engine.ai.AiTutorLineGrouper
+import com.example.mynotes.engine.ai.HttpAiTutorClient
+import com.example.mynotes.engine.ai.OfflineMockAiTutorClient
+import com.example.mynotes.engine.ai.TutorInkLine
+import com.example.mynotes.engine.ai.TutorLinePayload
+import com.example.mynotes.engine.ai.TutorMode
+import com.example.mynotes.engine.ai.TutorRequest
 import com.example.mynotes.engine.elements.ElementStrokeBinder
 import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
@@ -66,6 +78,7 @@ import com.example.mynotes.engine.ocr.OnnxMathRecognizer
 import com.example.mynotes.engine.ocr.StrokeBitmapRenderer
 import com.example.mynotes.engine.ocr.TextRecognitionLanguage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,6 +121,11 @@ class EditorViewModel(
     private val highlighterSettingsStore: HighlighterSettingsStore = InMemoryHighlighterSettingsStore(),
     private val penSettingsStore: PenSettingsStore = InMemoryPenSettingsStore(),
     private val laserPointerSettingsStore: LaserPointerSettingsStore = InMemoryLaserPointerSettingsStore(),
+    private val aiTutorClient: AiTutorClient = OfflineMockAiTutorClient(),
+    private val aiTutorSettingsStore: AiTutorSettingsStore = InMemoryAiTutorSettingsStore(),
+    private val onSaveAiTutorBackendUrl: ((String) -> AiTutorClient)? = null,
+    private val tutorLineGrouper: (List<Stroke>, Set<Int>) -> List<TutorInkLine> = AiTutorLineGrouper::groupLines,
+    private val tutorComputeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     private val historiesByPageId = HashMap<String, UndoRedoManager<PageContentSnapshot>>()
@@ -123,6 +141,8 @@ class EditorViewModel(
     private var mathPreviewJob: Job? = null
     private var textPreviewJob: Job? = null
     private var mixedPreviewJob: Job? = null
+    private var tutorJob: Job? = null
+    private var highlightClearJob: Job? = null
     private var debouncedSaveJob: Job? = null
 
     private var viewportWidthPx: Float = 0f
@@ -137,6 +157,8 @@ class EditorViewModel(
     private val initialHighlighterSettings = highlighterSettingsStore.load()
     private val initialPenSettings = penSettingsStore.load()
     private val initialLaserPointerSettings = laserPointerSettingsStore.load()
+    private val initialAiTutorSettings = aiTutorSettingsStore.load()
+    private var activeAiTutorClient: AiTutorClient = aiTutorClient
     private val initialSyncedHighlighterSlots = initialThicknessPrefs.highlighterSlots.withSlot(
         initialThicknessPrefs.selectedHighlighterSlot,
         initialHighlighterSettings.widthWorld,
@@ -155,6 +177,9 @@ class EditorViewModel(
             highlighterSettings = initialHighlighterSettings,
             eraserSettings = initialEraserSettings,
             laserPointerSettings = initialLaserPointerSettings,
+            hasAcceptedAiPrivacyNotice = initialAiTutorSettings.hasAcceptedPrivacyNotice,
+            isAiDemoMode = aiTutorClient.isOfflineDemo,
+            aiBackendBaseUrl = initialAiTutorSettings.backendBaseUrl,
         ),
     )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -629,6 +654,11 @@ class EditorViewModel(
                 isRecognizingText = !clearSel && state.isRecognizingText,
                 mixedPreviewState = if (clearSel) null else state.mixedPreviewState,
                 isRecognizingMixed = !clearSel && state.isRecognizingMixed,
+                tutorCardState = if (clearSel) null else state.tutorCardState,
+                isRunningTutor = !clearSel && state.isRunningTutor,
+                highlightedPageId = if (clearSel) null else state.highlightedPageId,
+                highlightedWorldBounds = if (clearSel) null else state.highlightedWorldBounds,
+                pendingTutorModeForPrivacy = if (clearSel) null else state.pendingTutorModeForPrivacy,
                 pasteAnchorPageId = null,
                 pasteAnchorLocal = null,
             )
@@ -2499,10 +2529,354 @@ class EditorViewModel(
         mixedPreviewJob = null
     }
 
+    private fun cancelTutorInternal() {
+        tutorJob?.cancel()
+        tutorJob = null
+        highlightClearJob?.cancel()
+        highlightClearJob = null
+    }
+
     private fun cancelConversionPreviewsInternal() {
         cancelMathPreviewInternal()
         cancelTextPreviewInternal()
         cancelMixedPreviewInternal()
+        cancelTutorInternal()
+    }
+
+    // --- Opt-in AI Proof Tutor (Check / Explain / Calculate) ---
+
+    fun requestAiTutor(mode: TutorMode) {
+        commitSelectionStyleEdit()
+        val state = _uiState.value
+        if (!state.hasSelectedStrokes || state.isRecognizingAny) return
+        if (state.hasAcceptedAiPrivacyNotice) {
+            runAiTutor(mode)
+        } else {
+            _uiState.update { it.copy(pendingTutorModeForPrivacy = mode) }
+        }
+    }
+
+    fun acceptAiPrivacyNoticeAndRun() {
+        val pendingMode = _uiState.value.pendingTutorModeForPrivacy ?: return
+        aiTutorSettingsStore.markPrivacyNoticeAccepted()
+        _uiState.update {
+            it.copy(
+                hasAcceptedAiPrivacyNotice = true,
+                pendingTutorModeForPrivacy = null,
+            )
+        }
+        runAiTutor(pendingMode)
+    }
+
+    fun dismissAiPrivacyNotice() {
+        _uiState.update { it.copy(pendingTutorModeForPrivacy = null) }
+    }
+
+    fun saveAiTutorBackendUrl(rawUrl: String) {
+        val clean = rawUrl.trim().trimEnd('/')
+        val updatedClient = onSaveAiTutorBackendUrl?.invoke(clean) ?: run {
+            val current = aiTutorSettingsStore.load()
+            aiTutorSettingsStore.save(current.copy(backendBaseUrl = clean))
+            HttpAiTutorClient.createOrOfflineFallback(clean)
+        }
+        activeAiTutorClient = updatedClient
+        val isDemo = updatedClient.isOfflineDemo
+        val status = if (isDemo) {
+            "已切換為離線示範模式。"
+        } else {
+            "已切換至 AI 後端：$clean"
+        }
+        _uiState.update {
+            it.copy(
+                aiBackendBaseUrl = clean,
+                isAiDemoMode = isDemo,
+                statusMessage = status,
+            )
+        }
+    }
+
+    suspend fun testAiTutorBackendConnection(rawUrl: String): Result<AiTutorHealthResult> =
+        HttpAiTutorClient.checkHealth(rawUrl)
+
+    fun runAiTutor(mode: TutorMode) {
+        commitSelectionStyleEdit()
+        val state = _uiState.value
+        val activeCard = state.tutorCardState
+        val pageId = state.selectionPageId ?: activeCard?.pageId ?: return
+        val selectedIndices = state.selectedStrokeIndices.ifEmpty {
+            activeCard?.linesById?.values?.flatMap { it.pageStrokeIndices }?.toSet().orEmpty()
+        }
+        val bounds = state.selectionBoundsLocal ?: activeCard?.targetBounds ?: return
+        if (selectedIndices.isEmpty()) return
+
+        val history = getOrCreateHistory(pageId)
+        val pageStrokes = history.currentState.strokes
+
+        cancelConversionPreviewsInternal()
+        val client = activeAiTutorClient
+        val isDemo = client.isOfflineDemo
+        val language = state.textRecognitionLanguage
+
+        _uiState.update {
+            it.copy(
+                isRunningTutor = true,
+                tutorCardState = TutorCardState(
+                    pageId = pageId,
+                    linesById = emptyMap(),
+                    targetBounds = bounds,
+                    mode = mode,
+                    isLoading = true,
+                    usedMockFallback = isDemo,
+                ),
+                isRecognizingMath = false,
+                mathPreviewState = null,
+                isRecognizingText = false,
+                textPreviewState = null,
+                isRecognizingMixed = false,
+                mixedPreviewState = null,
+                highlightedPageId = null,
+                highlightedWorldBounds = null,
+                pendingTutorModeForPrivacy = null,
+            )
+        }
+
+        tutorJob = viewModelScope.launch {
+            try {
+                val groupedLines = withContext(tutorComputeDispatcher) {
+                    tutorLineGrouper(pageStrokes, selectedIndices)
+                }
+
+                if (groupedLines.isEmpty()) {
+                    _uiState.update { current ->
+                        val card = current.tutorCardState
+                            ?: return@update current.copy(isRunningTutor = false)
+                        current.copy(
+                            isRunningTutor = false,
+                            tutorCardState = card.copy(
+                                isLoading = false,
+                                errorMessage = "無法分群選取的筆跡，請重新圈選清晰筆跡。",
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+
+                val transcribedLines = if (isDemo) {
+                    groupedLines
+                } else {
+                    AiTutorLineGrouper.transcribeLines(
+                        lines = groupedLines,
+                        mathRecognizer = mathRecognizer,
+                        textRecognizer = textRecognizer,
+                        language = language,
+                    )
+                }
+
+                val imageBase64 = withContext(tutorComputeDispatcher) {
+                    try {
+                        val bitmap = StrokeBitmapRenderer.renderMarkedLinesForAiBitmap(transcribedLines)
+                            ?: return@withContext ""
+                        try {
+                            StrokeBitmapRenderer.encodeBitmapToPngBase64(bitmap)
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                }
+
+                if (!isDemo && imageBase64.isEmpty()) {
+                    _uiState.update { current ->
+                        val card = current.tutorCardState
+                            ?: return@update current.copy(isRunningTutor = false)
+                        current.copy(
+                            isRunningTutor = false,
+                            tutorCardState = card.copy(
+                                isLoading = false,
+                                linesById = transcribedLines.associateBy { it.lineId },
+                                errorMessage = "無法產生標記圖片，請重新圈選清晰筆跡。",
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+
+                val request = TutorRequest(
+                    mode = mode,
+                    imagePngBase64 = imageBase64,
+                    lines = transcribedLines.map { line ->
+                        TutorLinePayload(
+                            lineId = line.lineId,
+                            localTranscript = line.localTranscript,
+                        )
+                    },
+                )
+
+                val linesById = transcribedLines.associateBy { it.lineId }
+                val result = client.requestFeedback(request)
+                result.fold(
+                    onSuccess = { response ->
+                        _uiState.update { current ->
+                            val card = current.tutorCardState
+                                ?: return@update current.copy(isRunningTutor = false)
+                            current.copy(
+                                isRunningTutor = false,
+                                tutorCardState = card.copy(
+                                    linesById = linesById,
+                                    isLoading = false,
+                                    response = response,
+                                    usedMockFallback = isDemo,
+                                    errorMessage = null,
+                                ),
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        _uiState.update { current ->
+                            val card = current.tutorCardState
+                                ?: return@update current.copy(isRunningTutor = false)
+                            current.copy(
+                                isRunningTutor = false,
+                                tutorCardState = card.copy(
+                                    linesById = linesById,
+                                    isLoading = false,
+                                    response = null,
+                                    errorMessage = error.message ?: "請求 AI 助教失敗，請稍後再試。",
+                                ),
+                            )
+                        }
+                    },
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _uiState.update { current ->
+                    val card = current.tutorCardState
+                        ?: return@update current.copy(isRunningTutor = false)
+                    current.copy(
+                        isRunningTutor = false,
+                        tutorCardState = card.copy(
+                            isLoading = false,
+                            errorMessage = t.message ?: "AI 批改過程發生錯誤，請稍後再試。",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun highlightTutorLine(lineId: Int) {
+        val card = _uiState.value.tutorCardState ?: return
+        val line = card.linesById[lineId] ?: return
+        val nextTrigger = _uiState.value.highlightTriggerId + 1L
+        highlightClearJob?.cancel()
+        _uiState.update {
+            it.copy(
+                highlightedPageId = card.pageId,
+                highlightedWorldBounds = line.worldBounds,
+                highlightTriggerId = nextTrigger,
+            )
+        }
+        highlightClearJob = viewModelScope.launch {
+            delay(TUTOR_HIGHLIGHT_DURATION_MS.milliseconds)
+            _uiState.update { current ->
+                if (current.highlightTriggerId == nextTrigger) {
+                    current.copy(
+                        highlightedPageId = null,
+                        highlightedWorldBounds = null,
+                    )
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun keepTutorFeedbackOnPage() {
+        val card = _uiState.value.tutorCardState ?: return
+        val response = card.response ?: return
+        if (card.isLoading) return
+
+        val content = TutorFeedbackFormatter.formatAsRichTextContent(
+            mode = card.mode,
+            response = response,
+        )
+        if (content.isBlank()) return
+
+        cancelTutorInternal()
+        val history = getOrCreateHistory(card.pageId)
+        val currentSnapshot = history.currentState
+        val estimatedSize = TextBlockSizeEstimator.estimateWorldSize(
+            content = content,
+            fontSizeWorld = TutorFeedbackFormatter.DEFAULT_PINNED_FONT_SIZE_WORLD,
+            maxWidthWorld = TutorFeedbackFormatter.DEFAULT_PINNED_MAX_WIDTH_WORLD,
+        )
+        val origin = MathPreviewPositioning.computeKeepBothBlockOrigin(
+            selectionBounds = card.targetBounds,
+            blockWidth = estimatedSize.widthWorld,
+            blockHeight = estimatedSize.heightWorld,
+        )
+        val richBlock = RichTextMathBlock(
+            id = UUID.randomUUID().toString(),
+            pageId = card.pageId,
+            content = content,
+            x = origin.x,
+            y = origin.y,
+            width = estimatedSize.widthWorld,
+            height = estimatedSize.heightWorld,
+            fontSize = TutorFeedbackFormatter.DEFAULT_PINNED_FONT_SIZE_WORLD,
+            colorArgb = InkColorPalette.BLACK_ARGB,
+        )
+
+        val updatedSnapshot = history.commit(
+            currentSnapshot.copy(
+                textBlocks = currentSnapshot.textBlocks + richBlock.toTextBlock(),
+            ),
+        )
+        applyPageSnapshot(card.pageId, updatedSnapshot, markDirty = true, clearSelection = true)
+        _uiState.update {
+            it.copy(
+                isRunningTutor = false,
+                tutorCardState = null,
+                highlightedPageId = null,
+                highlightedWorldBounds = null,
+                statusMessage = "已將 AI 回饋釘選至頁面，可離線檢視與復原。",
+            )
+        }
+    }
+
+    fun dismissTutorCard() {
+        cancelTutorInternal()
+        _uiState.update { state ->
+            if (state.tutorCardState == null && !state.isRunningTutor && state.highlightedWorldBounds == null) {
+                state
+            } else {
+                state.copy(
+                    isRunningTutor = false,
+                    tutorCardState = null,
+                    highlightedPageId = null,
+                    highlightedWorldBounds = null,
+                )
+            }
+        }
+    }
+
+    @VisibleForTesting
+    internal fun seedSelectionForTesting(
+        pageId: String,
+        selectedStrokeIndices: Set<Int>,
+        boundsLocal: WorldBounds,
+    ) {
+        _uiState.update {
+            it.copy(
+                selectionPageId = pageId,
+                selectedStrokeIndices = selectedStrokeIndices,
+                selectionBoundsLocal = boundsLocal,
+            )
+        }
     }
 
     fun convertSelectedStrokesToText(languageOverride: TextRecognitionLanguage? = null) {
@@ -4278,6 +4652,10 @@ class EditorViewModel(
                 isRecognizingText = !clearSelection && state.isRecognizingText,
                 mixedPreviewState = if (clearSelection) null else state.mixedPreviewState,
                 isRecognizingMixed = !clearSelection && state.isRecognizingMixed,
+                tutorCardState = if (clearSelection) null else state.tutorCardState,
+                isRunningTutor = !clearSelection && state.isRunningTutor,
+                highlightedPageId = if (clearSelection) null else state.highlightedPageId,
+                highlightedWorldBounds = if (clearSelection) null else state.highlightedWorldBounds,
                 pasteAnchorPageId = if (clearSelection) null else state.pasteAnchorPageId,
                 pasteAnchorLocal = if (clearSelection) null else state.pasteAnchorLocal,
                 canUndo = activeHistory?.canUndo ?: false,
@@ -4434,6 +4812,7 @@ class EditorViewModel(
 
     companion object {
         const val AUTO_SAVE_DEBOUNCE_MS = 500L
+        const val TUTOR_HIGHLIGHT_DURATION_MS = 1500L
 
         fun provideFactory(
             notebookId: String,
@@ -4450,6 +4829,9 @@ class EditorViewModel(
             highlighterSettingsStore: HighlighterSettingsStore = InMemoryHighlighterSettingsStore(),
             penSettingsStore: PenSettingsStore = InMemoryPenSettingsStore(),
             laserPointerSettingsStore: LaserPointerSettingsStore = InMemoryLaserPointerSettingsStore(),
+            aiTutorClient: AiTutorClient = OfflineMockAiTutorClient(),
+            aiTutorSettingsStore: AiTutorSettingsStore = InMemoryAiTutorSettingsStore(),
+            onSaveAiTutorBackendUrl: ((String) -> AiTutorClient)? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -4468,6 +4850,9 @@ class EditorViewModel(
                     highlighterSettingsStore = highlighterSettingsStore,
                     penSettingsStore = penSettingsStore,
                     laserPointerSettingsStore = laserPointerSettingsStore,
+                    aiTutorClient = aiTutorClient,
+                    aiTutorSettingsStore = aiTutorSettingsStore,
+                    onSaveAiTutorBackendUrl = onSaveAiTutorBackendUrl,
                 ) as T
         }
     }

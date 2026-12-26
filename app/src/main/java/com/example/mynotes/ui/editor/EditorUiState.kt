@@ -11,6 +11,9 @@ import com.example.mynotes.domain.model.NotePage
 import com.example.mynotes.domain.model.PageTemplate
 import com.example.mynotes.domain.model.TextBlock
 import com.example.mynotes.domain.model.ToolType
+import com.example.mynotes.engine.ai.TutorInkLine
+import com.example.mynotes.engine.ai.TutorMode
+import com.example.mynotes.engine.ai.TutorResponse
 import com.example.mynotes.engine.ink.CanvasViewportTransform
 import com.example.mynotes.engine.ink.EraserSettings
 import com.example.mynotes.engine.ink.HighlighterSettings
@@ -117,6 +120,20 @@ data class MixedPreviewState(
     val errorMessage: String? = null,
 )
 
+/**
+ * Transient state powering the floating AI Proof Tutor feedback card beside a lasso selection.
+ */
+data class TutorCardState(
+    val pageId: String,
+    val linesById: Map<Int, TutorInkLine>,
+    val targetBounds: WorldBounds,
+    val mode: TutorMode,
+    val isLoading: Boolean = true,
+    val response: TutorResponse? = null,
+    val usedMockFallback: Boolean = false,
+    val errorMessage: String? = null,
+)
+
 enum class SelectedBlockKind {
     MATH,
     TEXT,
@@ -212,6 +229,15 @@ data class EditorUiState(
     val textPreviewState: TextPreviewState? = null,
     val isRecognizingMixed: Boolean = false,
     val mixedPreviewState: MixedPreviewState? = null,
+    val isRunningTutor: Boolean = false,
+    val tutorCardState: TutorCardState? = null,
+    val highlightedPageId: String? = null,
+    val highlightedWorldBounds: WorldBounds? = null,
+    val highlightTriggerId: Long = 0L,
+    val hasAcceptedAiPrivacyNotice: Boolean = false,
+    val pendingTutorModeForPrivacy: TutorMode? = null,
+    val isAiDemoMode: Boolean = true,
+    val aiBackendBaseUrl: String = "",
     val textRecognitionLanguage: TextRecognitionLanguage = TextRecognitionLanguage.AUTO,
     val statusMessage: String? = null,
 
@@ -379,10 +405,10 @@ data class EditorUiState(
         }
 
     val isRecognizingAny: Boolean
-        get() = isRecognizingMath || isRecognizingText || isRecognizingMixed
+        get() = isRecognizingMath || isRecognizingText || isRecognizingMixed || isRunningTutor
 
     val hasConversionPreview: Boolean
-        get() = mathPreviewState != null || textPreviewState != null || mixedPreviewState != null
+        get() = mathPreviewState != null || textPreviewState != null || mixedPreviewState != null || tutorCardState != null
 
     val currentPageHasContent: Boolean
         get() {

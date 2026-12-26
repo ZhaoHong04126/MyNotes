@@ -125,6 +125,9 @@ fun MyNotesApp() {
                     highlighterSettingsStore = app.highlighterSettingsStore,
                     penSettingsStore = app.penSettingsStore,
                     laserPointerSettingsStore = app.laserPointerSettingsStore,
+                    aiTutorClient = app.aiTutorClient,
+                    aiTutorSettingsStore = app.aiTutorSettingsStore,
+                    onSaveAiTutorBackendUrl = app::updateAiTutorBackendUrl,
                 ),
             )
             EditorScreen(

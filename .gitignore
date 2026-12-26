@@ -16,4 +16,6 @@ local.properties
 .venv/
 __pycache__/
 *.pyc
+.env
+backend/.env
 .archify

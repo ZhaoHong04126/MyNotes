@@ -13,7 +13,6 @@ import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.ForegroundColorSpan
-import android.util.LruCache
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withMatrix
 import androidx.core.graphics.withSave
@@ -35,36 +34,65 @@ import kotlinx.coroutines.withContext
 /**
  * Asynchronous, memory-cached A4 page thumbnail generator for the 2-column sidebar.
  *
- * Uses a bounded [LruCache] (~16 MB, enough for ~80–90 thumbnails at `180x254`) and renders
- * asynchronously on [Dispatchers.Default] so scrolling through 60+ pages remains at 60fps.
+ * Uses a bounded access-ordered LRU map (~16 MB, enough for ~80–90 thumbnails at `180x254`) and
+ * renders asynchronously on [Dispatchers.Default] so scrolling through 60+ pages remains at 60fps.
  */
 class PageThumbnailCache(
-    maxMemoryKb: Int = DEFAULT_CACHE_MEMORY_KB,
+    private val maxMemoryKb: Int = DEFAULT_CACHE_MEMORY_KB,
 ) {
-    private val cache = object : LruCache<String, Bitmap>(maxMemoryKb) {
-        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
-    }
+    private val cacheLock = Any()
+    private val cache = LinkedHashMap<String, Bitmap>(16, 0.75f, true)
+    private var currentMemoryKb: Int = 0
+
+    private fun sizeOfKb(value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
 
     fun cacheKey(page: NotePage, revision: Long = 0L): String =
         "${page.id}_${page.updatedAt}_${page.templateType.name}_$revision"
 
     fun getCached(page: NotePage, revision: Long = 0L): Bitmap? {
-        val bmp = cache.get(cacheKey(page, revision))
+        val key = cacheKey(page, revision)
+        val bmp = synchronized(cacheLock) { cache[key] }
         return if (bmp != null && !bmp.isRecycled) bmp else null
     }
 
     fun invalidatePage(pageId: String) {
-        val snapshot = cache.snapshot()
         val prefix = "${pageId}_"
-        for (key in snapshot.keys) {
-            if (key.startsWith(prefix)) {
-                cache.remove(key)
+        synchronized(cacheLock) {
+            val iterator = cache.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.key.startsWith(prefix)) {
+                    currentMemoryKb -= sizeOfKb(entry.value)
+                    iterator.remove()
+                }
             }
+            if (currentMemoryKb < 0) currentMemoryKb = 0
         }
     }
 
     fun clear() {
-        cache.evictAll()
+        synchronized(cacheLock) {
+            cache.clear()
+            currentMemoryKb = 0
+        }
+    }
+
+    private fun putCached(key: String, rendered: Bitmap) {
+        synchronized(cacheLock) {
+            val newSize = sizeOfKb(rendered)
+            cache.put(key, rendered)?.let { previous ->
+                currentMemoryKb -= sizeOfKb(previous)
+            }
+            currentMemoryKb += newSize
+            val iterator = cache.entries.iterator()
+            while (currentMemoryKb > maxMemoryKb && iterator.hasNext()) {
+                val eldest = iterator.next()
+                if (eldest.key == key && cache.size == 1) break
+                currentMemoryKb -= sizeOfKb(eldest.value)
+                iterator.remove()
+            }
+            if (currentMemoryKb < 0) currentMemoryKb = 0
+        }
     }
 
     suspend fun getOrRender(
@@ -89,7 +117,7 @@ class PageThumbnailCache(
                 elementBitmapLoader = elementBitmapLoader,
             )
         }
-        cache.put(key, rendered)
+        putCached(key, rendered)
         return rendered
     }
 

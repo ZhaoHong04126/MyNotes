@@ -362,7 +362,11 @@ object MixedContentSegmenter {
         var score: Float,
     )
 
-    private fun groupIntoVisualLines(items: List<SegmentStrokeGeometry>): List<List<SegmentStrokeGeometry>> {
+    /**
+     * Groups strokes into top-to-bottom visual lines based on vertical overlap and center distance
+     * relative to the median stroke height.
+     */
+    internal fun groupIntoVisualLines(items: List<SegmentStrokeGeometry>): List<List<SegmentStrokeGeometry>> {
         val heights = items.map { it.height }.sorted()
         val medianHeight = heights[heights.size / 2].coerceAtLeast(18f)
 

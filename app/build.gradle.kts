@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.room)
 }
@@ -18,7 +19,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.37.1"
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -106,6 +107,10 @@ dependencies {
     implementation(libs.onnxruntime.android)
     implementation(libs.jlatexmath.android)
     implementation(libs.mlkit.digital.ink.recognition)
+
+    // Opt-in AI Tutor Backend Client (no API keys stored in app)
+    implementation(libs.okhttp)
+    implementation(libs.kotlinx.serialization.json)
 
     // Unit & Instrumentation Tests
     testImplementation(libs.junit)

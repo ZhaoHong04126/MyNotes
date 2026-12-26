@@ -140,6 +140,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mynotes.domain.model.ElementAsset
 import com.example.mynotes.domain.model.ToolType
+import com.example.mynotes.engine.ai.TutorMode
 import com.example.mynotes.engine.elements.ElementStrokeBinder
 import com.example.mynotes.engine.ink.DocumentLayout
 import com.example.mynotes.engine.ink.EraserMode
@@ -176,6 +177,7 @@ fun EditorScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var showClearPageConfirmation by remember { mutableStateOf(false) }
+    var showAiTutorSettingsDialog by remember { mutableStateOf(false) }
     var isLaserPopoverOpen by remember { mutableStateOf(false) }
     var isEditingTitle by remember { mutableStateOf(false) }
     val titleDraftState = rememberTextFieldState("")
@@ -519,6 +521,9 @@ fun EditorScreen(
                     movingElementStrokeIndices = selectedElementStrokeIndices,
                     movingElementDragOffsetLocal = liveElementDragOffsetLocal,
                     movingElementResizePreview = liveElementResizePreview,
+                    highlightedPageId = uiState.highlightedPageId,
+                    highlightedWorldBounds = uiState.highlightedWorldBounds,
+                    highlightTriggerId = uiState.highlightTriggerId,
                     elementOverlayContent = {
                         ElementBlockCanvasLayer(
                             pages = uiState.pages,
@@ -913,6 +918,7 @@ fun EditorScreen(
                             isRecognizingMath = uiState.isRecognizingMath,
                             isRecognizingText = uiState.isRecognizingText,
                             isRecognizingMixed = uiState.isRecognizingMixed,
+                            isRunningTutor = uiState.isRunningTutor,
                             hasClipboardStrokes = uiState.hasClipboardStrokes,
                             selectionColorArgb = uiState.selectionPrimaryColorArgb,
                             selectionThicknessWorld = uiState.selectionAverageThicknessWorld,
@@ -957,6 +963,7 @@ fun EditorScreen(
                             onConvertToMath = viewModel::convertSelectedStrokesToMath,
                             onConvertToText = { viewModel.convertSelectedStrokesToText() },
                             onConvertToMixed = viewModel::convertSelectedStrokesToMixed,
+                            onRunAiTutor = viewModel::requestAiTutor,
                             onSaveAsElement = viewModel::saveSelectedStrokesAsElement,
                             onRecolorTextBlocks = viewModel::recolorSelectedTextBlocks,
                             onUngroupTextBlocks = viewModel::ungroupSelectedTextBlocks,
@@ -1205,6 +1212,76 @@ fun EditorScreen(
                     }
                 }
 
+                // Floating AI Proof Tutor Feedback Card
+                val tutorCard = uiState.tutorCardState
+                if (tutorCard != null) {
+                    val tutorPageIndex = uiState.pages.indexOfFirst { it.id == tutorCard.pageId }
+                    if (tutorPageIndex >= 0) {
+                        var tutorCardSize by remember { mutableStateOf(IntSize.Zero) }
+                        val cardWidthPx = if (tutorCardSize.width > 0) {
+                            tutorCardSize.width.toFloat()
+                        } else {
+                            with(density) { 376.dp.toPx() }
+                        }
+                        val cardHeightPx = if (tutorCardSize.height > 0) {
+                            tutorCardSize.height.toFloat()
+                        } else {
+                            with(density) { 420.dp.toPx() }
+                        }
+                        val gapPx = with(density) { 16.dp.toPx() }
+                        val marginPx = with(density) { 12.dp.toPx() }
+
+                        TutorFeedbackCard(
+                            cardState = tutorCard,
+                            onHighlightLine = viewModel::highlightTutorLine,
+                            onKeepFeedback = viewModel::keepTutorFeedbackOnPage,
+                            onDismiss = viewModel::dismissTutorCard,
+                            onRetry = { viewModel.runAiTutor(tutorCard.mode) },
+                            onOpenSettings = { showAiTutorSettingsDialog = true },
+                            modifier = Modifier
+                                .offset {
+                                    val dragOffset = liveSelectionDragOffsetLocal
+                                    val shiftedBounds = tutorCard.targetBounds.offset(
+                                        dragOffset.x,
+                                        dragOffset.y,
+                                    )
+                                    val worldTopLeft = DocumentLayout.pageLocalToWorld(
+                                        localX = shiftedBounds.left,
+                                        localY = shiftedBounds.top,
+                                        pageIndex = tutorPageIndex,
+                                    )
+                                    val worldBottomRight = DocumentLayout.pageLocalToWorld(
+                                        localX = shiftedBounds.right,
+                                        localY = shiftedBounds.bottom,
+                                        pageIndex = tutorPageIndex,
+                                    )
+                                    val screenTopLeft = uiState.viewport.worldToScreen(
+                                        worldTopLeft.x,
+                                        worldTopLeft.y,
+                                    )
+                                    val screenBottomRight = uiState.viewport.worldToScreen(
+                                        worldBottomRight.x,
+                                        worldBottomRight.y,
+                                    )
+                                    val pos = MathPreviewPositioning.computeCardScreenPosition(
+                                        selLeftPx = screenTopLeft.x,
+                                        selTopPx = screenTopLeft.y,
+                                        selRightPx = screenBottomRight.x,
+                                        selBottomPx = screenBottomRight.y,
+                                        cardWidthPx = cardWidthPx,
+                                        cardHeightPx = cardHeightPx,
+                                        viewportWidthPx = viewportWidthPx,
+                                        viewportHeightPx = viewportHeightPx,
+                                        gapPx = gapPx,
+                                        marginPx = marginPx,
+                                    )
+                                    IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+                                }
+                                .onSizeChanged { tutorCardSize = it },
+                        )
+                    }
+                }
+
                 // Floating Tap-to-Paste Pill when user taps an empty page spot in Lasso mode with clipboard content
                 val anchorPageId = uiState.pasteAnchorPageId
                 val anchorLocal = uiState.pasteAnchorLocal
@@ -1414,6 +1491,47 @@ fun EditorScreen(
                     Text("取消")
                 }
             },
+        )
+    }
+
+    val pendingPrivacyMode = uiState.pendingTutorModeForPrivacy
+    if (pendingPrivacyMode != null) {
+        val privacyBody = if (uiState.isAiDemoMode) {
+            "目前未設定後端網址，將使用本機離線示範資料演示「${pendingPrivacyMode.titleZh}」流程，不會上傳任何圖片或文字。\n\n日後若接上 FastAPI 後端，僅在您手動點擊時，才會將選取區塊圖片與本地辨識轉錄文字傳送至該後端 AI 模型。"
+        } else {
+            "執行「${pendingPrivacyMode.titleZh}」時，僅會將您目前圈選區域的圖片與本地 OCR 轉錄文字傳送至已設定的後端 AI 模型進行分析；其餘筆記內容維持 100% 離線儲存。"
+        }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissAiPrivacyNotice,
+            title = { Text("AI 證明輔導隱私說明") },
+            text = { Text(privacyBody) },
+            confirmButton = {
+                TextButton(onClick = viewModel::acceptAiPrivacyNoticeAndRun) {
+                    Text("同意並繼續")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { showAiTutorSettingsDialog = true }) {
+                        Text("設定後端")
+                    }
+                    TextButton(onClick = viewModel::dismissAiPrivacyNotice) {
+                        Text("取消")
+                    }
+                }
+            },
+        )
+    }
+
+    if (showAiTutorSettingsDialog) {
+        AiTutorSettingsDialog(
+            initialBaseUrl = uiState.aiBackendBaseUrl,
+            onTestConnection = viewModel::testAiTutorBackendConnection,
+            onSave = { url ->
+                viewModel.saveAiTutorBackendUrl(url)
+                showAiTutorSettingsDialog = false
+            },
+            onDismiss = { showAiTutorSettingsDialog = false },
         )
     }
 }
@@ -2105,6 +2223,7 @@ private fun LassoActionBar(
     isRecognizingMath: Boolean,
     isRecognizingText: Boolean,
     isRecognizingMixed: Boolean,
+    isRunningTutor: Boolean,
     hasClipboardStrokes: Boolean,
     selectionColorArgb: Int,
     selectionThicknessWorld: Float,
@@ -2123,13 +2242,14 @@ private fun LassoActionBar(
     onConvertToMath: () -> Unit,
     onConvertToText: () -> Unit,
     onConvertToMixed: () -> Unit,
+    onRunAiTutor: (TutorMode) -> Unit,
     onSaveAsElement: () -> Unit,
     onRecolorTextBlocks: (Int) -> Unit,
     onUngroupTextBlocks: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isBusy = isRecognizingMath || isRecognizingText || isRecognizingMixed
+    val isBusy = isRecognizingMath || isRecognizingText || isRecognizingMixed || isRunningTutor
     val mathLabel = if (isRecognizingMath) "辨識公式…" else "公式 (Math)"
     val textLabel = if (isRecognizingText) "辨識文字…" else "文字 (Text)"
     val mixedLabel = if (isRecognizingMixed) "辨識混合內容…" else "混合文字與公式 (T+Σ)"
@@ -2150,7 +2270,9 @@ private fun LassoActionBar(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -2408,6 +2530,62 @@ private fun LassoActionBar(
                         }
                     }
                 }
+
+                ToolbarDivider()
+
+                // Opt-in AI Proof Tutor actions: 批改 / 解釋 / 驗算
+                val tutorModes = listOf(
+                    TutorMode.CHECK_PROOF,
+                    TutorMode.EXPLAIN,
+                    TutorMode.CALCULATE,
+                )
+                tutorModes.forEach { tutorMode ->
+                    ToolbarHoverTooltip(
+                        label = tutorMode.titleZh,
+                        showAbove = true,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(
+                                        alpha = if (!isBusy) 0.72f else 0.3f,
+                                    ),
+                                )
+                                .clickable(enabled = !isBusy) {
+                                    if (isStylePopoverOpen) {
+                                        isStylePopoverOpen = false
+                                        onCommitStyleEdit()
+                                    }
+                                    onRunAiTutor(tutorMode)
+                                }
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isRunningTutor && tutorMode == TutorMode.CHECK_PROOF) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Text(
+                                    text = tutorMode.shortLabelZh,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (!isBusy) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                    },
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ToolbarDivider()
 
                 // Bonus: Save lasso-selected strokes as reusable custom element ("存為素材")
                 ToolbarHoverTooltip(
