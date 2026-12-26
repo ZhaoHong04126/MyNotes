@@ -56,6 +56,7 @@ sealed interface HomeNavDestination {
     data object Favorites : HomeNavDestination
     data object BookmarkedPages : HomeNavDestination
     data object ElementsLibrary : HomeNavDestination
+    data object AllFolders : HomeNavDestination
     data class FolderView(val folderId: String) : HomeNavDestination
     data object Trash : HomeNavDestination
 }
@@ -63,6 +64,11 @@ sealed interface HomeNavDestination {
 enum class NotebookSortOrder(val displayName: String) {
     LAST_MODIFIED("最近修改"),
     NAME("名稱"),
+}
+
+enum class NotebookViewMode(val displayName: String) {
+    GRID("格狀檢視"),
+    LIST("清單檢視"),
 }
 
 /**
@@ -75,6 +81,8 @@ data class FolderTreeNode(
     val isExpanded: Boolean,
     val totalNotebookCount: Int,
     val directSubfolderCount: Int,
+    val isLastSibling: Boolean = true,
+    val ancestorLines: List<Boolean> = emptyList(),
 )
 
 data class HomeUiState(
@@ -82,6 +90,7 @@ data class HomeUiState(
     val isSidebarOpen: Boolean = true,
     val searchQuery: String = "",
     val sortOrder: NotebookSortOrder = NotebookSortOrder.LAST_MODIFIED,
+    val viewMode: NotebookViewMode = NotebookViewMode.GRID,
     val folders: List<Folder> = emptyList(),
     val sidebarFolderNodes: List<FolderTreeNode> = emptyList(),
     val allFolderTreeNodes: List<FolderTreeNode> = emptyList(),
@@ -97,6 +106,8 @@ data class HomeUiState(
     val favoriteCount: Int = 0,
     val bookmarkedPageCount: Int = 0,
     val trashedCount: Int = 0,
+    val rootFolderCount: Int = 0,
+    val uncategorizedCount: Int = 0,
 ) {
     val activeFolder: Folder?
         get() = (selectedDestination as? HomeNavDestination.FolderView)?.let { target ->
@@ -105,6 +116,9 @@ data class HomeUiState(
 
     val activeFolderId: String?
         get() = activeFolder?.id
+
+    val allFoldersItemCount: Int
+        get() = rootFolderCount + uncategorizedCount
 
     val foldersById: Map<String, Folder>
         get() = folders.associateBy { it.id }
@@ -115,6 +129,7 @@ private data class HomeFilterControls(
     val isSidebarOpen: Boolean = true,
     val searchQuery: String = "",
     val sortOrder: NotebookSortOrder = NotebookSortOrder.LAST_MODIFIED,
+    val viewMode: NotebookViewMode = NotebookViewMode.GRID,
     val expandedFolderIds: Set<String> = emptySet(),
 )
 
@@ -184,13 +199,19 @@ class HomeViewModel(
         }
         folders.forEach { computeTotalCount(it.id, HashSet()) }
 
-        // Build full expanded tree (for MoveToFolder / CreateNotebook pickers)
+        // Build full expanded tree (for ManageFolders / MoveToFolder / CreateNotebook pickers)
         val allTreeNodes = ArrayList<FolderTreeNode>(folders.size)
-        fun appendAll(parentId: String?, depth: Int, visited: MutableSet<String>) {
+        fun appendAll(
+            parentId: String?,
+            depth: Int,
+            visited: MutableSet<String>,
+            ancestorLines: List<Boolean>,
+        ) {
             val children = childrenByParent[parentId].orEmpty()
-            for (folder in children) {
-                if (!visited.add(folder.id)) continue
+            children.forEachIndexed { index, folder ->
+                if (!visited.add(folder.id)) return@forEachIndexed
                 val grandChildren = childrenByParent[folder.id].orEmpty()
+                val isLast = index == children.lastIndex
                 allTreeNodes.add(
                     FolderTreeNode(
                         folder = folder,
@@ -199,21 +220,34 @@ class HomeViewModel(
                         isExpanded = true,
                         totalNotebookCount = recursiveCountCache[folder.id] ?: folder.notebookCount,
                         directSubfolderCount = grandChildren.size,
+                        isLastSibling = isLast,
+                        ancestorLines = ancestorLines,
                     ),
                 )
-                appendAll(folder.id, depth + 1, visited)
+                val nextAncestors = if (depth == 0) {
+                    emptyList()
+                } else {
+                    ancestorLines + !isLast
+                }
+                appendAll(folder.id, depth + 1, visited, nextAncestors)
             }
         }
-        appendAll(null, 0, HashSet())
+        appendAll(null, 0, HashSet(), emptyList())
 
-        // Build sidebar tree respecting expand/collapse state
+        // Build sidebar tree respecting expand/collapse state with guide-line topology
         val sidebarTreeNodes = ArrayList<FolderTreeNode>(folders.size)
-        fun appendVisible(parentId: String?, depth: Int, visited: MutableSet<String>) {
+        fun appendVisible(
+            parentId: String?,
+            depth: Int,
+            visited: MutableSet<String>,
+            ancestorLines: List<Boolean>,
+        ) {
             val children = childrenByParent[parentId].orEmpty()
-            for (folder in children) {
-                if (!visited.add(folder.id)) continue
+            children.forEachIndexed { index, folder ->
+                if (!visited.add(folder.id)) return@forEachIndexed
                 val grandChildren = childrenByParent[folder.id].orEmpty()
                 val isExpanded = folder.id in filter.expandedFolderIds
+                val isLast = index == children.lastIndex
                 sidebarTreeNodes.add(
                     FolderTreeNode(
                         folder = folder,
@@ -222,23 +256,32 @@ class HomeViewModel(
                         isExpanded = isExpanded,
                         totalNotebookCount = recursiveCountCache[folder.id] ?: folder.notebookCount,
                         directSubfolderCount = grandChildren.size,
+                        isLastSibling = isLast,
+                        ancestorLines = ancestorLines,
                     ),
                 )
                 if (grandChildren.isNotEmpty() && isExpanded) {
-                    appendVisible(folder.id, depth + 1, visited)
+                    val nextAncestors = if (depth == 0) {
+                        emptyList()
+                    } else {
+                        ancestorLines + !isLast
+                    }
+                    appendVisible(folder.id, depth + 1, visited, nextAncestors)
                 }
             }
         }
-        appendVisible(null, 0, HashSet())
+        appendVisible(null, 0, HashSet(), emptyList())
 
         val query = filter.searchQuery.trim()
 
-        // Current folder's direct subfolders & breadcrumb trail
+        val rootFolders = childrenByParent[null].orEmpty()
+
+        // Current folder's direct subfolders (or root folders when viewing AllFolders) & breadcrumb trail
         val currentFolderId = (validDestination as? HomeNavDestination.FolderView)?.folderId
-        val rawSubfolders = if (currentFolderId != null) {
-            childrenByParent[currentFolderId].orEmpty()
-        } else {
-            emptyList()
+        val rawSubfolders = when (validDestination) {
+            HomeNavDestination.AllFolders -> rootFolders
+            is HomeNavDestination.FolderView -> childrenByParent[validDestination.folderId].orEmpty()
+            else -> emptyList()
         }
         val filteredSubfolders = if (query.isEmpty()) {
             rawSubfolders
@@ -266,10 +309,12 @@ class HomeViewModel(
         val trashedNotebooks = allNotebooks.filter { it.isTrashed }
         latestTrashedIds = trashedNotebooks.map { it.id }
         val favoriteNotebooks = activeNotebooks.filter { it.isFavorite }
+        val uncategorizedNotebooks = activeNotebooks.filter { it.folderId == null }
 
         val destinationNotebooks = when (validDestination) {
             HomeNavDestination.AllNotebooks -> activeNotebooks
             HomeNavDestination.Favorites -> favoriteNotebooks
+            HomeNavDestination.AllFolders -> uncategorizedNotebooks
             is HomeNavDestination.FolderView -> activeNotebooks.filter { it.folderId == validDestination.folderId }
             HomeNavDestination.Trash -> trashedNotebooks
             HomeNavDestination.BookmarkedPages,
@@ -308,6 +353,7 @@ class HomeViewModel(
             isSidebarOpen = filter.isSidebarOpen,
             searchQuery = filter.searchQuery,
             sortOrder = filter.sortOrder,
+            viewMode = filter.viewMode,
             folders = folders,
             sidebarFolderNodes = sidebarTreeNodes,
             allFolderTreeNodes = allTreeNodes,
@@ -323,6 +369,8 @@ class HomeViewModel(
             favoriteCount = favoriteNotebooks.size,
             bookmarkedPageCount = allBookmarkedPages.size,
             trashedCount = trashedNotebooks.size,
+            rootFolderCount = rootFolders.size,
+            uncategorizedCount = uncategorizedNotebooks.size,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -368,6 +416,15 @@ class HomeViewModel(
 
     fun setSortOrder(order: NotebookSortOrder) {
         controls.value = controls.value.copy(sortOrder = order)
+    }
+
+    fun toggleViewMode() {
+        val current = controls.value
+        val next = when (current.viewMode) {
+            NotebookViewMode.GRID -> NotebookViewMode.LIST
+            NotebookViewMode.LIST -> NotebookViewMode.GRID
+        }
+        controls.value = current.copy(viewMode = next)
     }
 
     /**
@@ -453,7 +510,12 @@ class HomeViewModel(
         }
     }
 
-    fun createFolder(name: String, color: Int, parentId: String? = null) {
+    fun createFolder(
+        name: String,
+        color: Int,
+        parentId: String? = null,
+        navigateToFolder: Boolean = true,
+    ) {
         viewModelScope.launch {
             val folder = repository.createFolder(name = name, color = color, parentId = parentId)
             val current = controls.value
@@ -464,7 +526,11 @@ class HomeViewModel(
                 current.expandedFolderIds
             }
             controls.value = current.copy(
-                destination = HomeNavDestination.FolderView(folder.id),
+                destination = if (navigateToFolder) {
+                    HomeNavDestination.FolderView(folder.id)
+                } else {
+                    current.destination
+                },
                 expandedFolderIds = nextExpanded,
             )
         }
@@ -493,6 +559,36 @@ class HomeViewModel(
                 expandedFolderIds = current.expandedFolderIds - folderId,
             )
             repository.deleteFolder(folderId)
+        }
+    }
+
+    fun deleteFolders(folderIds: Set<String>) {
+        if (folderIds.isEmpty()) return
+        viewModelScope.launch {
+            val current = controls.value
+            val nextDest = if (current.destination is HomeNavDestination.FolderView &&
+                current.destination.folderId in folderIds
+            ) {
+                HomeNavDestination.AllFolders
+            } else {
+                current.destination
+            }
+            controls.value = current.copy(
+                destination = nextDest,
+                expandedFolderIds = current.expandedFolderIds - folderIds,
+            )
+            // Delete deepest folders first so child reparenting stays clean
+            val foldersById = uiState.value.foldersById
+            val depthOrdered = uiState.value.allFolderTreeNodes
+                .filter { it.folder.id in folderIds }
+                .sortedByDescending { it.depth }
+                .map { it.folder.id }
+            val remaining = folderIds - depthOrdered.toSet()
+            for (id in depthOrdered + remaining) {
+                if (id in foldersById) {
+                    repository.deleteFolder(id)
+                }
+            }
         }
     }
 

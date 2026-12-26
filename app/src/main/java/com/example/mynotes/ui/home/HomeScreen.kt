@@ -5,11 +5,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,12 +30,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -50,13 +52,18 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Interests
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Interests
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Check
@@ -65,11 +72,14 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
@@ -82,8 +92,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,7 +108,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -112,15 +122,22 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mynotes.BuildConfig
 import com.example.mynotes.data.local.BackupManifest
@@ -132,18 +149,19 @@ import com.example.mynotes.engine.elements.BuiltinElementPresets
 import com.example.mynotes.ui.components.PageTemplatePickerDialog
 import com.example.mynotes.ui.components.PageTemplatePreviewStrip
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 
-private val FavoriteGoldColor = Color(0xFFFFD54F)
+private val FavoriteGoldColor = Color(0xFFE5A000)
 
 /**
- * GoodNotes / Samsung Notes-style tablet notebook shelf home screen featuring a collapsible
- * 220.dp Material 3 left navigation sidebar, top search & sort bar, folder categorization,
- * bookmarked pages view, and soft-delete trash management.
+ * Samsung Notes (One UI Tablet)-inspired notebook shelf home screen featuring a collapsible
+ * 248.dp neutral left navigation sidebar, open top header with search/sort/view toggle,
+ * paper thumbnail grid & list modes, bottom-right compose FAB, folder tree, bookmarks, and trash.
  */
 @Composable
 fun HomeScreen(
@@ -169,6 +187,7 @@ fun HomeScreen(
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var showManageFoldersScreen by remember { mutableStateOf(false) }
     var createSubfolderParent by remember { mutableStateOf<Folder?>(null) }
     var editFolderTarget by remember { mutableStateOf<Folder?>(null) }
     var deleteFolderTarget by remember { mutableStateOf<Folder?>(null) }
@@ -245,26 +264,56 @@ fun HomeScreen(
         }
     }
 
+    if (showManageFoldersScreen) {
+        ManageFoldersScreen(
+            uiState = uiState,
+            onBack = { showManageFoldersScreen = false },
+            onCreateFolder = { name, color, parentId ->
+                viewModel.createFolder(
+                    name = name,
+                    color = color,
+                    parentId = parentId,
+                    navigateToFolder = false,
+                )
+            },
+            onUpdateFolder = { folderId, newName, newColor ->
+                viewModel.renameFolder(folderId, newName, newColor)
+            },
+            onDeleteFolder = { folderId ->
+                viewModel.deleteFolder(folderId)
+            },
+            onDeleteFolders = { folderIds ->
+                viewModel.deleteFolders(folderIds)
+            },
+            modifier = modifier,
+        )
+        return
+    }
+
     Row(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        // Collapsible Left Navigation Sidebar (220.dp fixed width on tablet screens)
-        AnimatedVisibility(
-            visible = uiState.isSidebarOpen,
-            enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
-            exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(),
-        ) {
-            Row(modifier = Modifier.fillMaxHeight()) {
+        // Switch between floating rounded navigation card (expanded) and slim icon rail (collapsed)
+        AnimatedContent(
+            targetState = uiState.isSidebarOpen,
+            transitionSpec = {
+                fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+            },
+            label = "home_sidebar_mode",
+        ) { isExpanded ->
+            if (isExpanded) {
                 HomeNavigationSidebar(
                     uiState = uiState,
+                    onToggleSidebar = viewModel::toggleSidebar,
                     onSelectDestination = viewModel::selectDestination,
                     onToggleFolderExpanded = viewModel::toggleFolderExpanded,
                     onCreateFolderClick = {
                         createSubfolderParent = null
                         showCreateFolderDialog = true
                     },
+                    onOpenManageFolders = { showManageFoldersScreen = true },
                     onCreateSubfolder = { parent ->
                         createSubfolderParent = parent
                         showCreateFolderDialog = true
@@ -277,9 +326,16 @@ fun HomeScreen(
                         null
                     },
                 )
-                VerticalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+            } else {
+                HomeCollapsedNavRail(
+                    uiState = uiState,
+                    onExpandSidebar = viewModel::toggleSidebar,
+                    onSelectDestination = viewModel::selectDestination,
+                    onOpenBackupRestore = if (onExportBackup != null && onRestoreBackup != null) {
+                        { showBackupDialog = true }
+                    } else {
+                        null
+                    },
                 )
             }
         }
@@ -296,20 +352,39 @@ fun HomeScreen(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            floatingActionButton = {
+                if (showNewNotebookAction) {
+                    FloatingActionButton(
+                        onClick = { showCreateNotebookDialog = true },
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 4.dp,
+                            pressedElevation = 6.dp,
+                        ),
+                        modifier = Modifier
+                            .padding(end = 10.dp, bottom = 10.dp)
+                            .size(58.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EditNote,
+                            contentDescription = "新增筆記本",
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+            },
             topBar = {
                 HomeTopSearchSortBar(
                     uiState = uiState,
-                    showNewNotebookAction = showNewNotebookAction,
-                    onToggleSidebar = viewModel::toggleSidebar,
                     onSelectDestination = viewModel::selectDestination,
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onSelectSortOrder = viewModel::setSortOrder,
-                    onCreateNotebookClick = { showCreateNotebookDialog = true },
+                    onToggleViewMode = viewModel::toggleViewMode,
                     onCreateSubfolderClick = {
-                        uiState.activeFolder?.let { parent ->
-                            createSubfolderParent = parent
-                            showCreateFolderDialog = true
-                        }
+                        createSubfolderParent = uiState.activeFolder
+                        showCreateFolderDialog = true
                     },
                     onImportElementClick = {
                         elementPhotoPickerLauncher.launch(
@@ -389,8 +464,9 @@ fun HomeScreen(
 
                 else -> {
                     val isTrashView = uiState.selectedDestination is HomeNavDestination.Trash
+                    val isAllFolders = uiState.selectedDestination is HomeNavDestination.AllFolders
                     val isFolderView = uiState.selectedDestination is HomeNavDestination.FolderView
-                    val hasSubfolders = isFolderView && uiState.currentSubfolders.isNotEmpty()
+                    val hasSubfolders = (isFolderView || isAllFolders) && uiState.currentSubfolders.isNotEmpty()
                     if (uiState.displayedNotebooks.isEmpty() && !hasSubfolders) {
                         HomeShelfEmptyState(
                             destination = uiState.selectedDestination,
@@ -398,48 +474,52 @@ fun HomeScreen(
                             searchQuery = uiState.searchQuery,
                             onClearSearch = { viewModel.updateSearchQuery("") },
                             onCreateClick = { showCreateNotebookDialog = true },
-                            onCreateSubfolderClick = uiState.activeFolder?.let { parent ->
-                                {
-                                    createSubfolderParent = parent
-                                    showCreateFolderDialog = true
+                            onCreateSubfolderClick = when {
+                                isAllFolders -> {
+                                    {
+                                        createSubfolderParent = null
+                                        showCreateFolderDialog = true
+                                    }
                                 }
+                                isFolderView -> uiState.activeFolder?.let { parent ->
+                                    {
+                                        createSubfolderParent = parent
+                                        showCreateFolderDialog = true
+                                    }
+                                }
+                                else -> null
                             },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding),
                         )
-                    } else {
+                    } else if (uiState.viewMode == NotebookViewMode.LIST) {
                         val foldersById = uiState.foldersById
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 200.dp),
+                        LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding),
                             contentPadding = PaddingValues(
-                                start = 20.dp,
-                                end = 20.dp,
-                                top = 12.dp,
-                                bottom = 24.dp,
+                                start = 24.dp,
+                                end = 24.dp,
+                                top = 8.dp,
+                                bottom = 104.dp,
                             ),
-                            horizontalArrangement = Arrangement.spacedBy(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            // Subfolders section inside a FolderView
                             if (hasSubfolders) {
-                                item(
-                                    key = "subfolders_header",
-                                    span = { GridItemSpan(maxLineSpan) },
-                                ) {
+                                item(key = "list_subfolders_header") {
                                     Text(
-                                        text = "子資料夾 (${uiState.currentSubfolders.size})",
+                                        text = "資料夾 (${uiState.currentSubfolders.size})",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                                     )
                                 }
                                 items(
                                     items = uiState.currentSubfolders,
-                                    key = { "subfolder_${it.folder.id}" },
+                                    key = { "list_subfolder_${it.folder.id}" },
                                 ) { subfolderNode ->
                                     SubfolderGridCard(
                                         node = subfolderNode,
@@ -457,23 +537,122 @@ fun HomeScreen(
                                     )
                                 }
                                 if (uiState.displayedNotebooks.isNotEmpty()) {
+                                    item(key = "list_notebooks_header") {
+                                        Text(
+                                            text = if (isAllFolders) {
+                                                "未分類筆記 (${uiState.displayedNotebooks.size})"
+                                            } else {
+                                                "筆記 (${uiState.displayedNotebooks.size})"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            items(items = uiState.displayedNotebooks, key = { "list_${it.id}" }) { notebook ->
+                                val folder = if (!isFolderView && !isAllFolders) {
+                                    notebook.folderId?.let { foldersById[it] }
+                                } else {
+                                    null
+                                }
+                                val thumbnailRevision = uiState.thumbnailRevisions[notebook.id] ?: 0L
+                                NotebookListRow(
+                                    notebook = notebook,
+                                    folder = folder,
+                                    thumbnailRevision = thumbnailRevision,
+                                    getCachedThumbnail = viewModel::getCachedThumbnail,
+                                    loadThumbnail = viewModel::loadThumbnail,
+                                    isTrashView = isTrashView,
+                                    onOpen = {
+                                        if (isTrashView) {
+                                            trashedActionTarget = notebook
+                                        } else {
+                                            onOpenNotebook(notebook.id, 0)
+                                        }
+                                    },
+                                    onToggleFavorite = { viewModel.toggleFavorite(notebook) },
+                                    onMoveToFolderRequest = { moveFolderTarget = notebook },
+                                    onRenameRequest = { renameTarget = notebook },
+                                    onMoveToTrashRequest = { viewModel.moveNotebookToTrash(notebook.id) },
+                                    onRestoreRequest = { viewModel.restoreNotebookFromTrash(notebook.id) },
+                                    onPermanentDeleteRequest = { permanentDeleteTarget = notebook },
+                                )
+                            }
+                        }
+                    } else {
+                        val foldersById = uiState.foldersById
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 180.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                            contentPadding = PaddingValues(
+                                start = 24.dp,
+                                end = 24.dp,
+                                top = 8.dp,
+                                bottom = 104.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            // Compact Samsung Notes-style folder tiles strip for AllFolders & FolderView
+                            if (hasSubfolders) {
+                                item(
+                                    key = "subfolders_strip",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        contentPadding = PaddingValues(vertical = 2.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        items(
+                                            items = uiState.currentSubfolders,
+                                            key = { "folder_tile_${it.folder.id}" },
+                                        ) { subfolderNode ->
+                                            FolderTileCard(
+                                                node = subfolderNode,
+                                                onOpen = {
+                                                    viewModel.selectDestination(
+                                                        HomeNavDestination.FolderView(subfolderNode.folder.id),
+                                                    )
+                                                },
+                                                onCreateSubfolder = {
+                                                    createSubfolderParent = subfolderNode.folder
+                                                    showCreateFolderDialog = true
+                                                },
+                                                onEdit = { editFolderTarget = subfolderNode.folder },
+                                                onDelete = { deleteFolderTarget = subfolderNode.folder },
+                                            )
+                                        }
+                                    }
+                                }
+                                if (uiState.displayedNotebooks.isNotEmpty() && isAllFolders) {
                                     item(
                                         key = "notebooks_header",
                                         span = { GridItemSpan(maxLineSpan) },
                                     ) {
                                         Text(
-                                            text = "筆記本 (${uiState.displayedNotebooks.size})",
+                                            text = "未分類筆記 (${uiState.displayedNotebooks.size})",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(top = 6.dp),
+                                            modifier = Modifier.padding(top = 2.dp),
                                         )
                                     }
                                 }
                             }
 
                             items(items = uiState.displayedNotebooks, key = { it.id }) { notebook ->
-                                val folder = notebook.folderId?.let { foldersById[it] }
+                                val folder = if (!isFolderView && !isAllFolders) {
+                                    notebook.folderId?.let { foldersById[it] }
+                                } else {
+                                    null
+                                }
                                 val thumbnailRevision = uiState.thumbnailRevisions[notebook.id] ?: 0L
                                 NotebookGridCard(
                                     notebook = notebook,
@@ -823,102 +1002,121 @@ private fun BackupRestoreDialog(
 @Composable
 private fun HomeNavigationSidebar(
     uiState: HomeUiState,
+    onToggleSidebar: () -> Unit,
     onSelectDestination: (HomeNavDestination) -> Unit,
     onToggleFolderExpanded: (String) -> Unit,
     onCreateFolderClick: () -> Unit,
+    onOpenManageFolders: () -> Unit,
     onCreateSubfolder: (Folder) -> Unit,
     onEditFolder: (Folder) -> Unit,
     onDeleteFolder: (Folder) -> Unit,
     onOpenBackupRestore: (() -> Unit)? = null,
 ) {
+    // Floating rounded 4-corner card inset from status bar, left edge, and bottom bar
     Surface(
         modifier = Modifier
-            .width(220.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(start = 14.dp, top = 8.dp, end = 4.dp, bottom = 14.dp)
+            .width(248.dp)
             .fillMaxHeight(),
+        shape = RoundedCornerShape(26.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shadowElevation = 2.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 14.dp),
         ) {
-            // App Brand Header
+            // Card Header: Collapse Menu icon + MyNotes Brand
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                IconButton(
+                    onClick = onToggleSidebar,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Menu,
+                        contentDescription = "收合側邊欄",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(34.dp),
+                    shape = RoundedCornerShape(9.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(26.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.Book,
+                            imageVector = Icons.Rounded.Description,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(19.dp),
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
-                Column {
-                    Text(
-                        text = "MyNotes",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "離線手寫筆記",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = "MyNotes",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Scrollable Primary Filters + Folders Section
+            // Scrollable Primary Filters + Folders Section (Samsung Notes drawer order)
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                // 1. Primary Filters
+                // 1. Primary Destinations
                 item(key = "nav_all") {
+                    val isSelected = uiState.selectedDestination is HomeNavDestination.AllNotebooks
                     SidebarNavItem(
                         label = "所有筆記",
-                        icon = Icons.Rounded.Book,
+                        icon = if (isSelected) Icons.Rounded.Description else Icons.Outlined.Description,
                         badgeCount = uiState.allActiveCount,
-                        selected = uiState.selectedDestination is HomeNavDestination.AllNotebooks,
+                        selected = isSelected,
                         onClick = { onSelectDestination(HomeNavDestination.AllNotebooks) },
                     )
                 }
                 item(key = "nav_favorites") {
+                    val isSelected = uiState.selectedDestination is HomeNavDestination.Favorites
                     SidebarNavItem(
                         label = "已加星號",
-                        icon = Icons.Rounded.Star,
-                        iconTint = if (uiState.selectedDestination is HomeNavDestination.Favorites) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
+                        icon = if (isSelected) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                        iconTint = if (isSelected) {
+                            FavoriteGoldColor
                         } else {
                             Color(0xFFD99A00)
                         },
                         badgeCount = uiState.favoriteCount,
-                        selected = uiState.selectedDestination is HomeNavDestination.Favorites,
+                        selected = isSelected,
                         onClick = { onSelectDestination(HomeNavDestination.Favorites) },
                     )
                 }
                 item(key = "nav_bookmarks") {
+                    val isSelected = uiState.selectedDestination is HomeNavDestination.BookmarkedPages
                     SidebarNavItem(
                         label = "書籤頁面",
-                        icon = Icons.Rounded.Bookmark,
+                        icon = if (isSelected) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
                         badgeCount = uiState.bookmarkedPageCount,
-                        selected = uiState.selectedDestination is HomeNavDestination.BookmarkedPages,
+                        selected = isSelected,
                         onClick = { onSelectDestination(HomeNavDestination.BookmarkedPages) },
                     )
                 }
@@ -931,39 +1129,93 @@ private fun HomeNavigationSidebar(
                         onClick = { onSelectDestination(HomeNavDestination.ElementsLibrary) },
                     )
                 }
-
-                item(key = "divider_folders") {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                item(key = "nav_trash") {
+                    val isSelected = uiState.selectedDestination is HomeNavDestination.Trash
+                    SidebarNavItem(
+                        label = "最近刪除",
+                        icon = if (isSelected) Icons.Rounded.DeleteOutline else Icons.Outlined.DeleteOutline,
+                        iconTint = if (isSelected) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        badgeCount = uiState.trashedCount,
+                        selected = isSelected,
+                        onClick = { onSelectDestination(HomeNavDestination.Trash) },
                     )
                 }
 
-                // 2. Folders / Categories Header
+                item(key = "divider_folders") {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                    )
+                }
+
+                // 2. Clickable "資料夾" (All Folders) nav row matching Samsung Notes
                 item(key = "folders_header") {
-                    Row(
+                    val isSelected = uiState.selectedDestination is HomeNavDestination.AllFolders
+                    Surface(
+                        onClick = { onSelectDestination(HomeNavDestination.AllFolders) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            Color.Transparent
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(bottom = 2.dp),
                     ) {
-                        Text(
-                            text = "資料夾分類",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        IconButton(
-                            onClick = onCreateFolderClick,
-                            modifier = Modifier.size(28.dp),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "新增資料夾",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
+                                imageVector = if (isSelected) Icons.Rounded.Folder else Icons.Outlined.Folder,
+                                contentDescription = null,
+                                tint = if (isSelected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp),
                             )
+                            Text(
+                                text = "資料夾",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (uiState.allFoldersItemCount > 0) {
+                                Text(
+                                    text = uiState.allFoldersItemCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = onCreateFolderClick,
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "新增資料夾",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -985,30 +1237,26 @@ private fun HomeNavigationSidebar(
                     )
                 }
 
-                item(key = "add_folder_btn") {
+                item(key = "manage_folders_btn") {
                     Surface(
-                        onClick = onCreateFolderClick,
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color.Transparent,
+                        onClick = onOpenManageFolders,
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp),
+                            .padding(horizontal = 24.dp, vertical = 8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CreateNewFolder,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
                             Text(
-                                text = "+ 新增資料夾",
+                                text = "管理資料夾",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1017,7 +1265,11 @@ private fun HomeNavigationSidebar(
                 }
             }
 
-            // 3. Bottom Utilities (Backup & Restore + Version Info + Trash)
+            // 3. Bottom Utility Footer (Backup & Restore + subtle Version)
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+            )
             if (onOpenBackupRestore != null) {
                 SidebarNavItem(
                     label = "備份與還原",
@@ -1030,41 +1282,25 @@ private fun HomeNavigationSidebar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "版本",
+                    text = "離線手寫筆記",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     maxLines = 1,
                 )
                 Text(
                     text = "v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-            )
-            SidebarNavItem(
-                label = "最近刪除",
-                icon = Icons.Rounded.DeleteOutline,
-                iconTint = if (uiState.selectedDestination is HomeNavDestination.Trash) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                badgeCount = uiState.trashedCount,
-                selected = uiState.selectedDestination is HomeNavDestination.Trash,
-                onClick = { onSelectDestination(HomeNavDestination.Trash) },
-            )
         }
     }
 }
@@ -1095,20 +1331,22 @@ private fun SidebarNavItem(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(14.dp),
         color = containerColor,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(20.dp),
             )
             Text(
                 text = label,
@@ -1123,11 +1361,8 @@ private fun SidebarNavItem(
                 Text(
                     text = badgeCount.toString(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -1147,6 +1382,17 @@ private fun SidebarFolderItem(
     val folder = node.folder
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val effectiveDepth = node.depth.coerceAtMost(4)
+    val isNested = effectiveDepth > 0
+    val firstGuideX = 35.5.dp
+    val depthStep = 24.dp
+    val pillStartDp = if (isNested) {
+        firstGuideX + depthStep * (effectiveDepth - 1) + 11.dp
+    } else {
+        0.dp
+    }
+
+    val guideColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f)
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.secondaryContainer
     } else {
@@ -1154,29 +1400,106 @@ private fun SidebarFolderItem(
     }
     val textColor = if (selected) {
         MaterialTheme.colorScheme.onSecondaryContainer
+    } else if (isNested) {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
     } else {
         MaterialTheme.colorScheme.onSurface
     }
-    val indentDp = (node.depth.coerceAtMost(4) * 14).dp
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val strokeWidthPx = 1.35.dp.toPx()
+                val stroke = Stroke(width = strokeWidthPx, cap = StrokeCap.Round)
+                val overhangPx = 2.dp.toPx()
+                val centerY = size.height / 2f
+                val cornerRadiusPx = 6.dp.toPx()
+
+                // Continuous vertical guide lines for ancestor levels that still have siblings below
+                node.ancestorLines.forEachIndexed { ancestorIdx, drawLine ->
+                    if (drawLine && ancestorIdx < 4) {
+                        val x = (firstGuideX + depthStep * ancestorIdx).toPx()
+                        drawLine(
+                            color = guideColor,
+                            start = Offset(x, -overhangPx),
+                            end = Offset(x, size.height + overhangPx),
+                            strokeWidth = strokeWidthPx,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+
+                // Curved L-branch connecting immediate parent column to this nested folder pill
+                if (isNested) {
+                    val parentLineX = (firstGuideX + depthStep * (effectiveDepth - 1)).toPx()
+                    val branchEndX = parentLineX + 9.dp.toPx()
+
+                    if (!node.isLastSibling) {
+                        drawLine(
+                            color = guideColor,
+                            start = Offset(parentLineX, -overhangPx),
+                            end = Offset(parentLineX, size.height + overhangPx),
+                            strokeWidth = strokeWidthPx,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+
+                    val elbowPath = Path().apply {
+                        moveTo(parentLineX, -overhangPx)
+                        lineTo(parentLineX, (centerY - cornerRadiusPx).coerceAtLeast(0f))
+                        quadraticTo(
+                            parentLineX,
+                            centerY,
+                            (parentLineX + cornerRadiusPx).coerceAtMost(branchEndX),
+                            centerY,
+                        )
+                        lineTo(branchEndX, centerY)
+                    }
+                    drawPath(
+                        path = elbowPath,
+                        color = guideColor,
+                        style = stroke,
+                    )
+                }
+
+                // Subtle stem emerging below an expanded parent folder icon
+                if (node.hasChildren && node.isExpanded && effectiveDepth < 4) {
+                    val childLineX = (firstGuideX + depthStep * effectiveDepth).toPx()
+                    drawLine(
+                        color = guideColor,
+                        start = Offset(childLineX, size.height - 6.dp.toPx()),
+                        end = Offset(childLineX, size.height + overhangPx),
+                        strokeWidth = strokeWidthPx,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            },
+    ) {
+        // Indent the rounded pill itself so selected child folders visually nest under their parent
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(start = pillStartDp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(containerColor)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = { menuExpanded = true },
                 )
-                .padding(start = 4.dp + indentDp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                .padding(
+                    start = if (isNested) 6.dp else 6.dp,
+                    end = 4.dp,
+                    top = if (isNested) 5.dp else 6.dp,
+                    bottom = if (isNested) 5.dp else 6.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isNested) 4.dp else 2.dp),
         ) {
             if (node.hasChildren) {
                 Box(
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(if (isNested) 16.dp else 18.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onToggleExpand),
                     contentAlignment = Alignment.Center,
@@ -1189,24 +1512,31 @@ private fun SidebarFolderItem(
                         },
                         contentDescription = if (node.isExpanded) "收合子資料夾" else "展開子資料夾",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(if (isNested) 14.dp else 16.dp),
                     )
                 }
-            } else {
-                Spacer(modifier = Modifier.width(6.dp))
+            } else if (!isNested) {
+                // Keep all root folder icons aligned in one crisp vertical column
+                Spacer(modifier = Modifier.width(18.dp))
             }
 
             Icon(
                 imageVector = Icons.Rounded.Folder,
                 contentDescription = null,
-                tint = Color(folder.color),
-                modifier = Modifier.size(18.dp),
+                tint = if (isNested) Color(folder.color).copy(alpha = 0.88f) else Color(folder.color),
+                modifier = Modifier.size(if (isNested) 16.dp else 19.dp),
             )
-            Spacer(modifier = Modifier.width(2.dp))
+            Spacer(modifier = Modifier.width(if (isNested) 3.dp else 5.dp))
             Text(
                 text = folder.name,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = if (isNested) 13.5.sp else 14.5.sp,
+                ),
+                fontWeight = when {
+                    selected -> FontWeight.SemiBold
+                    !isNested && node.isExpanded -> FontWeight.Medium
+                    else -> FontWeight.Normal
+                },
                 color = textColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1276,14 +1606,154 @@ private fun SidebarFolderItem(
 }
 
 @Composable
+private fun HomeCollapsedNavRail(
+    uiState: HomeUiState,
+    onExpandSidebar: () -> Unit,
+    onSelectDestination: (HomeNavDestination) -> Unit,
+    onOpenBackupRestore: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(64.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(top = 24.dp, bottom = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Expand sidebar menu icon aligned vertically with the expanded card's hamburger icon
+        IconButton(
+            onClick = onExpandSidebar,
+            modifier = Modifier.size(40.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Menu,
+                contentDescription = "展開側邊欄",
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Primary navigation icons
+        val isAll = uiState.selectedDestination is HomeNavDestination.AllNotebooks
+        CollapsedRailIconButton(
+            icon = if (isAll) Icons.Rounded.Description else Icons.Outlined.Description,
+            contentDescription = "所有筆記",
+            selected = isAll,
+            onClick = { onSelectDestination(HomeNavDestination.AllNotebooks) },
+        )
+
+        val isFav = uiState.selectedDestination is HomeNavDestination.Favorites
+        CollapsedRailIconButton(
+            icon = if (isFav) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+            contentDescription = "已加星號",
+            selected = isFav,
+            iconTint = if (isFav) FavoriteGoldColor else Color(0xFFD99A00),
+            onClick = { onSelectDestination(HomeNavDestination.Favorites) },
+        )
+
+        val isBookmark = uiState.selectedDestination is HomeNavDestination.BookmarkedPages
+        CollapsedRailIconButton(
+            icon = if (isBookmark) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+            contentDescription = "書籤頁面",
+            selected = isBookmark,
+            onClick = { onSelectDestination(HomeNavDestination.BookmarkedPages) },
+        )
+
+        val isElements = uiState.selectedDestination is HomeNavDestination.ElementsLibrary
+        CollapsedRailIconButton(
+            icon = Icons.Outlined.Interests,
+            contentDescription = "素材庫",
+            selected = isElements,
+            onClick = { onSelectDestination(HomeNavDestination.ElementsLibrary) },
+        )
+
+        val isTrash = uiState.selectedDestination is HomeNavDestination.Trash
+        CollapsedRailIconButton(
+            icon = Icons.Outlined.DeleteOutline,
+            contentDescription = "最近刪除",
+            selected = isTrash,
+            iconTint = if (isTrash) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            onClick = { onSelectDestination(HomeNavDestination.Trash) },
+        )
+
+        HorizontalDivider(
+            modifier = Modifier
+                .width(24.dp)
+                .padding(vertical = 4.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f),
+        )
+
+        // Folder icon navigates straight to All Folders view
+        val isFolder = uiState.selectedDestination is HomeNavDestination.AllFolders ||
+            uiState.selectedDestination is HomeNavDestination.FolderView
+        CollapsedRailIconButton(
+            icon = if (isFolder) Icons.Rounded.Folder else Icons.Outlined.Folder,
+            contentDescription = "資料夾",
+            selected = isFolder,
+            onClick = { onSelectDestination(HomeNavDestination.AllFolders) },
+        )
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        if (onOpenBackupRestore != null) {
+            CollapsedRailIconButton(
+                icon = Icons.Rounded.FolderZip,
+                contentDescription = "備份與還原",
+                selected = false,
+                onClick = onOpenBackupRestore,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CollapsedRailIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    iconTint: Color = if (selected) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    },
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.8f)
+        } else {
+            Color.Transparent
+        },
+        modifier = Modifier.size(42.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun HomeTopSearchSortBar(
     uiState: HomeUiState,
-    showNewNotebookAction: Boolean,
-    onToggleSidebar: () -> Unit,
     onSelectDestination: (HomeNavDestination) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectSortOrder: (NotebookSortOrder) -> Unit,
-    onCreateNotebookClick: () -> Unit,
+    onToggleViewMode: () -> Unit,
     onCreateSubfolderClick: () -> Unit,
     onImportElementClick: () -> Unit,
     onDesignElementClick: () -> Unit,
@@ -1311,154 +1781,157 @@ private fun HomeTopSearchSortBar(
     val sectionTitle = when (uiState.selectedDestination) {
         HomeNavDestination.AllNotebooks -> "所有筆記"
         HomeNavDestination.Favorites -> "已加星號"
-        HomeNavDestination.BookmarkedPages -> "已標記書籤頁面"
+        HomeNavDestination.BookmarkedPages -> "書籤頁面"
         HomeNavDestination.ElementsLibrary -> "素材庫"
+        HomeNavDestination.AllFolders -> "資料夾"
         is HomeNavDestination.FolderView -> uiState.activeFolder?.name ?: "資料夾"
         HomeNavDestination.Trash -> "最近刪除"
     }
 
     val subtitleText = when (uiState.selectedDestination) {
-        HomeNavDestination.BookmarkedPages -> "${uiState.bookmarkedPages.size} 個書籤頁面"
-        HomeNavDestination.ElementsLibrary -> "${uiState.customElements.size} 個自訂 • ${BuiltinElementPresets.all.size} 個系統提供 • ${uiState.elementCollections.size} 個分類"
-        HomeNavDestination.Trash -> "${uiState.displayedNotebooks.size} 本已刪除筆記本"
+        HomeNavDestination.BookmarkedPages -> "${uiState.bookmarkedPages.size} 個頁面"
+        HomeNavDestination.ElementsLibrary -> "${uiState.customElements.size} 個自訂 • ${BuiltinElementPresets.all.size} 個內建 • ${uiState.elementCollections.size} 個分類"
+        HomeNavDestination.AllFolders -> {
+            val fCount = uiState.currentSubfolders.size
+            val nCount = uiState.displayedNotebooks.size
+            if (fCount == 0 && nCount == 0) {
+                "尚無資料夾"
+            } else {
+                "$fCount 個資料夾 • $nCount 本筆記"
+            }
+        }
+        HomeNavDestination.Trash -> "${uiState.displayedNotebooks.size} 本筆記本"
         else -> {
             if (uiState.displayedNotebooks.isEmpty() && uiState.searchQuery.isBlank()) {
-                "100% 離線手寫筆記"
+                "尚無筆記"
             } else {
-                "${uiState.displayedNotebooks.size} 本筆記本 • 100% 離線"
+                "${uiState.displayedNotebooks.size} 本筆記"
             }
         }
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.background,
-        modifier = Modifier.fillMaxWidth(),
+    val isNotebookShelf = uiState.selectedDestination !is HomeNavDestination.ElementsLibrary &&
+        uiState.selectedDestination !is HomeNavDestination.BookmarkedPages
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
     ) {
-        Column(modifier = Modifier.statusBarsPadding()) {
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (uiState.isSidebarOpen) 24.dp else 12.dp,
+                    end = 20.dp,
+                    top = 14.dp,
+                    bottom = 14.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Bold One UI Section Title & subtle count
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = sectionTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // Borderless One UI Search Capsule
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .widthIn(min = 160.dp, max = 230.dp)
+                    .height(40.dp),
             ) {
-                // Top-left Sidebar Collapse/Expand Menu Button
-                IconButton(onClick = onToggleSidebar) {
-                    Icon(
-                        imageVector = Icons.Rounded.Menu,
-                        contentDescription = if (uiState.isSidebarOpen) "收合側邊欄" else "展開側邊欄",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-
-                // Current Section Title & Subtitle
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = sectionTitle,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = subtitleText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // Compact Search Bar ("搜尋筆記本...")
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    ),
+                Row(
                     modifier = Modifier
-                        .widthIn(min = 160.dp, max = 230.dp)
-                        .height(40.dp),
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (uiState.searchQuery.isEmpty()) {
-                                Text(
-                                    text = when (uiState.selectedDestination) {
-                                        is HomeNavDestination.BookmarkedPages -> "搜尋書籤頁面..."
-                                        is HomeNavDestination.ElementsLibrary -> "搜尋素材..."
-                                        else -> "搜尋筆記本..."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            BasicTextField(
-                                state = searchFieldState,
-                                lineLimits = TextFieldLineLimits.SingleLine,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.fillMaxWidth(),
+                        if (uiState.searchQuery.isEmpty()) {
+                            Text(
+                                text = when (uiState.selectedDestination) {
+                                    is HomeNavDestination.BookmarkedPages -> "搜尋書籤..."
+                                    is HomeNavDestination.ElementsLibrary -> "搜尋素材..."
+                                    else -> "搜尋筆記..."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (uiState.searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onSearchQueryChange("") },
-                                modifier = Modifier.size(24.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "清除搜尋",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
+                        BasicTextField(
+                            state = searchFieldState,
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (uiState.searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier.size(22.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "清除搜尋",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                 }
+            }
 
-                // Sort Order Toggle (Last Modified / Name) - hidden in Elements Library
-                if (uiState.selectedDestination !is HomeNavDestination.ElementsLibrary) {
+            // Sort Pill Button (hidden in Elements Library)
+            if (uiState.selectedDestination !is HomeNavDestination.ElementsLibrary) {
                 Box {
                     Surface(
                         onClick = { sortMenuExpanded = true },
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                        ),
                         modifier = Modifier.height(40.dp),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Sort,
                                 contentDescription = "排序方式",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
@@ -1501,177 +1974,342 @@ private fun HomeTopSearchSortBar(
                         }
                     }
                 }
-                }
+            }
 
-                // "+ 子資料夾" compact action when viewing inside a folder
-                if (uiState.selectedDestination is HomeNavDestination.FolderView) {
-                    OutlinedButton(
-                        onClick = onCreateSubfolderClick,
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.height(40.dp),
-                    ) {
+            // Grid / List View Mode Toggle (iconic Samsung Notes header control)
+            if (isNotebookShelf) {
+                Surface(
+                    onClick = onToggleViewMode,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.CreateNewFolder,
-                            contentDescription = "新增子資料夾",
-                            modifier = Modifier.size(17.dp),
+                            imageVector = if (uiState.viewMode == NotebookViewMode.GRID) {
+                                Icons.AutoMirrored.Rounded.ViewList
+                            } else {
+                                Icons.Rounded.GridView
+                            },
+                            contentDescription = if (uiState.viewMode == NotebookViewMode.GRID) {
+                                "切換清單檢視"
+                            } else {
+                                "切換格狀檢視"
+                            },
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "子資料夾",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                        )
-                    }
-                }
-
-                // "設計素材" + "匯入圖片" Buttons when viewing Elements Library
-                if (uiState.selectedDestination is HomeNavDestination.ElementsLibrary) {
-                    OutlinedButton(
-                        onClick = onDesignElementClick,
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                        modifier = Modifier.height(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Draw,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "設計素材",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                        )
-                    }
-                    Button(
-                        onClick = onImportElementClick,
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "匯入圖片",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                        )
-                    }
-                }
-
-                // Primary "+ 新增筆記本" Button aligned at top-right with search & sort controls
-                if (showNewNotebookAction) {
-                    Button(
-                        onClick = onCreateNotebookClick,
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "新增筆記本",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                        )
-                    }
-                }
-
-                // Empty Trash Action (only visible in Trash view when non-empty)
-                if (uiState.selectedDestination is HomeNavDestination.Trash && uiState.trashedCount > 0) {
-                    OutlinedButton(
-                        onClick = onRequestEmptyTrash,
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                        modifier = Modifier.height(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteForever,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("清空垃圾桶", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
 
-            // Clickable Breadcrumb Trail when inside a nested subfolder (e.g. 微積分 > 多變量)
-            if (uiState.folderBreadcrumbs.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = 24.dp, end = 16.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+            // "+ 新增資料夾" / "+ 子資料夾" compact action when viewing AllFolders or inside a folder
+            if (uiState.selectedDestination is HomeNavDestination.AllFolders ||
+                uiState.selectedDestination is HomeNavDestination.FolderView
+            ) {
+                val isAllFoldersDest = uiState.selectedDestination is HomeNavDestination.AllFolders
+                Surface(
+                    onClick = onCreateSubfolderClick,
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.height(40.dp),
                 ) {
-                    uiState.folderBreadcrumbs.forEachIndexed { index, crumb ->
-                        val isLast = index == uiState.folderBreadcrumbs.lastIndex
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .then(
-                                    if (!isLast) {
-                                        Modifier.clickable {
-                                            onSelectDestination(HomeNavDestination.FolderView(crumb.id))
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CreateNewFolder,
+                            contentDescription = if (isAllFoldersDest) "新增資料夾" else "新增子資料夾",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = if (isAllFoldersDest) "新增資料夾" else "子資料夾",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // "設計素材" + "匯入圖片" Buttons when viewing Elements Library
+            if (uiState.selectedDestination is HomeNavDestination.ElementsLibrary) {
+                OutlinedButton(
+                    onClick = onDesignElementClick,
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.height(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Draw,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "設計素材",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                }
+                Button(
+                    onClick = onImportElementClick,
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier.height(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddPhotoAlternate,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "匯入圖片",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Empty Trash Action (only visible in Trash view when non-empty)
+            if (uiState.selectedDestination is HomeNavDestination.Trash && uiState.trashedCount > 0) {
+                OutlinedButton(
+                    onClick = onRequestEmptyTrash,
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    modifier = Modifier.height(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteForever,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("清空垃圾桶", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
+        // Clickable Breadcrumb Trail when inside a nested subfolder (e.g. 微積分 > 多變量)
+        if (uiState.folderBreadcrumbs.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 24.dp, end = 16.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                uiState.folderBreadcrumbs.forEachIndexed { index, crumb ->
+                    val isLast = index == uiState.folderBreadcrumbs.lastIndex
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (!isLast) {
+                                    Modifier.clickable {
+                                        onSelectDestination(HomeNavDestination.FolderView(crumb.id))
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = Color(crumb.color),
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = crumb.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isLast) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!isLast) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderTileCard(
+    node: FolderTreeNode,
+    onOpen: () -> Unit,
+    onCreateSubfolder: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val folder = node.folder
+    val accent = Color(folder.color)
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    // Samsung Notes-style compact layered folder tile
+    Box(
+        modifier = Modifier
+            .width(120.dp)
+            .height(106.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClick = { menuExpanded = true },
+            ),
+    ) {
+        // Back colored folder body
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    color = accent.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(16.dp),
+                ),
+        )
+
+        // Subtle inner white paper peek
+        Box(
+            modifier = Modifier
+                .padding(start = 10.dp, end = 10.dp, top = 12.dp)
+                .fillMaxSize()
+                .background(
+                    color = Color.White.copy(alpha = 0.88f),
+                    shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
+                ),
+        )
+
+        // Front rounded folder flap (angled top-right cutout visual feel via clean stepped top bar)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(82.dp),
+        ) {
+            // Left tab shoulder
+            Box(
+                modifier = Modifier
+                    .width(58.dp)
+                    .height(10.dp)
+                    .background(
+                        color = accent.copy(alpha = 0.24f),
+                        shape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp),
+                    ),
+            )
+            // Main frosted light pocket body
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                shape = RoundedCornerShape(
+                    topStart = 0.dp,
+                    topEnd = 14.dp,
+                    bottomStart = 16.dp,
+                    bottomEnd = 16.dp,
+                ),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = accent.copy(alpha = 0.22f),
+                ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 9.dp),
+                ) {
+                    Text(
+                        text = node.totalNotebookCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.TopStart),
+                    )
+                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(22.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Folder,
-                                contentDescription = null,
-                                tint = Color(crumb.color),
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = crumb.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isLast) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (!isLast) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "資料夾選項",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(15.dp),
                             )
                         }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("新增子資料夾") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onCreateSubfolder()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("編輯資料夾") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEdit()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("刪除資料夾", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                },
+                            )
+                        }
                     }
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(end = 6.dp),
+                    )
                 }
             }
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-            )
         }
     }
 }
@@ -1687,26 +2325,27 @@ private fun SubfolderGridCard(
     val folder = node.folder
     var menuExpanded by remember { mutableStateOf(false) }
 
-    ElevatedCard(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .combinedClickable(
                 onClick = onOpen,
                 onLongClick = { menuExpanded = true },
             ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
                 .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = Color(folder.color).copy(alpha = 0.14f),
                 modifier = Modifier.size(40.dp),
             ) {
@@ -1728,6 +2367,7 @@ private fun SubfolderGridCard(
                     text = folder.name,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1830,32 +2470,38 @@ private fun NotebookGridCard(
         value = loadThumbnail(notebook.id)
     }
 
-    ElevatedCard(
+    // Samsung Notes style: rounded white thumbnail sheet with title & metadata cleanly underneath
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(0.78f)
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
                 onClick = onOpen,
                 onLongClick = { menuExpanded = true },
             ),
-        shape = RoundedCornerShape(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // First-Page Content Preview Area (Page 1 template + ink strokes + LaTeX MathBlocks)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.65f)
-                    .background(Color(0xFFF6F7F9)),
-            ) {
+        // White paper preview sheet
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.76f),
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            shadowElevation = 1.dp,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+            ),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    // Subtle colored binding accent strip preserving notebook color identity
+                    // Slim colored binding strip preserving notebook color identity
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .width(6.dp)
-                            .background(if (isTrashView) coverColor.copy(alpha = 0.55f) else coverColor),
+                            .width(4.dp)
+                            .background(if (isTrashView) coverColor.copy(alpha = 0.45f) else coverColor),
                     )
 
                     // White paper surface rendering Page 1 cached Bitmap
@@ -1876,26 +2522,13 @@ private fun NotebookGridCard(
                             )
                         }
 
-                        // Subtle inner depth shadow along the binding spine and top edge
+                        // Delicate inner depth gradient along spine edge
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .width(10.dp)
+                                .width(8.dp)
                                 .background(
                                     Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Black.copy(alpha = 0.08f),
-                                            Color.Transparent,
-                                        ),
-                                    ),
-                                ),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                                .background(
-                                    Brush.verticalGradient(
                                         colors = listOf(
                                             Color.Black.copy(alpha = 0.05f),
                                             Color.Transparent,
@@ -1911,34 +2544,35 @@ private fun NotebookGridCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.14f)),
+                            .background(Color.Black.copy(alpha = 0.12f)),
                     )
                 }
 
-                // Bottom-Start: Folder Pill (when assigned to a folder)
+                // Bottom-Start: Subtle folder tag pill when browsing outside the folder itself
                 if (folder != null) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(start = 14.dp, bottom = 10.dp, end = 12.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0x991C1F26),
+                            .padding(start = 10.dp, bottom = 8.dp, end = 10.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White.copy(alpha = 0.90f),
+                        border = BorderStroke(0.5.dp, Color(0xFFDCDFE6)),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(7.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
                                     .background(Color(folder.color)),
                             )
                             Text(
                                 text = folder.name,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.96f),
+                                color = Color(0xFF2D313A),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1946,22 +2580,23 @@ private fun NotebookGridCard(
                     }
                 }
 
-                // Top-End: Translucent Scrim Pill keeping Favorite Star & Menu high-contrast over white paper
+                // Top-End: Light frosted capsule for Favorite Star & overflow menu
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 8.dp, end = 8.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color.Black.copy(alpha = 0.34f),
+                        .padding(top = 6.dp, end = 6.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White.copy(alpha = 0.88f),
+                    border = BorderStroke(0.5.dp, Color(0xFFDCDFE6)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 2.dp),
+                        modifier = Modifier.padding(horizontal = 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (!isTrashView) {
                             IconButton(
                                 onClick = onToggleFavorite,
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(30.dp),
                             ) {
                                 Icon(
                                     imageVector = if (notebook.isFavorite) {
@@ -1973,9 +2608,9 @@ private fun NotebookGridCard(
                                     tint = if (notebook.isFavorite) {
                                         FavoriteGoldColor
                                     } else {
-                                        Color.White.copy(alpha = 0.92f)
+                                        Color(0xFF5C606B)
                                     },
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(17.dp),
                                 )
                             }
                         }
@@ -1983,132 +2618,320 @@ private fun NotebookGridCard(
                         Box {
                             IconButton(
                                 onClick = { menuExpanded = true },
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(30.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
                                     contentDescription = "筆記本選項",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp),
+                                    tint = Color(0xFF5C606B),
+                                    modifier = Modifier.size(17.dp),
                                 )
                             }
-                            DropdownMenu(
+                            NotebookActionsMenu(
                                 expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false },
-                            ) {
-                                if (isTrashView) {
-                                    DropdownMenuItem(
-                                        text = { Text("還原筆記本") },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onRestoreRequest()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("永久刪除", color = MaterialTheme.colorScheme.error) },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Rounded.DeleteForever,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error,
-                                            )
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onPermanentDeleteRequest()
-                                        },
-                                    )
-                                } else {
-                                    DropdownMenuItem(
-                                        text = { Text("移動至資料夾") },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.AutoMirrored.Rounded.DriveFileMove,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onMoveToFolderRequest()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("重新命名") },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Rounded.DriveFileRenameOutline,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onRenameRequest()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("移至垃圾桶", color = MaterialTheme.colorScheme.error) },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Rounded.DeleteOutline,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error,
-                                            )
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onMoveToTrashRequest()
-                                        },
-                                    )
-                                }
-                            }
+                                isTrashView = isTrashView,
+                                onDismiss = { menuExpanded = false },
+                                onMoveToFolderRequest = onMoveToFolderRequest,
+                                onRenameRequest = onRenameRequest,
+                                onMoveToTrashRequest = onMoveToTrashRequest,
+                                onRestoreRequest = onRestoreRequest,
+                                onPermanentDeleteRequest = onPermanentDeleteRequest,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Title & Metadata cleanly below the thumbnail sheet (Samsung Notes style)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = notebook.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "${formatTimestamp(notebook.updatedAt)} • ${notebook.pageCount} 頁",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun NotebookListRow(
+    notebook: Notebook,
+    folder: Folder?,
+    thumbnailRevision: Long,
+    getCachedThumbnail: (String) -> Bitmap?,
+    loadThumbnail: suspend (String) -> Bitmap?,
+    isTrashView: Boolean,
+    onOpen: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onMoveToFolderRequest: () -> Unit,
+    onRenameRequest: () -> Unit,
+    onMoveToTrashRequest: () -> Unit,
+    onRestoreRequest: () -> Unit,
+    onPermanentDeleteRequest: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val coverColor = Color(notebook.coverColor)
+
+    val previewBitmap by produceState(
+        initialValue = getCachedThumbnail(notebook.id),
+        key1 = notebook.id,
+        key2 = thumbnailRevision,
+        key3 = notebook.updatedAt,
+    ) {
+        value = loadThumbnail(notebook.id)
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClick = { menuExpanded = true },
+            ),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Mini rounded paper thumbnail
+            Surface(
+                modifier = Modifier.size(width = 46.dp, height = 60.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = Color.White,
+                border = BorderStroke(
+                    0.75.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+                ),
+            ) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(3.dp)
+                            .background(if (isTrashView) coverColor.copy(alpha = 0.45f) else coverColor),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Color.White),
+                    ) {
+                        val bmp = previewBitmap
+                        if (bmp != null && !bmp.isRecycled) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "${notebook.title} 縮圖",
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
                     }
                 }
             }
 
-            // Hairline separator between white Page 1 preview and card metadata footer
-            HorizontalDivider(
-                thickness = 0.75.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-            )
-
-            // Metadata footer
+            // Title & metadata
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.35f)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = notebook.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "${notebook.pageCount} 頁",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = formatTimestamp(notebook.updatedAt),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "${formatTimestamp(notebook.updatedAt)} • ${notebook.pageCount} 頁",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    if (folder != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(folder.color)),
+                            )
+                            Text(
+                                text = folder.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Actions
+            if (!isTrashView) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = if (notebook.isFavorite) {
+                            Icons.Rounded.Star
+                        } else {
+                            Icons.Rounded.StarOutline
+                        },
+                        contentDescription = if (notebook.isFavorite) "取消星號" else "加入星號",
+                        tint = if (notebook.isFavorite) {
+                            FavoriteGoldColor
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "筆記本選項",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                NotebookActionsMenu(
+                    expanded = menuExpanded,
+                    isTrashView = isTrashView,
+                    onDismiss = { menuExpanded = false },
+                    onMoveToFolderRequest = onMoveToFolderRequest,
+                    onRenameRequest = onRenameRequest,
+                    onMoveToTrashRequest = onMoveToTrashRequest,
+                    onRestoreRequest = onRestoreRequest,
+                    onPermanentDeleteRequest = onPermanentDeleteRequest,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotebookActionsMenu(
+    expanded: Boolean,
+    isTrashView: Boolean,
+    onDismiss: () -> Unit,
+    onMoveToFolderRequest: () -> Unit,
+    onRenameRequest: () -> Unit,
+    onMoveToTrashRequest: () -> Unit,
+    onRestoreRequest: () -> Unit,
+    onPermanentDeleteRequest: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+    ) {
+        if (isTrashView) {
+            DropdownMenuItem(
+                text = { Text("還原筆記本") },
+                leadingIcon = {
+                    Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null)
+                },
+                onClick = {
+                    onDismiss()
+                    onRestoreRequest()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("永久刪除", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.DeleteForever,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onPermanentDeleteRequest()
+                },
+            )
+        } else {
+            DropdownMenuItem(
+                text = { Text("移動至資料夾") },
+                leadingIcon = {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.DriveFileMove,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onMoveToFolderRequest()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("重新命名") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.DriveFileRenameOutline,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onRenameRequest()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("移至垃圾桶", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onMoveToTrashRequest()
+                },
+            )
         }
     }
 }
@@ -2130,22 +2953,23 @@ private fun BookmarkedPagesContent(
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.size(68.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.Bookmark,
+                        imageVector = Icons.Outlined.BookmarkBorder,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(32.dp),
                     )
                 }
             }
             Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = if (searchQuery.isNotBlank()) "找不到符合的書籤頁面" else "尚無已標記書籤頁面",
-                style = MaterialTheme.typography.headlineSmall,
+                text = if (searchQuery.isNotBlank()) "找不到符合的書籤頁面" else "尚無書籤頁面",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -2157,6 +2981,7 @@ private fun BookmarkedPagesContent(
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
             if (searchQuery.isNotBlank()) {
                 Spacer(modifier = Modifier.height(16.dp))
@@ -2169,14 +2994,19 @@ private fun BookmarkedPagesContent(
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 260.dp),
             modifier = modifier,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             items(items = bookmarkedPages, key = { it.pageId }) { item ->
-                ElevatedCard(
+                Surface(
                     onClick = { onOpenPage(item) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    ),
                 ) {
                     Row(
                         modifier = Modifier
@@ -2189,7 +3019,7 @@ private fun BookmarkedPagesContent(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = Color(item.notebookCoverColor),
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier.size(46.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
@@ -2209,6 +3039,7 @@ private fun BookmarkedPagesContent(
                                 text = item.notebookTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -2264,6 +3095,7 @@ private fun HomeShelfEmptyState(
             Text(
                 text = "找不到「$searchQuery」相關筆記本",
                 style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(12.dp))
             OutlinedButton(onClick = onClearSearch) {
@@ -2275,32 +3107,38 @@ private fun HomeShelfEmptyState(
 
     val [icon, title, subtitle, showCreateCta] = when (destination) {
         HomeNavDestination.AllNotebooks -> Quadruple(
-            Icons.Rounded.Book,
-            "No Notebooks Yet",
-            "建立您的第一本離線筆記本，開始使用 S Pen 書寫。",
+            Icons.Outlined.Description,
+            "尚無筆記本",
+            "點擊右下角按鈕建立您的第一本離線手寫筆記。",
             true,
         )
         HomeNavDestination.Favorites -> Quadruple(
-            Icons.Rounded.StarOutline,
-            "尚無已加星號的筆記本",
-            "點擊筆記本封面右上角的星號圖示，即可將常用筆記加入最愛。",
+            Icons.Outlined.StarOutline,
+            "尚無已加星號的筆記",
+            "點擊筆記右上角的星號圖示，即可將常用筆記收藏於此。",
             false,
+        )
+        HomeNavDestination.AllFolders -> Quadruple(
+            Icons.Outlined.Folder,
+            "尚無資料夾",
+            "建立資料夾來分類整理您的筆記本，未分類的筆記也會顯示於此。",
+            true,
         )
         is HomeNavDestination.FolderView -> Quadruple(
             Icons.Rounded.Folder,
-            "「${activeFolderName ?: "資料夾"}」尚無筆記本",
-            "點擊下方按鈕直接在此資料夾建立新筆記本，或從既有筆記本移動進來。",
+            "「${activeFolderName ?: "資料夾"}」尚無筆記",
+            "在此資料夾建立新筆記，或將既有筆記移動至此處。",
             true,
         )
         HomeNavDestination.Trash -> Quadruple(
-            Icons.Rounded.DeleteOutline,
+            Icons.Outlined.DeleteOutline,
             "最近刪除是空的",
             "移至垃圾桶的筆記本會暫存於此，可隨時還原或永久刪除。",
             false,
         )
         HomeNavDestination.BookmarkedPages -> Quadruple(
-            Icons.Rounded.Bookmark,
-            "尚無已標記書籤頁面",
+            Icons.Outlined.BookmarkBorder,
+            "尚無書籤頁面",
             "",
             false,
         )
@@ -2319,22 +3157,23 @@ private fun HomeShelfEmptyState(
     ) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(72.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.size(68.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(36.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(32.dp),
                 )
             }
         }
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground,
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -2342,33 +3181,67 @@ private fun HomeShelfEmptyState(
             text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
         if (showCreateCta) {
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(onClick = onCreateClick) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        if (destination is HomeNavDestination.FolderView) {
-                            "在此資料夾建立筆記本"
-                        } else {
-                            "Create First Notebook"
-                        },
-                    )
-                }
-                if (destination is HomeNavDestination.FolderView && onCreateSubfolderClick != null) {
-                    OutlinedButton(onClick = onCreateSubfolderClick) {
+                if (destination is HomeNavDestination.AllFolders && onCreateSubfolderClick != null) {
+                    Button(
+                        onClick = onCreateSubfolderClick,
+                        shape = RoundedCornerShape(22.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                    ) {
                         Icon(
                             Icons.Rounded.CreateNewFolder,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("新增子資料夾")
+                        Text("新增資料夾")
+                    }
+                    OutlinedButton(
+                        onClick = onCreateClick,
+                        shape = RoundedCornerShape(22.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("建立筆記")
+                    }
+                } else {
+                    Button(
+                        onClick = onCreateClick,
+                        shape = RoundedCornerShape(22.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (destination is HomeNavDestination.FolderView) {
+                                "在此資料夾建立筆記"
+                            } else {
+                                "建立第一本筆記"
+                            },
+                        )
+                    }
+                    if (destination is HomeNavDestination.FolderView && onCreateSubfolderClick != null) {
+                        OutlinedButton(
+                            onClick = onCreateSubfolderClick,
+                            shape = RoundedCornerShape(22.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.CreateNewFolder,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("新增子資料夾")
+                        }
                     }
                 }
             }
@@ -2757,6 +3630,13 @@ private fun FolderEditorDialog(
 }
 
 private fun formatTimestamp(epochMs: Long): String {
-    val formatter = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
-    return formatter.format(Date(epochMs))
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = epochMs }
+    val pattern = when {
+        now.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
+            now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR) -> "HH:mm"
+        now.get(Calendar.YEAR) == target.get(Calendar.YEAR) -> "M月d日"
+        else -> "yyyy/M/d"
+    }
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(epochMs))
 }
